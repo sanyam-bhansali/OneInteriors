@@ -173,11 +173,24 @@ describe('source guards', () => {
     expect(read('src/modules/studio-intake/meta-account.ts')).toMatch(/member\.viewOnly === true \|\| !can\(member, 'lead\.settings'\)/);
   });
   it('past leads land quietly', () => {
-    expect(read('src/modules/studio-intake/intake.ts')).toMatch(/landMetaLead\(door, eventId, lead, true\)/);
+    const src = read('src/modules/studio-intake/intake.ts');
+    expect(src).toMatch(/BACKFILL_DAYS \* 86_400, from, started, budgetMs, \(\) => true\)/);
+    expect(src).toMatch(/landMetaLead\(door, eventId, lead, quietFor\(lead\)\)/);
   });
   it('no token reaches the settings screen', () => {
     const conn = read('src/modules/studio-intake/connections.ts');
     expect(conn).not.toMatch(/metaTokenSealed: r\.metaTokenSealed/);
     expect(read('src/modules/studio-intake/meta-account.ts')).not.toMatch(/token: p\.token[^)]*}\)\);\s*return screen/);
+  });
+});
+
+describe('the pull (owner, 1 Dec 2026)', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  it('tells about a lead from today, quietly lands an older one', async () => {
+    const { pollQuiet } = await import('@/modules/studio-intake/meta-connect');
+    expect(pollQuiet('2026-12-01T09:30:00+0000', now)).toBe(false);
+    expect(pollQuiet('2026-11-29T09:30:00+0000', now)).toBe(true);
+    expect(pollQuiet(undefined, now)).toBe(true);
+    expect(pollQuiet('nonsense', now)).toBe(true);
   });
 });
