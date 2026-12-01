@@ -61,6 +61,15 @@ export const NO_CAMPAIGN_NAME = 'Not from an ad (form on the Page)';
 /** How far back Meta keeps leads. */
 export const BACKFILL_DAYS = 90;
 
+/** How far back the pull (intake.ts `pollMeta`) reads: two days, so a missed run or two loses nothing. */
+export const POLL_DAYS = 2;
+
+/** The pull: a lead made more than a day ago (Meta's `created_time`) lands quietly; a newer one is told about like a webhook lead. */
+export function pollQuiet(createdTime: unknown, nowMs: number): boolean {
+  const at = typeof createdTime === 'string' ? Date.parse(createdTime.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : NaN;
+  return !Number.isFinite(at) || nowMs - at > 86_400_000;
+}
+
 // ── Sealing tokens ─────────────────────────────────────────────
 
 /**
