@@ -166,7 +166,7 @@ describe('pages by keyset', () => {
 
   it('describes filters as chips', () => {
     const chips = describeFilters({ source: ['FACEBOOK'], due: ['missed'], owner: 'm1', added: 'today' }, { member: () => 'Asha' }).map((c) => c.label);
-    expect(chips).toEqual(['Facebook', "Asha's", 'Missed follow-up', 'Added: Today']);
+    expect(chips).toEqual(['Meta (Facebook)', "Asha's", 'Missed follow-up', 'Added: Today']);
   });
 });
 
