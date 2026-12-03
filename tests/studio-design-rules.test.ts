@@ -10,6 +10,7 @@ import {
   checkMeasurements,
   checkVisit,
   designerLoad,
+  designerMinutesLeft,
   designSteps,
   designWeights,
   drawingsOf,
@@ -366,8 +367,33 @@ describe('site visits and measurements', () => {
 });
 
 describe('a designer’s load', () => {
-  it('is the designer-days still needed against a 25-day month', () => {
-    expect(designerLoad([{ bhk: 2, designPct: 0 }, { bhk: 3, designPct: 50 }, { bhk: null, designPct: 100 }])).toEqual({ open: 3, loadDays: 34, capacityDays: 25, pct: 136 });
-    expect(designerLoad([])).toEqual({ open: 0, loadDays: 0, capacityDays: 25, pct: 0 });
+  // Monday 7 Dec 2026; Monday–Saturday studio: the 30 days to 5 Jan hold 26 working days (208 h).
+  const today = '2026-12-07';
+  it('spreads each project’s open hours up to its design end and counts the next 30 days', () => {
+    expect(designerLoad([], today)).toEqual({ open: 0, leftHours: 0, loadHours: 0, capacityHours: 208, pct: 0 });
+    // Ends inside the window: all 40 h count. Ends in 52 working days: half of 80 h. No end, or late: all of it.
+    expect(
+      designerLoad(
+        [
+          { leftMin: 40 * 60, endsOn: '2026-12-19' },
+          { leftMin: 80 * 60, endsOn: '2027-02-04' },
+          { leftMin: 10 * 60, endsOn: null },
+          { leftMin: 6 * 60, endsOn: '2026-11-30' },
+        ],
+        today,
+      ),
+    ).toEqual({ open: 4, leftHours: 136, loadHours: 96, capacityHours: 208, pct: 46 });
+  });
+  it('reads the designer’s own open, in-scope steps', () => {
+    const steps = [
+      { responsible: 'DESIGNER', effortMin: 120, inScope: true, done: false },
+      { responsible: 'DESIGNER', effortMin: 60, inScope: true, done: true },
+      { responsible: 'DESIGNER', effortMin: 90, inScope: false, done: false },
+      { responsible: 'PM', effortMin: 240, inScope: true, done: false },
+      { responsible: 'CLIENT', effortMin: 0, inScope: true, done: false },
+    ];
+    expect(designerMinutesLeft(steps, 2, 30)).toBe(120);
+    // Older steps with no effort: the default process's designer hours (78 h for a 2 BHK), less what is done.
+    expect(designerMinutesLeft([{ responsible: null, effortMin: null, inScope: true, done: false }], 2, 50)).toBe(39 * 60);
   });
 });

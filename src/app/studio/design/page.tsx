@@ -215,8 +215,8 @@ function Designer({ d, showLoad }: { d: DesignerRow; showLoad: boolean }) {
           {d.name} <span className={muted}>· {d.projects.length} project{d.projects.length === 1 ? '' : 's'} in design</span>
         </h2>
         {showLoad ? (
-          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title="Designer-days still needed (1 BHK 14, 2 BHK 20, 3 BHK 27, 4 BHK 32) against 25 working days a month">
-            About {d.load.loadDays} of {d.load.capacityDays} days ({d.load.pct}%){over ? ' · too much for one month' : ''}
+          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title={`Hours on the designer's open steps (${d.load.leftHours} h in all), each project's spread evenly up to its design end date; the hours falling in the next 30 days, against ${d.load.capacityHours} working hours (8 a working day). A project past its end date counts all its hours now.`}>
+            {d.load.loadHours} of {d.load.capacityHours} h in the next 30 days ({d.load.pct}%){over ? ' · too much' : ''}
           </span>
         ) : null}
       </div>
