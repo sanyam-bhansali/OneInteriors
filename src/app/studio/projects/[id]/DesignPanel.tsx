@@ -1064,7 +1064,9 @@ function DesignFinal({ tab }: { tab: DesignTab }) {
       ) : f.seesQuotes && (tab.canAssign || tab.canClose) && f.signed ? (
         <div className="flex flex-wrap items-center gap-2">
           {!f.designFinal ? (
-            tab.canAssign ? (
+            /* The designer on the project makes it too (owner, 3 Dec 2026: "Dhanashree is not able to edit quotation"): the
+               server allows `design.close` (makeDesignFinal), so the button follows it, not who may assign designers. */
+            tab.canClose ? (
               /* "Make design final" before anything was changed read as final (walkthrough, 27 Oct 2026): it makes the working copy. */
               <button type="button" className="btn pri sm" disabled={pending} onClick={() => run(() => makeDesignFinalAction(tab.projectId))}>
                 Revise from the sales final
@@ -1085,7 +1087,7 @@ function DesignFinal({ tab }: { tab: DesignTab }) {
           )}
           <span className={muted}>
             {!f.designFinal
-              ? tab.canAssign
+              ? tab.canClose
                 ? 'A working copy of the sales final for the design’s changes. Revise it as often as needed; it is the design final only once you press Generate PDF on it; the payment stages then move to its total.'
                 : 'The owner, the project manager or the designer revises the sales final into the design final.'
               : f.designFinal.status === 'DRAFT'
