@@ -84,7 +84,6 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
   const lifeTab = sp.tab ? asLifeTab(sp.tab) : undefined;
   const attention = (data?.attention ?? []).filter((a) => byDesigner(designerOf.get(a.projectId) ?? null, picked));
   const live = rows.filter((r) => r.stage !== null);
-  const own = new Set(data?.ownClientIds ?? []);
   const title = member?.role === 'DESIGNER' ? 'My projects' : member?.role === 'PM' ? 'All sites' : 'Projects';
   /* Owner or PM: one obvious way to start a project for a client of their own (OWN-CLIENTS.md). */
   const startButton = data?.canStart ? (
@@ -241,7 +240,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
                 </div>
                 <div className="lane">
                   {l.rows.map((r) => (
-                    <Card key={r.id} r={r} money={data!.seesMoney} own={own.has(r.id)} />
+                    <Card key={r.id} r={r} money={data!.seesMoney} />
                   ))}
                   {l.rows.length === 0 ? (
                     <span className="muted sm" style={{ padding: 10 }}>
@@ -258,7 +257,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
   );
 }
 
-function Card({ r, money, own }: { r: WorkspaceRow; money: boolean; own: boolean }) {
+function Card({ r, money }: { r: WorkspaceRow; money: boolean }) {
   const handedOver = r.stage === null;
   const done = r.stages.filter((s) => s.state === 'done').length;
   const prog = r.stages.length ? Math.round((done / r.stages.length) * 100) : 0;
@@ -287,12 +286,12 @@ function Card({ r, money, own }: { r: WorkspaceRow; money: boolean; own: boolean
           alignItems: 'flex-start',
         }}
       >
-        <b style={{ fontSize: 14.5, fontWeight: 600 }}>{r.home}</b>
+        {/* The client's name first (owner, 3 Dec 2026: "the client's name should be shown instead of address and source"). */}
+        <b style={{ fontSize: 14.5, fontWeight: 600 }} data-testid="project-card-client">{r.clientName}</b>
         <span className={`chip ${r.plan === 'assured' ? 'oi' : ''}`}>{r.plan === 'assured' ? 'Assured' : 'Basic'}</span>
       </div>
       <span className="muted sm">
-        {r.customer}
-        {own ? ' · your own client' : ''}
+        {r.home}
         {r.stage ? (
           <>
             {' · '}
