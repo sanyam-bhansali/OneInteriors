@@ -220,6 +220,9 @@ export const DESIGNER_DAYS: Readonly<Record<1 | 2 | 3 | 4, number>> = { 1: 14, 2
 /** Working days a designer has in a month (Hauspire's sheet). */
 export const DESIGNER_MONTH_DAYS = 25;
 
+/** Hours of design work a designer does on a working day, for the load on the designers' page. */
+export const DESIGNER_DAY_HOURS = 8;
+
 /**
  * Stars a project starts with when nobody has set them (owner and Hauspire's
  * design team, 27 Oct 2026): Luxe first, then Premium, then Essential. The
