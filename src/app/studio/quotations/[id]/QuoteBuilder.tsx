@@ -115,7 +115,7 @@ export function QuoteBuilder({
   const discountBefore = useRef<string | null>(null);
   const [banner, setBanner] = useState<string>(() =>
     locked
-      ? `${quote.number} — ${STAGE_LABELS[quote.stage]}. A project is running on this quotation, so it is read-only. Make the Design Final from it to change what is built.`
+      ? `${quote.number} — ${STAGE_LABELS[quote.stage]}. A project is running on this quotation, so it is read-only. To change what is built, open the project and press Revise from the sales final (Design tab): that makes the Design Final you edit.`
       : quote.lines.length === 0
         ? ''
         : `Editing ${quote.number} — ${STAGE_LABELS[quote.stage]}. Saving overrides this quotation.`,
