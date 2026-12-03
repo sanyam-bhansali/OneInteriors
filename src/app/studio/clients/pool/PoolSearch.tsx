@@ -23,7 +23,7 @@ export function PoolSearch({ query, q }: { query: string; q: string }) {
         aria-label="Search the pool"
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="Search name, area…"
+        placeholder="Search name, society, area, phone…"
         className="fld sm" style={{ width: 240, background: 'var(--paper)' }}
       />
     </form>

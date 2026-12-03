@@ -30,6 +30,7 @@ export function PoolTable({
   seesAll,
   assigner = seesAll,
   team = null,
+  seesMany = seesAll,
   assignTeam = null,
   meId = '',
   moveTo = [],
@@ -49,6 +50,8 @@ export function PoolTable({
   seesAll: boolean;
   /** May give leads out (sales roles: `lead.assign`). */
   assigner?: boolean;
+  /** Sees more than their own leads (every lead, or their team's): All leads and the salesperson picker (owner, 3 Dec 2026). */
+  seesMany?: boolean;
   /** Sales roles: their team, when their leads reach it (team pool leads open in full). */
   team?: string[] | null;
   /** Whose leads they may give out: their team (a team `leads.assign`), or null for anyone's. */
@@ -129,8 +132,8 @@ export function PoolTable({
         <span style={{ fontSize: 15, fontWeight: 600 }}>
           <span className="mono">{total.toLocaleString('en-IN')}</span> {showingAll ? 'leads' : 'unassigned'}
         </span>
-        {seesAll ? (
-          /* Salesperson (owner, 13 Nov 2026): the pool, everyone's leads, or one person's. */
+        {seesMany ? (
+          /* Salesperson (owner, 13 Nov 2026; a team head too, 3 Dec 2026): the pool, everyone's leads, or one person's. */
           <SelectMenu
             value={owner}
             options={[

@@ -93,7 +93,17 @@ describe('lead filters in the URL', () => {
     const w = leadWhere({ q: '98765' }, NOW) as { AND: { OR: unknown[] }[] };
     expect(w.AND[0]!.OR).toContainEqual({ phone: { contains: '98765' } });
     const n = leadWhere({ q: 'ab' }, NOW) as { AND: { OR: unknown[] }[] };
-    expect(n.AND[0]!.OR).toHaveLength(3);
+    expect(n.AND[0]!.OR).toContainEqual({ name: { contains: 'ab', mode: 'insensitive' } });
+    expect(n.AND[0]!.OR).toContainEqual({ societyRecord: { name: { contains: 'ab', mode: 'insensitive' } } });
+  });
+
+  it('search: every word somewhere, a spaced or +91 number as one phone (owner, 3 Dec 2026)', () => {
+    const two = leadWhere({ q: 'Asha  Baner,' }, NOW) as { AND: { OR: unknown[] }[] };
+    expect(two.AND).toHaveLength(2);
+    expect(two.AND[1]!.OR).toContainEqual({ locality: { contains: 'Baner', mode: 'insensitive' } });
+    const ph = leadWhere({ q: '+91 98765-43210' }, NOW) as { AND: { OR: unknown[] }[] };
+    expect(ph.AND).toHaveLength(1);
+    expect(ph.AND[0]!.OR).toContainEqual({ phone: { contains: '9876543210' } });
   });
 
   it('quotation, sales final and booking ranges reach through the quotes', () => {

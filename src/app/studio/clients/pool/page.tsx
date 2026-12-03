@@ -6,6 +6,7 @@ import { myStages } from '@/modules/studio-practice/stages';
 import { myFields } from '@/modules/studio-practice/fields';
 import { myLeadScope } from '@/modules/studio/lead-scope';
 import { myLeadSources } from '@/modules/studio-sales/settings';
+import { SOCIETY_FIELD_KEY } from '@/modules/studio-sales/lead-where';
 import { countMatching, headTeam, leadKpis, poolTabsFor, tagAndGroupFacets, viewPage } from '@/modules/studio-sales/leads-list';
 import { can, hasSalesRole } from '@/modules/studio/roles';
 import { reachOf } from '@/modules/studio/sales-access';
@@ -52,7 +53,10 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
       </main>
     );
   }
-  const showingAll = scope.seesAll && one('all') === '1';
+  /* A sales head (owner, 3 Dec 2026: "the sales head should be able to see all the leads, assigned and unassigned"):
+     whoever sees their team's leads, as well as whoever sees every lead, gets All leads and the salesperson picker. */
+  const seesMany = scope.seesAll || scope.team !== null;
+  const showingAll = seesMany && one('all') === '1';
   /* Salesperson (owner, 13 Nov 2026): with "All leads", the owner and PMs narrow to one person's leads. */
   const parsed = parseLeadFilters(sp);
   const asked = without(parsed, 'owner');
@@ -82,10 +86,12 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
     return `/studio/clients/pool${s ? `?${s}` : ''}`;
   };
   const groupFields = fields.filter((f) => f.groupBy);
+  /* Society is always a filter here (owner, 3 Dec 2026: "filter using sales person, society etc"). */
+  const filterFields = groupFields.some((f) => f.key === SOCIETY_FIELD_KEY) ? groupFields : [...groupFields, { key: SOCIETY_FIELD_KEY, label: 'Society' }];
   const [page, total, facets, kpis] = await Promise.all([
     viewPage(scope, filters, sort, null),
     countMatching(scope, filters),
-    tagAndGroupFacets(scope, filters, groupFields.map((f) => f.key)),
+    tagAndGroupFacets(scope, filters, filterFields.map((f) => f.key)),
     leadKpis(scope, filters),
   ]);
   const listQuery = [query, `sort=${sort}`, showingAll ? 'all=1' : '', groupKey ? `group=${groupKey}` : ''].filter(Boolean).join('&');
@@ -97,7 +103,7 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
             <h1>
               The pool <span className="mono n">{total.toLocaleString('en-IN')}</span>
             </h1>
-            <p className="muted">{assigner ? 'Unassigned leads — nobody is working these yet. Give them out, or take them.' : 'Leads nobody has yet. Claim the ones you will work.'}</p>
+            <p className="muted">{showingAll ? 'Every lead you can see, with an owner or not. Pick a salesperson to narrow it.' : assigner ? 'Unassigned leads — nobody is working these yet. Give them out, or take them.' : 'Leads nobody has yet. Claim the ones you will work.'}</p>
           </div>
           {mayOpen(me, '/studio/clients/import') ? (
             <Link href="/studio/clients/import" className="btn sec">
@@ -129,7 +135,7 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
             stages={stages.map((s) => ({ id: s.id, name: s.name, colour: s.colour }))}
             sources={sources.map((s) => ({ id: s.id, name: s.name }))}
             tags={facets.tags}
-            groups={groupFields.map((g) => ({ key: g.key, label: g.label, values: facets.groups[g.key] ?? [] }))}
+            groups={filterFields.map((g) => ({ key: g.key, label: g.label, values: facets.groups[g.key] ?? [] }))}
             views={[]}
             base="/studio/clients/pool"
             keep={{ all: showingAll ? '1' : '', group: groupKey }}
@@ -146,6 +152,7 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
           people={people}
           actions={bulkActionsFor(scope.member)}
           seesAll={scope.seesAll}
+          seesMany={seesMany}
           assigner={assigner}
           team={scope.team ? [...scope.team] : null}
           assignTeam={assignReach === 'team' && hasSalesRole(me) ? [...me.sales.subtree] : null}
@@ -153,7 +160,7 @@ export default async function PoolPage({ searchParams }: { searchParams: Promise
           moveTo={moveTo}
           showingAll={showingAll}
           owner={showingAll ? (filters.owner ?? 'all') : 'pool'}
-          salespeople={allPeople}
+          salespeople={scope.team ? allPeople.filter((p) => scope.team!.includes(p.id)) : allPeople}
           groups={groupFields.map((g) => ({ key: g.key, label: g.label, values: facets.groups[g.key] ?? [] }))}
           groupKey={groupKey}
           stages={stages.map((s) => ({ id: s.id, name: s.name, kind: s.kind }))}

@@ -24,6 +24,41 @@ const OPEN_STAGE: Prisma.StudioClientWhereInput = { stage: { kind: { in: ['OPEN'
  */
 export const SOCIETY_FIELD_KEY = 'society';
 
+/** One word of a search: in the name, society (as typed or its record), area, address or email; digits also in the phone. */
+function wordWhere(word: string): Prisma.StudioClientWhereInput {
+  const or: Prisma.StudioClientWhereInput[] = [
+    { name: { contains: word, mode: 'insensitive' } },
+    { society: { contains: word, mode: 'insensitive' } },
+    { locality: { contains: word, mode: 'insensitive' } },
+    { address: { contains: word, mode: 'insensitive' } },
+    { email: { contains: word, mode: 'insensitive' } },
+    { societyRecord: { name: { contains: word, mode: 'insensitive' } } },
+  ];
+  const digits = phoneSearchDigits(word, 3);
+  if (digits) or.push({ phone: { contains: digits } });
+  return { OR: or };
+}
+
+/**
+ * The search box (owner, 3 Dec 2026: "search should work properly"). The
+ * whole text was one `contains`, so "Asha Baner" or "Lodha Panache 2 BHK"
+ * found nobody. Now:
+ * - no letters ("98765 43210", "+91 98765-43210"): the phone, from 3 digits;
+ * - otherwise every word must match somewhere (name, society, area, address,
+ *   email, or the phone for a word of digits), so words can be in any order
+ *   and across fields. At most 6 words.
+ */
+export function searchWhere(q: string): Prisma.StudioClientWhereInput[] {
+  const text = q.trim();
+  if (!text) return [];
+  if (!/[a-z]/i.test(text)) {
+    const digits = phoneSearchDigits(text, 3);
+    if (digits) return [{ OR: [{ phone: { contains: digits } }, { name: { contains: text, mode: 'insensitive' } }] }];
+  }
+  const words = [...new Set(text.split(/\s+/).map((w) => w.replace(/^[,.;:]+|[,.;:]+$/g, '')).filter(Boolean))].slice(0, 6);
+  return words.map(wordWhere);
+}
+
 export function societyWhere(value: string): Prisma.StudioClientWhereInput {
   if (value === NOT_SET) return { societyId: null, OR: [{ society: null }, { society: '' }] };
   return { OR: [{ societyRecord: { name: value } }, { societyId: null, society: value }] };
@@ -98,16 +133,7 @@ export function leadWhere(f: LeadFilters, now: Date, meId: string | null = null)
   const start = c.startOfToday;
   const end = c.endOfToday;
 
-  if (f.q) {
-    const digits = phoneSearchDigits(f.q, 3);
-    const or: Prisma.StudioClientWhereInput[] = [
-      { name: { contains: f.q, mode: 'insensitive' } },
-      { society: { contains: f.q, mode: 'insensitive' } },
-      { locality: { contains: f.q, mode: 'insensitive' } },
-    ];
-    if (digits) or.push({ phone: { contains: digits } });
-    and.push({ OR: or });
-  }
+  if (f.q) and.push(...searchWhere(f.q));
   if (f.source?.length) {
     and.push({
       OR: f.source.map((s): Prisma.StudioClientWhereInput => (s.startsWith('own:') ? { leadSourceId: s.slice(4) } : { source: s as ClientSourceName, leadSourceId: null })),
