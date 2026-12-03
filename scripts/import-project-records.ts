@@ -261,6 +261,15 @@ async function main() {
       phase = TRACKER_STAGE[tr.stage]!;
     }
 
+    /*
+     * Execution needs more than a value (owner, 3 Dec 2026): the quotation, its
+     * payment stages, what is done and what remains, from Renuka. Held back until then.
+     */
+    if (phase === 'EXECUTION') {
+      out.push({ ...base, goesAs: phase, action: 'skip', why: "Execution: waiting for the quotation, payment stages and progress (Renuka)" });
+      continue;
+    }
+
     if (valuePaise <= 0) {
       if (phase === 'CANCELLED' && collectedPaise > 0) {
         valuePaise = collectedPaise;
@@ -285,15 +294,15 @@ async function main() {
       flags.push(`date ${handoverOn} is after today: today used`);
       handoverOn = today;
     }
-    if (phase !== 'EXECUTION' && !handoverOn) flags.push('no date for the handover: today used');
+    if (!handoverOn) flags.push('no date for the handover: today used');
     /* The sheet's own checks: execution ends after it starts, snags close after execution ends. */
     const es = d(C.execStart), ee = d(C.execEnd), sc = d(C.snagsClosed);
     if (es && ee && ee < es) flags.push('execution ends before it starts in the sheet');
     if (ee && sc && sc < ee) flags.push('snags closed before execution ended in the sheet');
 
-    // Execution: the last done step, from the tracker's delay tab, when it names one of ours.
+    // Execution (held back above until its data comes): the last done step, from the tracker's delay tab.
     let lastLabel: string | null = null;
-    if (phase === 'EXECUTION') {
+    if ((phase as Phase) === 'EXECUTION') {
       const mine = delays.filter((x) => sameClient(x.name, client) && /done|complete|closed/i.test(x.status));
       lastLabel = mine.at(-1)?.step ?? null;
     }

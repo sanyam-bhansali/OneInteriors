@@ -28,7 +28,7 @@ export default async function MoneyBookPage() {
     { label: 'Total project value', value: formatINR(book.all.valuePaise), note: `${book.all.projects} projects` },
     { label: 'Collected', value: formatINR(book.all.collectedPaise), note: `${pct(book.collectionRate)} of the value` },
     { label: 'Pending', value: formatINR(book.pendingPaise), note: `${book.pending.length} projects still owe` },
-    { label: 'Lost', value: formatINR(book.lostPaise), note: 'Owed on closed-not-successful and cancelled projects' },
+    { label: 'Lost', value: formatINR(book.lostPaise), note: 'Owed on cancelled bookings' },
   ];
   return (
     <main className="content ox-page">
@@ -36,7 +36,7 @@ export default async function MoneyBookPage() {
         <div>
           <h1>Money book</h1>
           <p className="muted" style={{ maxWidth: '72ch' }}>
-            What every project is worth, what has come in and what is still owed. Pending is what to chase; lost is owed on projects that ended without a handover.
+            What every project is worth, what has come in and what is still owed. Pending is what to chase; lost is owed on cancelled bookings.
             {book.extraPaise > 0 ? ` ${formatINR(book.extraPaise)} was collected above project values and is counted in Collected.` : ''}
           </p>
         </div>

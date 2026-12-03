@@ -31,7 +31,7 @@ export const PHASE_WORDS: Record<BringInPhase, string> = {
   EXECUTION: 'Execution',
   SNAGS: 'Snags (handed over, snags being closed)',
   WARRANTY: 'Warranty (handover signed off)',
-  NOT_SUCCESSFUL: 'Closed, not successful (work stopped; what is owed is lost)',
+  NOT_SUCCESSFUL: 'Completed, not successful (service desk once paid)',
   CANCELLED: 'Cancelled after booking (the token is kept)',
 };
 

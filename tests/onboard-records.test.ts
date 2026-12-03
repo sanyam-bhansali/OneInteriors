@@ -92,14 +92,15 @@ describe('money book', () => {
       row({ customer: 'Paid', valuePaise: 1_000_00, collectedPaise: 1_000_00 }),
       row({ customer: 'Owes', group: 'SNAGS', valuePaise: 2_000_00, collectedPaise: 1_500_00, bookedOn: '2026-01-10' }),
       row({ customer: 'Stopped', group: 'NOT_SUCCESSFUL', valuePaise: 3_000_00, collectedPaise: 1_000_00 }),
-      row({ customer: 'Cancelled', group: 'CANCELLED', valuePaise: 25_000_00, collectedPaise: 25_000_00 }),
+      row({ customer: 'Cancelled', group: 'CANCELLED', valuePaise: 25_000_00, collectedPaise: 20_000_00 }),
       row({ customer: 'Over', valuePaise: 100_00, collectedPaise: 107_18 }),
     ]);
-    expect(b.all).toEqual({ projects: 5, valuePaise: 31_100_00, collectedPaise: 28_607_18, pendingPaise: 2_500_00 });
-    expect(b.pendingPaise).toBe(500_00);
-    expect(b.lostPaise).toBe(2_000_00);
+    expect(b.all).toEqual({ projects: 5, valuePaise: 31_100_00, collectedPaise: 23_607_18, pendingPaise: 7_500_00 });
+    /* Not successful still owes (no service until paid); a cancelled booking's balance is lost. */
+    expect(b.pendingPaise).toBe(2_500_00);
+    expect(b.lostPaise).toBe(5_000_00);
     expect(b.extraPaise).toBe(7_18);
-    expect(b.pending.map((p) => p.customer)).toEqual(['Owes']);
+    expect(b.pending.map((p) => p.customer)).toEqual(['Stopped', 'Owes']);
     expect(b.byMonth.map((m) => m.month)).toEqual(['2025-03', '2026-01']);
     expect(b.byGroup.map((g) => g.group)).toEqual(['SNAGS', 'COMPLETED', 'NOT_SUCCESSFUL', 'CANCELLED']);
   });
@@ -110,9 +111,14 @@ describe('money book', () => {
 });
 
 describe('wiring', () => {
-  it('the warranty gate refuses a project that ended without a handover', () => {
+  it('aftercare refuses only a cancelled booking; not successful goes through the payment gate', () => {
     const src = readFileSync('src/modules/aftercare/store.ts', 'utf8');
-    expect(src).toMatch(/if \(p\.outcome\) return \{ ok: false, error: AFTERCARE_ERRORS\.ended \}/);
+    expect(src).toContain("if (p.outcome === 'CANCELLED') return { ok: false, error: AFTERCARE_ERRORS.ended }");
+  });
+  it('a client raising a snag meets the payment gate first', () => {
+    const src = readFileSync('src/modules/project/snag-flow.ts', 'utf8');
+    expect(src).toContain('const gate = paymentGate(customerLedger(project));');
+    expect(src).toMatch(/if \(gate\.pendingPaise !== null && !gate\.cleared\) return/);
   });
   it('money due leaves lost money out', () => {
     expect(readFileSync('src/modules/project/statement.ts', 'utf8')).toContain('!p.lost &&');

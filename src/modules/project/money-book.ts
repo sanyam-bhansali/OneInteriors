@@ -12,8 +12,9 @@
  * - **Made**: collected, on every project.
  * - **Pending**: what is still owed on projects that are running or done.
  *   This is the list to chase.
- * - **Lost**: what is still owed on a project closed not successful, or
- *   cancelled after booking (HomeProject.outcome). Nobody chases it.
+ * - **Lost**: what is still owed on a booking cancelled
+ *   (HomeProject.outcome CANCELLED). Nobody chases it. A project closed not
+ *   successful is completed and still owes: no service until it pays.
  */
 
 export type MoneyGroup = 'DESIGN' | 'EXECUTION' | 'SNAGS' | 'COMPLETED' | 'NOT_SUCCESSFUL' | 'CANCELLED';
@@ -93,7 +94,8 @@ const add = (l: MoneyLine, value: number, collected: number, pending: number) =>
   l.pendingPaise += pending;
 };
 
-export const isLostGroup = (g: MoneyGroup): boolean => g === 'NOT_SUCCESSFUL' || g === 'CANCELLED';
+/** Owed and not chased: a booking cancelled. A project closed not successful still owes (owner, 3 Dec 2026: no service until it is paid). */
+export const isLostGroup = (g: MoneyGroup): boolean => g === 'CANCELLED';
 
 export function moneyBook(rows: readonly MoneyBookInput[]): MoneyBook {
   const all = empty();
