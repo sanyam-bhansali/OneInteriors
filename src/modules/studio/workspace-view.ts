@@ -53,6 +53,8 @@ export interface WorkspaceInput {
   id: string;
   home: string;
   customer: string;
+  /** The client's full name, for the Projects card's title (owner, 3 Dec 2026); else `customer`. */
+  clientName?: string;
   startOn: Date;
   totalDays: number;
   doneStages: string[];
@@ -107,6 +109,8 @@ export interface WorkspaceRow {
   id: string;
   home: string;
   customer: string;
+  /** The client's full name (owner, 3 Dec 2026: "the client's name should be shown instead of address and source"). */
+  clientName: string;
   plan: PlanName;
   stages: StageView[];
   /** Null once every stage is done. */
@@ -138,6 +142,7 @@ export function workspaceRow(p: WorkspaceInput, now: Date): WorkspaceRow {
     id: p.id,
     home: p.home,
     customer: p.customer,
+    clientName: p.clientName?.trim() || p.customer,
     plan: planName(p.plan),
     stages,
     stage: current ? { label: current.label, day, of } : null,
