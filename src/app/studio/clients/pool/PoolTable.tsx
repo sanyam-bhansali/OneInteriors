@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { SELECT_FIRST, type BulkAction } from '@/modules/studio-sales/bulk-rules';
 import { NOT_SET } from '@/modules/studio-sales/lead-filters';
+import { nameMatches } from '@/modules/studio-sales/name-match';
 import { emptyPoolMessage } from '@/modules/studio-sales/pool-empty';
 import { mayAssignPoolRow, relTime, seesFullLead, sourceLabel, type LeadView } from '@/modules/studio-sales/lead-view';
 import { assignLeadsAction } from '../../sales-actions';
@@ -113,6 +114,10 @@ export function PoolTable({
     setMatching(false);
   };
   const group = groups.find((g) => g.key === groupKey) ?? null;
+  /* Search the chips (owner, 3 Dec 2026: "salesperson should be able to search societies"): only the matching ones stay. */
+  const [chipQ, setChipQ] = useState('');
+  const chipLabel = (v: string) => (v === NOT_SET ? `No ${group?.label.toLowerCase() ?? ''}` : v);
+  const chips = group ? group.values.filter((v) => nameMatches(chipLabel(v.value), chipQ)) : [];
   const goGroup = (key: string) => {
     const p = new URLSearchParams(query);
     if (key) p.set('group', key);
@@ -170,13 +175,27 @@ export function PoolTable({
       </div>
 
       {group ? (
-        <div className="card" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }}>
-          {group.values.map((v) => (
+        <div className="card" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12, alignItems: 'center' }}>
+          {group.values.length > 8 ? (
+            <input
+              type="search"
+              aria-label={`Search ${group.label.toLowerCase()}`}
+              value={chipQ}
+              onChange={(e) => setChipQ(e.target.value)}
+              placeholder={`Search ${group.label.toLowerCase()}…`}
+              className="fld sm"
+              style={{ width: '100%', maxWidth: 320, background: 'var(--paper)' }}
+              data-testid="group-chip-search"
+            />
+          ) : null}
+          {group.values.length > 8 ? <span style={{ flexBasis: '100%', height: 0 }} aria-hidden /> : null}
+          {chips.map((v) => (
             <button key={v.value} type="button" onClick={() => pickGroupValue(v.value)} className={btnOutline} title={`Show only these, then select and give them out`}>
-              {v.value === NOT_SET ? `No ${group.label.toLowerCase()}` : v.value}
+              {chipLabel(v.value)}
               <span className="mono muted">{v.n.toLocaleString('en-IN')}</span>
             </button>
           ))}
+          {chips.length === 0 ? <span className="muted">No {group.label.toLowerCase()} matches “{chipQ.trim()}”.</span> : null}
         </div>
       ) : null}
 

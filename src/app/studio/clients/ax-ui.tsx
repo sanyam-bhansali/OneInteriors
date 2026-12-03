@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { colourOf } from '@/modules/studio-practice/vocabulary';
 import { initials } from '@/modules/studio-sales/lead-view';
+import { nameMatches } from '@/modules/studio-sales/name-match';
 
 /* The design's buttons (studio-ui.css): pill buttons, small on toolbars. */
 export const btn = 'btn sm';
@@ -160,8 +161,12 @@ export function SelectMenu({ value, options, onChange, label, icon, active }: { 
 /** Several choices (AxLeads `MultiSelect`): "Stage" until one is picked, then "2 stages". */
 export function MultiSelect({ label, values, options, onChange, allLabel }: { label: string; values: string[]; options: Opt[]; onChange: (v: string[]) => void; allLabel: string }) {
   const [open, setOpen] = useState(false);
+  /* A long list (societies, owner 3 Dec 2026) gets a search box; only the matching names stay. */
+  const [q, setQ] = useState('');
   const ref = useDismiss<HTMLDivElement>(open, () => setOpen(false));
   const on = new Set(values);
+  const searchable = options.length > 8;
+  const listed = searchable ? options.filter((o) => nameMatches(o.label.replace(/ \([\d,]+\)$/, ''), q)) : options;
   const shown = values.length === 0 ? label : values.length === 1 ? (options.find((o) => o.value === values[0])?.label ?? label).replace(/ \([\d,]+\)$/, '') : `${label} · ${values.length}`;
   return (
     <div ref={ref} className="cl-pop">
@@ -173,11 +178,24 @@ export function MultiSelect({ label, values, options, onChange, allLabel }: { la
       </button>
       {open ? (
         <div role="listbox" aria-multiselectable className="cl-menu" style={{ minWidth: 224 }}>
+          {searchable ? (
+            <input
+              type="search"
+              autoFocus
+              aria-label={`Search ${label.toLowerCase()}`}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={`Search ${label.toLowerCase()}…`}
+              className="fld sm"
+              style={{ margin: '4px 6px 6px', width: 'calc(100% - 12px)' }}
+            />
+          ) : null}
           <button type="button" onClick={() => onChange([])} className="cl-mi">
             {allLabel}
             {values.length === 0 ? <span className="ok">✓</span> : null}
           </button>
-          {options.map((o) => (
+          {listed.length === 0 ? <span className="cl-mi muted">No match</span> : null}
+          {listed.map((o) => (
             <label key={o.value} className="cl-mi">
               <input
                 type="checkbox"
