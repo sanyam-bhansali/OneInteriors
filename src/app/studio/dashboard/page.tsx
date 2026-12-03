@@ -11,6 +11,7 @@ import { AnalyticsTabs } from '../clients/analytics/AnalyticsTabs';
 import { currentMember } from '@/modules/studio/access';
 import { mayOpen } from '@/modules/studio/surfaces';
 import { requireDoor } from '@/app/studio/door';
+import { seesMoneyDue } from '@/modules/project/statement';
 
 export const metadata: Metadata = { title: 'Analytics', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -52,7 +53,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <p className="muted">{d.team ? 'Your team’s leads and your team pool. Tap any number to see those leads.' : d.seesAll ? 'Every lead in the studio. Tap any number to see those leads.' : 'Your leads. Tap any number to see them.'}</p>
         </div>
       </div>
-      <AnalyticsTabs active="overview" full={full} />
+      <AnalyticsTabs active="overview" full={full} money={seesMoneyDue(member)} />
 
       <Section title="Right now">
         <Tiles kpis={d.now} />

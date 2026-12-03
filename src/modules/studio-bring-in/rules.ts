@@ -22,7 +22,7 @@ import { isPaymentMode, type PaymentModeName } from '@/modules/project/payment-l
 import { PROVISIONAL_HANDOVER } from '@/modules/project/lifecycle-rules';
 import { addDays, daysBetween, isDay } from '@/modules/project/working-days';
 
-export const BRING_IN_PHASES = ['DESIGN', 'EXECUTION', 'SNAGS', 'WARRANTY'] as const;
+export const BRING_IN_PHASES = ['DESIGN', 'EXECUTION', 'SNAGS', 'WARRANTY', 'NOT_SUCCESSFUL', 'CANCELLED'] as const;
 export type BringInPhase = (typeof BRING_IN_PHASES)[number];
 export const isBringInPhase = (v: unknown): v is BringInPhase => typeof v === 'string' && (BRING_IN_PHASES as readonly string[]).includes(v);
 
@@ -31,7 +31,19 @@ export const PHASE_WORDS: Record<BringInPhase, string> = {
   EXECUTION: 'Execution',
   SNAGS: 'Snags (handed over, snags being closed)',
   WARRANTY: 'Warranty (handover signed off)',
+  NOT_SUCCESSFUL: 'Completed, not successful (service desk once paid)',
+  CANCELLED: 'Cancelled after booking (the token is kept)',
 };
+
+/**
+ * The two end states a past project can be brought in as (owner, 2 Dec 2026:
+ * every project done so far, for the money records). Stored as phase CLOSED
+ * with HomeProject.outcome; neither gets warranty or service.
+ */
+export const isEndState = (p: BringInPhase): p is 'NOT_SUCCESSFUL' | 'CANCELLED' => p === 'NOT_SUCCESSFUL' || p === 'CANCELLED';
+
+/** Phases whose every step is done when brought in (no step to pick). */
+const allDone = (p: BringInPhase): boolean => p === 'SNAGS' || p === 'WARRANTY' || p === 'NOT_SUCCESSFUL';
 
 export const BEFORE_JOINING = 'Done before joining One Interiors';
 
@@ -68,7 +80,7 @@ const isProvisional = (label: string) => label.trim().toLowerCase() === PROVISIO
 
 /** The steps a phase lets the person pick: design steps in design; execution steps (not the handover itself) in execution; none after. */
 export function stepChoices(stages: readonly RuleStage[], phase: BringInPhase): StepChoice[] {
-  if (phase === 'SNAGS' || phase === 'WARRANTY') return [];
+  if (phase !== 'DESIGN' && phase !== 'EXECUTION') return [];
   const out: StepChoice[] = [];
   stages.forEach((s, si) => {
     if ((phase === 'DESIGN') !== (s.kind === 'DESIGN')) return;
@@ -88,7 +100,7 @@ export type DoneMap = { stage: number; items: Set<number>; complete: boolean }[]
  * in execution, that design is done and no execution step yet.
  */
 export function doneSteps(stages: readonly RuleStage[], phase: BringInPhase, lastKey: unknown): { ok: true; done: DoneMap } | { ok: false; error: string } {
-  const all = phase === 'SNAGS' || phase === 'WARRANTY';
+  const all = allDone(phase);
   const key = lastKey === null || lastKey === undefined || lastKey === '' ? null : parseKey(lastKey);
   if (lastKey && !key) return { ok: false, error: 'Pick the last step that is done from the list.' };
   if (key && !stepChoices(stages, phase).some((c) => c.key === stepKey(key.stage, key.item))) {
@@ -148,7 +160,8 @@ export interface CheckedPayment {
   stageIndex: number;
   amountPaise: number;
   receivedOn: string;
-  mode: PaymentModeName;
+  /** Null only when the caller allows it: a past total whose mode nobody recorded (the project master sheet). */
+  mode: PaymentModeName | null;
   note: string | null;
 }
 
@@ -159,6 +172,7 @@ export function checkPayments(
   raw: readonly PaymentInput[],
   stages: readonly { label: string; amountPaise: number }[],
   today: string,
+  opts: { modeOptional?: boolean } = {},
 ): { ok: true; value: CheckedPayment[] } | { ok: false; error: string } {
   if (raw.length > PAYMENTS_MAX) return { ok: false, error: `At most ${PAYMENTS_MAX} payments here; record the rest on the Payments tab.` };
   const out: CheckedPayment[] = [];
@@ -172,17 +186,42 @@ export function checkPayments(
     if (!Number.isInteger(amount) || amount <= 0) return { ok: false, error: `The amount for ${stage.label} should be in rupees, more than nothing.` };
     if (!isDay(r.receivedOn) || r.receivedOn < '2020-01-01') return { ok: false, error: `Pick the day the ${stage.label} payment arrived.` };
     if (r.receivedOn > today) return { ok: false, error: `The ${stage.label} payment cannot be dated in the future.` };
-    if (!isPaymentMode(r.mode)) return { ok: false, error: `Say how the ${stage.label} payment was made: UPI, bank transfer, cash or cheque.` };
+    const noMode = opts.modeOptional === true && (r.mode === null || r.mode === undefined || r.mode === '');
+    if (!noMode && !isPaymentMode(r.mode)) return { ok: false, error: `Say how the ${stage.label} payment was made: UPI, bank transfer, cash or cheque.` };
     const sum = (per.get(idx) ?? 0) + amount;
     if (sum > stage.amountPaise) return { ok: false, error: `More than ${stage.label} is owed was entered. Put the extra on the next stage.` };
     per.set(idx, sum);
     const note = typeof r.note === 'string' ? r.note.trim().replace(/\s+/g, ' ').slice(0, 120) || null : null;
-    out.push({ stageIndex: idx, amountPaise: amount, receivedOn: r.receivedOn, mode: r.mode, note });
+    out.push({ stageIndex: idx, amountPaise: amount, receivedOn: r.receivedOn, mode: noMode ? null : (r.mode as PaymentModeName), note });
   }
   return { ok: true, value: out };
 }
 
+/**
+ * One past total collected, laid on the stages in order (owner, 2 Dec 2026:
+ * the project master sheet has only "Collected"). Fills each stage before the
+ * next; anything above the whole value is left out and returned as `extra`,
+ * so a project never reads as owing a negative amount.
+ */
+export function splitCollected(
+  stages: readonly { amountPaise: number }[],
+  collectedPaise: number,
+  receivedOn: string,
+  note: string,
+): { payments: PaymentInput[]; extraPaise: number } {
+  let left = Math.max(0, Math.round(collectedPaise));
+  const payments: PaymentInput[] = [];
+  stages.forEach((s, i) => {
+    if (left <= 0 || s.amountPaise <= 0) return;
+    const take = Math.min(left, s.amountPaise);
+    payments.push({ stageIndex: i, amountPaise: take, receivedOn, mode: null, note });
+    left -= take;
+  });
+  return { payments, extraPaise: left };
+}
+
 /** The lead's and the project's line: "Brought in from the Hauspire quotation app (Q-2312)". */
 export function broughtInLine(sourceNumber: string | null): string {
+  if (sourceNumber?.startsWith('records:')) return `Brought in from the project records (${sourceNumber.slice('records:'.length)}), final value only`;
   return sourceNumber ? `Brought in from the Hauspire quotation app (Q-${sourceNumber.replace(/^Q-?/i, '')})` : 'Brought in as a running project, with a quotation built in the builder';
 }

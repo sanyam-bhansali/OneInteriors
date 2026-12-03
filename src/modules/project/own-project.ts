@@ -324,8 +324,9 @@ export async function startOwnProject(
 export interface OwnProjectWrite {
   member: StudioMemberRef;
   q: OwnQuoteRow;
-  customer: { name: string; phone: string; email: string | null };
-  existing: { id: string; role: string; deletedAt: Date | null; name: string | null; email: string | null } | null;
+  /** `phone` null: a past project brought in for the records (owner, 2 Dec 2026); no invite until a mobile is added. */
+  customer: { name: string; phone: string | null; email: string | null };
+  existing:{ id: string; role: string; deletedAt: Date | null; name: string | null; email: string | null } | null;
   emailTaken: boolean;
   startOn: Date;
   totalDays: number;
@@ -439,11 +440,13 @@ export async function writeOwnProject(tx: Prisma.TransactionClient, w: OwnProjec
     payload: { source: 'studio_own_client', payments: project.payments.length, totalDays },
     at: signedAt,
   });
-  const invite = await tx.homeProjectInvite.create({
-    data: { projectId: project.id, code, userId: user.id, phone, name, email, createdById: member.id },
-    select: { id: true },
-  });
-  await recordEvent(tx, { projectId: project.id, type: 'customer.invited', actor, refId: invite.id, at: signedAt });
+  if (phone) {
+    const invite = await tx.homeProjectInvite.create({
+      data: { projectId: project.id, code, userId: user.id, phone, name, email, createdById: member.id },
+      select: { id: true },
+    });
+    await recordEvent(tx, { projectId: project.id, type: 'customer.invited', actor, refId: invite.id, at: signedAt });
+  }
   await tx.auditLog.create({
     data: {
       actorId: member.userId,
@@ -547,6 +550,60 @@ export async function resendOwnInvite(member: StudioMemberRef | null, projectId:
   });
   const invite = await sendOwnInvite({ projectId, code, phone: last.phone, email: last.email, name: last.name, studio: last.project.introduction.studio.tradeName });
   return { ok: true, invite };
+}
+
+/**
+ * "Add the client's mobile and activate the app" (owner, 2 Dec 2026): a past
+ * project brought in for the records has a client account with no number and
+ * no invite. This puts the number on that account, its brief and its lead,
+ * and makes the invite, so the invite banner (link, one-time password) takes
+ * over. Nothing is sent from here. `project.create`, like a new invite link.
+ */
+export async function addClientMobile(member: StudioMemberRef | null, projectId: string, rawPhone: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!member) return { ok: false, error: ACCESS_ERRORS.signIn };
+  if (!can(member, 'project.create')) return { ok: false, error: ACCESS_ERRORS.notYourRole };
+  const check = checkCustomer({ name: 'Client', phone: typeof rawPhone === 'string' ? rawPhone : '' });
+  if (!check.ok) return check;
+  const phone = check.value.phone;
+  const p = await prisma.homeProject.findFirst({
+    where: { id: String(projectId).slice(0, 64), cancelledAt: null, introduction: { studioId: member.studioId, source: 'STUDIO_OWN_CLIENT' } },
+    select: {
+      id: true,
+      introductionId: true,
+      invites: { where: { revokedAt: null }, select: { id: true } },
+      introduction: { select: { brief: { select: { id: true, contactName: true, user: { select: { id: true, phone: true, name: true, email: true } } } } } },
+    },
+  });
+  if (!p) return { ok: false, error: ACCESS_ERRORS.notYours };
+  if (needsAssignment(member.role)) {
+    const on = await prisma.studioProjectMember.findUnique({ where: { homeProjectId_memberId: { homeProjectId: p.id, memberId: member.id } }, select: { id: true } });
+    if (!on) return { ok: false, error: ACCESS_ERRORS.notYours };
+  }
+  const user = p.introduction.brief.user;
+  if (!user) return { ok: false, error: ACCESS_ERRORS.notYours };
+  if (user.phone || p.invites.length > 0) return { ok: false, error: 'This client already has a mobile number on the app. Use the invite above.' };
+  const holder = await prisma.user.findUnique({ where: { phone }, select: { id: true, role: true, deletedAt: true } });
+  const refused = accountRefusal(holder);
+  if (refused) return { ok: false, error: refused };
+  if (holder) return { ok: false, error: 'This number already has a client account with One Interiors. Ask the client for the number they will use for this project.' };
+  const name = user.name?.trim() || p.introduction.brief.contactName?.trim() || 'Client';
+  const ten = phone.replace(/^\+91/, '');
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: user.id }, data: { phone } });
+      await tx.brief.update({ where: { id: p.introduction.brief.id }, data: { contactPhone: phone } });
+      /* The lead keeps the 10-digit form leads use; only a lead with no number of its own. */
+      await tx.studioClient.updateMany({ where: { studioId: member.studioId, bookedIntroductionId: p.introductionId, phone: null }, data: { phone: ten } });
+      const row = await tx.homeProjectInvite.create({ data: { projectId: p.id, code: freshCode(), userId: user.id, phone, name, email: user.email, createdById: member.id }, select: { id: true } });
+      await recordEvent(tx, { projectId: p.id, type: 'customer.invited', actor: { type: 'STUDIO', id: member.userId }, refId: row.id, payload: { mobileAdded: true } });
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return { ok: false, error: 'This number already has an account with One Interiors. Ask the client for another number.' };
+    }
+    throw error;
+  }
+  return { ok: true };
 }
 
 // ── The customer opens the link ────────────────────────────────

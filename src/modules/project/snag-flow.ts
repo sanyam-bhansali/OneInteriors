@@ -50,6 +50,8 @@ import { mayRaiseSnag, windowDayLabel } from './snag-window';
 import { snagWindowFor } from './snag-window-store';
 import { asSpeechLang, listen } from '@/modules/speech';
 import { ownsPath } from './site-log-rules';
+import { CLEAR_PAYMENTS_FIRST, paymentGate } from '@/modules/aftercare/rules';
+import { CUSTOMER_PAYMENT_SELECT, CUSTOMER_QUOTE_CHANGE_SELECT, customerLedger } from '@/modules/portal/money-locker-view';
 import { readVoice, unstoredAllowed } from './site-log-storage';
 import { canWrite, eventsOrLegacy, legacySnagStatus, openSnagCount, snagStatus, type SnagEventKind, type SnagEventLike } from './snag-status';
 
@@ -327,9 +329,25 @@ export async function raiseSnagAsCustomer(
 ): Promise<SnagResult> {
   const project = await prisma.homeProject.findUnique({
     where: { id: projectId },
-    select: { phase: true, warrantyEndsOn: true, introduction: { select: { studioId: true, brief: { select: { userId: true } } } } },
+    select: {
+      phase: true,
+      warrantyEndsOn: true,
+      outcome: true,
+      paymentPhases: true,
+      payments: { select: CUSTOMER_PAYMENT_SELECT },
+      quoteChanges: { select: CUSTOMER_QUOTE_CHANGE_SELECT },
+      introduction: { select: { studioId: true, brief: { select: { userId: true } } } },
+    },
   });
   if (!project || project.introduction.brief.userId !== userId) return { ok: false, error: 'That project is not yours.' };
+  if (project.outcome === 'CANCELLED') return { ok: false, error: SNAG_ERRORS.warrantyOver };
+  /*
+   * The payment gate, as for warranty and service (owner, 3 Dec 2026: "when the
+   * client goes to add a snag and payment is pending, that is what it shows").
+   * The client still sees every snag the studio has listed; only raising waits.
+   */
+  const gate = paymentGate(customerLedger(project));
+  if (gate.pendingPaise !== null && !gate.cleared) return { ok: false, error: gate.message ?? CLEAR_PAYMENTS_FIRST };
   /* The project lifecycle (owner, 13 Oct 2026): after the handover sign-off a snag is a warranty snag; after the warranty, none. */
   const phase = isPhase(project.phase) ? effectivePhase(project.phase, project.warrantyEndsOn ? dayFromDb(project.warrantyEndsOn) : null, new Date()) : 'DESIGN';
   if (phase === 'CLOSED') return { ok: false, error: SNAG_ERRORS.warrantyOver };

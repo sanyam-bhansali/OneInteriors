@@ -25,6 +25,7 @@ const db = vi.hoisted(() => {
     snagEvents: [] as Row[],
     projectEvents: [] as Row[],
     projectUpdates: 0,
+    owes: false,
   };
   const members: Record<string, { id: string; studioId: string; userId: string; role: Role; status: 'ACTIVE' | 'SUSPENDED'; createdAt: Date; user: { name: string } }> = {
     'u-owner': { id: 'm-owner', studioId: 's1', userId: 'u-owner', role: 'OWNER', status: 'ACTIVE', createdAt: new Date(1), user: { name: 'Neha' } },
@@ -46,6 +47,23 @@ const db = vi.hoisted(() => {
             { label: 'Handover', pct: 20, amountPaise: 2_00_000_00 },
           ],
           paidPhases: [],
+          /* Paid in full unless a test says the client owes (owner, 3 Dec 2026: no snag raising while money is pending). */
+          payments: (state.owes ? [0, 1] : [0, 1, 2]).map((i) => ({
+            id: `pay${i}`,
+            stageIndex: i,
+            amountPaise: BigInt(i === 2 ? 2_00_000_00 : 4_00_000_00),
+            receivedOn: new Date('2026-01-10'),
+            mode: 'UPI',
+            receiptDocumentId: null,
+            correctsId: null,
+            recordedById: 'u-acc',
+            beforeJoining: true,
+            recordedAt: new Date('2026-01-10'),
+            customerConfirmedAt: null,
+            disputedAt: null,
+            changeOrderId: null,
+          })),
+          quoteChanges: [],
         }
       : null;
   let seq = 0;
@@ -142,7 +160,7 @@ const db = vi.hoisted(() => {
       }
     }),
   };
-  return { client, state, members, reset: () => ((state.snags = []), (state.snagEvents = []), (state.projectEvents = []), (state.projectUpdates = 0), (seq = 0)) };
+  return { client, state, members, reset: () => ((state.snags = []), (state.snagEvents = []), (state.projectEvents = []), (state.projectUpdates = 0), (state.owes = false), (seq = 0)) };
 });
 vi.mock('@/lib/prisma', () => ({ prisma: db.client }));
 
@@ -246,6 +264,16 @@ describe('raising', () => {
   it('the customer must add a photo', async () => {
     as('u-customer', 'CUSTOMER');
     expect(await raiseSnagAsCustomer('u-customer', 'p1', { title: 'Gap above the wardrobe' }, [])).toEqual({ ok: false, error: SNAG_ERRORS.needsPhoto });
+    expect(db.state.snags).toHaveLength(0);
+  });
+
+  it('a client who owes money is told to clear it first, and nothing is raised (owner, 3 Dec 2026)', async () => {
+    db.state.owes = true;
+    as('u-customer', 'CUSTOMER');
+    const r = await raiseSnagAsCustomer('u-customer', 'p1', { title: 'Gap above the wardrobe' }, [photo()]);
+    expect(r).toMatchObject({ ok: false });
+    expect(!r.ok && r.error).toContain('Please clear your payments first.');
+    expect(!r.ok && r.error).toContain('2,00,000');
     expect(db.state.snags).toHaveLength(0);
   });
 

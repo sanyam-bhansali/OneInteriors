@@ -88,6 +88,12 @@ export default async function PaymentsDeskPage() {
               Money due
             </Link>
           ) : null}
+          {/* Made, pending and lost across every project (owner, 2 Dec 2026). */}
+          {seesMoneyDue(member) ? (
+            <Link href="/studio/payments/money" className="btn sec">
+              Money book
+            </Link>
+          ) : null}
         </div>
       </div>
 

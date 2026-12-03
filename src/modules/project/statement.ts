@@ -169,6 +169,7 @@ export async function moneyDueList(): Promise<MoneyDueView | null> {
     select: {
       id: true,
       closedOutAt: true,
+      outcome: true,
       paymentPhases: true,
       paidPhases: true,
       payments: { select: ROW_SELECT },
@@ -176,8 +177,9 @@ export async function moneyDueList(): Promise<MoneyDueView | null> {
       introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true, contactName: true, user: { select: { name: true } } } } } },
     },
   });
-  const projects = rows.map((p) => ({ id: p.id, label: siteLabel(p.introduction.brief), customer: clientOf(p.introduction.brief), ledger: ledgerOf(p), closed: p.closedOutAt !== null }));
+  const projects = rows.map((p) => ({ id: p.id, label: siteLabel(p.introduction.brief), customer: clientOf(p.introduction.brief), ledger: ledgerOf(p), closed: p.closedOutAt !== null, lost: p.outcome === 'CANCELLED' }));
   /* Running: a closed-out project stays on the list while it still owes money. */
-  const running = projects.filter((p) => !p.closed || (p.ledger?.balancePaise ?? 0) > 0);
+  /* Lost money is not chased (owner, 2 Dec 2026): a cancelled booking is off this list; the money book shows it. */
+  const running = projects.filter((p) => !p.lost && (!p.closed || (p.ledger?.balancePaise ?? 0) > 0));
   return { ...moneyDue(running), canOpen: member.role !== 'ACCOUNTS' };
 }
