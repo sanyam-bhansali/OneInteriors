@@ -68,6 +68,7 @@ export const AFTERCARE_ERRORS = {
   notYours: 'That project is not yours.',
   ownerOnly: 'Only the person whose home it is can raise this.',
   notOpen: 'This is not open for your project yet.',
+  ended: 'Your project was closed without a handover, so warranty and service visits are not available for it. Call your studio.',
   needsPhoto: 'Add at least one photo of the problem.',
   area: 'Pick what the problem is about.',
   category: 'Pick what kind of work it is.',
@@ -82,6 +83,7 @@ const PROJECT_SELECT = {
   warrantyEndsOn: true,
   handoverSignedAt: true,
   cancelledAt: true,
+  outcome: true,
   paymentPhases: true,
   payments: { select: CUSTOMER_PAYMENT_SELECT },
   quoteChanges: { select: CUSTOMER_QUOTE_CHANGE_SELECT },
@@ -117,6 +119,8 @@ async function load(userId: string, projectId: string): Promise<{ ok: true; v: L
   if (!owner && !family) return { ok: false, error: AFTERCARE_ERRORS.notYours };
   /* Max studios only while it is tested (owner, 20 Nov 2026). */
   if (planOf(p.introduction.studio) !== 'MAX') return { ok: false, error: AFTERCARE_ERRORS.notOpen };
+  /* Closed not successful, or cancelled after booking (owner, 2 Dec 2026): no warranty, no service. */
+  if (p.outcome) return { ok: false, error: AFTERCARE_ERRORS.ended };
   const phase = isPhase(p.phase) ? effectivePhase(p.phase, p.warrantyEndsOn ? dayFromDb(p.warrantyEndsOn) : null, new Date()) : 'DESIGN';
   const freeUntil = freeServiceUntil(p.handoverSignedAt ? istDay(p.handoverSignedAt) : null);
   return { ok: true, v: { p, owner, studioId: p.introduction.studioId, phase, gate: paymentGate(customerLedger(p)), freeUntil } };

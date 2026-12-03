@@ -10,7 +10,7 @@ import Link from 'next/link';
  * /studio/clients/analytics stay closed to anyone without `lead.analytics`
  * (studio/surfaces.ts), so `full` is false for them and only Overview shows.
  */
-export function AnalyticsTabs({ active, full = true }: { active: 'overview' | 'leads' | 'calling'; full?: boolean }) {
+export function AnalyticsTabs({ active, full = true, money = false }: { active: 'overview' | 'leads' | 'calling'; full?: boolean; money?: boolean }) {
   if (!full) return null;
   return (
     <nav className="atabs" aria-label="Which numbers" style={{ alignSelf: 'flex-start' }}>
@@ -23,6 +23,8 @@ export function AnalyticsTabs({ active, full = true }: { active: 'overview' | 'l
       <Link href="/studio/clients/analytics/calling" aria-current={active === 'calling' ? 'page' : undefined}>
         Calling
       </Link>
+      {/* Made, pending and lost (owner, 2 Dec 2026): lives with Payments, where accounts and directors see it too. */}
+      {money ? <Link href="/studio/payments/money">Money</Link> : null}
     </nav>
   );
 }

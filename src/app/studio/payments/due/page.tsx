@@ -29,6 +29,9 @@ export default async function MoneyDuePage() {
           </p>
         </div>
         <div className="hstack">
+          <Link href="/studio/payments/money" className="btn ghost">
+            Money book
+          </Link>
           <Link href="/studio/payments" className="btn ghost">
             Payments
           </Link>

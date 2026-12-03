@@ -19,6 +19,7 @@ import { PlanTab as PlanEditor } from './PlanTab';
 import { planForStudio } from '@/modules/project/plan-edit';
 import { studioDecisions } from '@/modules/project/decision-flow';
 import { InviteBanner } from './InviteBanner';
+import { AddMobileCard } from './AddMobileCard';
 import { broughtInOf } from '@/modules/studio-bring-in/bring-in';
 /* Studio OS Phase 2: the design phase (modules/studio-design). */
 import { DesignTab as DesignSection } from './DesignTab';
@@ -243,6 +244,8 @@ export default async function ProjectWorkspacePage({
           justStarted={started === '1'}
           canResend={w.canInvite}
         />
+      ) : w.ownClient && w.canInvite && !w.customerJoined ? (
+        <AddMobileCard projectId={w.id} customer={w.customerFirst} />
       ) : null}
 
       {hold ? <HoldCard view={hold} customer={w.customerFirst} /> : null}
