@@ -37,12 +37,19 @@ export interface ProjectCardFacts {
 }
 
 export interface ProjectKpiInput {
-  board: { design: readonly ProjectCardFacts[]; execution: readonly ProjectCardFacts[]; snags: readonly ProjectCardFacts[]; closures: readonly unknown[] } | null;
+  board: {
+    design: readonly ProjectCardFacts[];
+    execution: readonly ProjectCardFacts[];
+    snags: readonly ProjectCardFacts[];
+    /** Completed (owner, 3 Dec 2026): in warranty, warranty over, not successful. */
+    completed?: readonly (ProjectCardFacts & { phase: string })[];
+    closures: readonly unknown[];
+  } | null;
   /** The Projects page's rows: the studio's late days of them, the customer's share, decisions waiting, the next payment. */
   rows: readonly { lateDays: number; customerLateDays: number; waiting: readonly { overdue: boolean }[]; nextPayment: { amountPaise: number; toRecord: boolean } | null }[];
   money: boolean;
   /** Which lifecycle tab is on screen. */
-  tab?: 'design' | 'execution' | 'snags';
+  tab?: 'design' | 'execution' | 'snags' | 'completed';
   base?: string;
 }
 
@@ -77,6 +84,10 @@ export function projectKpis(i: ProjectKpiInput): Kpi[] {
         active: i.tab === 'snags',
       },
     );
+    if (b.completed) {
+      const warranty = b.completed.filter((c) => c.phase === 'WARRANTY').length;
+      out.push({ label: 'Completed', value: b.completed.length, note: `${warranty.toLocaleString('en-IN')} in warranty`, href: `${base}?tab=completed`, active: i.tab === 'completed' });
+    }
   }
   out.push(
     { label: 'Running late', value: ours, note: ours ? 'on us' : onClients ? `nothing on us · ${plural(onClients, 'project')} waiting on clients` : 'nothing late', tone: ours ? 'bad' : 'good' },
@@ -97,7 +108,7 @@ export function designKpis(i: {
   board: { design: readonly ProjectCardFacts[]; closures: readonly unknown[] } | null;
   designers: readonly { projects: readonly unknown[] }[] | null;
   unassigned: number;
-  tab?: 'design' | 'execution' | 'snags';
+  tab?: 'design' | 'execution' | 'snags' | 'completed';
 }): Kpi[] {
   const d = i.board?.design ?? [];
   const late = d.filter((c) => c.lateDays > 0).length;

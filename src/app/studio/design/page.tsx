@@ -40,7 +40,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
     newProjectsForMe().catch(() => null),
   ]);
   /* By designer (owner, 1 Nov 2026): the owner, a PM and the design head narrow the board to one designer's projects. */
-  const choices = fullBoard?.scope === 'studio' ? designerChoices([...fullBoard.design, ...fullBoard.preExecution, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.closed]) : [];
+  const choices = fullBoard?.scope === 'studio' ? designerChoices([...fullBoard.design, ...fullBoard.preExecution, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.completed, ...fullBoard.cancelled]) : [];
   const picked = pickDesigner(designer, choices);
   const narrowed: LifecycleBoard | null = fullBoard && picked ? narrowBoard(fullBoard, picked) : fullBoard;
   /* Sort and filter (owner, 20 Nov 2026; studio/board-view.ts): the numbers above stay on every project, the cards follow the view. */
@@ -263,5 +263,5 @@ function Designer({ d, showLoad }: { d: DesignerRow; showLoad: boolean }) {
 /** The board with only the picked designer's projects (designer-filter.ts). */
 function narrowBoard(b: LifecycleBoard, picked: string): LifecycleBoard {
   const keep = <T extends { designerId: string | null }>(l: T[]) => l.filter((c) => byDesigner(c.designerId, picked));
-  return { ...b, design: keep(b.design), preExecution: keep(b.preExecution), execution: keep(b.execution), snags: keep(b.snags), closed: keep(b.closed), closures: keep(b.closures) };
+  return { ...b, design: keep(b.design), preExecution: keep(b.preExecution), execution: keep(b.execution), snags: keep(b.snags), completed: keep(b.completed), cancelled: keep(b.cancelled), closed: keep(b.closed), closures: keep(b.closures) };
 }

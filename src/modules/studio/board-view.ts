@@ -131,7 +131,7 @@ export function compareCards(sort: BoardSort): (a: Card, b: Card) => number {
 }
 
 /** The board with the view applied to every column. The default view leaves the board exactly as built. */
-export function applyBoardView<B extends Pick<LifecycleBoard, 'design' | 'preExecution' | 'execution' | 'snags' | 'closed' | 'closures'>>(b: B, v: BoardView): B {
+export function applyBoardView<B extends Pick<LifecycleBoard, 'design' | 'preExecution' | 'execution' | 'snags' | 'completed' | 'cancelled' | 'closed' | 'closures'>>(b: B, v: BoardView): B {
   if (isDefaultView(v)) return { ...b, design: newOnTop(b.design) };
   const by = compareCards(v.sort);
   const pick = (l: BoardCard[], resort = true) => {
@@ -139,5 +139,5 @@ export function applyBoardView<B extends Pick<LifecycleBoard, 'design' | 'preExe
     return resort && v.sort !== 'stars' ? [...kept].sort(by) : kept;
   };
   // Execution keeps closures on top unless a sort is picked; snags keep most-snags first unless a sort is picked.
-  return { ...b, design: newOnTop(pick(b.design)), preExecution: pick(b.preExecution), execution: pick(b.execution), snags: pick(b.snags), closed: pick(b.closed), closures: pick(b.closures, false) };
+  return { ...b, design: newOnTop(pick(b.design)), preExecution: pick(b.preExecution), execution: pick(b.execution), snags: pick(b.snags), completed: pick(b.completed), cancelled: pick(b.cancelled), closed: pick(b.closed), closures: pick(b.closures, false) };
 }
