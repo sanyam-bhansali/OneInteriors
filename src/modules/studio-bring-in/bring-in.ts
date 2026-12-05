@@ -379,7 +379,12 @@ export async function planPreviewAs(member: StudioMemberRef, input: { quote: Quo
 export type QuoteChoice =
   | { kind: 'import'; sourceId: string }
   | { kind: 'ours'; quoteId: string }
-  | { kind: 'value'; valuePaise: number; ref: string; quoteDate?: string };
+  /**
+   * `stages: 'studio'` (owner, 5 Dec 2026, running execution projects from the
+   * records): the studio's own payment stages instead of one 100% stage, so the
+   * client's next stage reads as on the signed quotation.
+   */
+  | { kind: 'value'; valuePaise: number; ref: string; quoteDate?: string; stages?: 'studio' };
 
 export const VALUE_LINE = 'Final project value';
 const VALUE_SCHEDULE: PaymentStage[] = [{ label: 'Project value', note: 'The agreed final value, as in the project records.', kind: 'PCT', pct: 100 }];
@@ -446,7 +451,8 @@ async function resolveQuote(studioId: string, choice: QuoteChoice): Promise<Reso
     if (!ref) return { ok: false, error: 'Say which record this project comes from.' };
     const quoteDate = isDayString(choice.quoteDate) ? choice.quoteDate : null;
     /* One stage, the whole value: the records have one total collected, not stage by stage, and a fixed booking stage can be more than a small cancelled booking. */
-    return { ok: true, kind: 'value', ref, quoteDate, contractPaise: v, schedule: VALUE_SCHEDULE, defaultDays: daysFor(studio.matchingProfile), config: null };
+    const schedule = choice.stages === 'studio' ? templateOrDefault(studio.paymentTemplate) : VALUE_SCHEDULE;
+    return { ok: true, kind: 'value', ref, quoteDate, contractPaise: v, schedule, defaultDays: daysFor(studio.matchingProfile), config: null };
   }
   return { ok: false, error: 'Pick or import the quotation first.' };
 }
