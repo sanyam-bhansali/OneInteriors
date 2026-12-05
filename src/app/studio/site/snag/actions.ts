@@ -26,6 +26,7 @@ export async function markFixedAction(
   input: {
     photoPaths: string[];
     fromGallery: boolean;
+    where?: { lat: number; lng: number } | null;
     voice: { path: string; transcript: string; lang: string | null; customerText: string } | null;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -34,6 +35,10 @@ export async function markFixedAction(
   const r = await markSnagFixed(id, {
     photoPaths: Array.isArray(input?.photoPaths) ? input.photoPaths.map((p) => String(p).slice(0, 200)).slice(0, 4) : [],
     fromGallery: Boolean(input?.fromGallery),
+    where:
+      input?.where && Number.isFinite(input.where.lat) && Number.isFinite(input.where.lng) && Math.abs(input.where.lat) <= 90 && Math.abs(input.where.lng) <= 180
+        ? { lat: Number(input.where.lat), lng: Number(input.where.lng) }
+        : null,
     voice: input?.voice
       ? {
           path: String(input.voice.path ?? '').slice(0, 200) || null,
