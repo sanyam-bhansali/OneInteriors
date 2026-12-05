@@ -110,7 +110,7 @@ describe('the bill reader’s reply', () => {
 describe('wiring', () => {
   it('the bill is required, and the phone lists my sites first and every other site after', () => {
     const store = readFileSync('src/modules/petty-cash/store.ts', 'utf8');
-    expect(store).toContain("return { ok: false, error: 'Add the bill photo or a screenshot of the payment. It is needed.' }");
+    expect(store).toContain("return { ok: false, error: 'Take a photo of the bill. It is needed.' }");
     const ui = readFileSync('src/app/studio/site/cash/CashUi.tsx', 'utf8');
     expect(ui).toContain('<optgroup label="My sites">');
     expect(ui).toContain('<optgroup label="Other sites">');

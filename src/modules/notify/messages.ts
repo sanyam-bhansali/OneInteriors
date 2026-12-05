@@ -163,7 +163,7 @@ export function messageFor(e: ProjectEvent): Message {
     case 'snag-fixed':
       return {
         template: 'snag.fixed',
-        title: 'Snag fixed',
+        title: 'Snag fixed and closed',
         body: clip(e.title, 160),
         url: `/app/snags`,
       };

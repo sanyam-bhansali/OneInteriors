@@ -591,11 +591,13 @@ export interface FixInput {
   voice?: { path: string | null; transcript: string; lang: string | null; customerText: string } | null;
   /** A typed sentence, when they would rather type (never required). */
   text?: string | null;
+  /** Where the phone was when the after photo was taken (owner, 5 Dec 2026: live, geo-tagged photos only). Office-only. */
+  where?: { lat: number; lng: number } | null;
 }
 
 /**
- * Mark fixed: the after photo is required. The snag waits for the customer —
- * it does not close here.
+ * Mark fixed: the after photo is required, and the fix closes the snag (owner,
+ * 5 Dec 2026: no client approval). The customer is told.
  */
 export async function markSnagFixed(snagId: string, input: FixInput, now = new Date()): Promise<SnagResult> {
   const snag = await snagById(snagId);
@@ -626,6 +628,7 @@ export async function markSnagFixed(snagId: string, input: FixInput, now = new D
         transcriptLang: voice?.lang?.slice(0, 12) ?? null,
         customerText,
         customerLang: customerText ? langOf(staff.customerLocale) : null,
+        internalNote: input.where ? `After photo taken at ${input.where.lat.toFixed(5)}, ${input.where.lng.toFixed(5)}` : null,
       },
       legacy: { fixedAt: now, fixedNote: customerText, fixedPhotoPaths: stored.paths },
       payload: { photos: stored.paths.length, voice: Boolean(voice?.path), fromGallery: Boolean(input.fromGallery) },
@@ -671,6 +674,9 @@ export async function hearSnagFix(
 
 // ── The seven-day close (cron) ─────────────────────────────────
 
+/** Off since 5 Dec 2026 (the fix closes the snag). Kept to switch back on if client approval returns. */
+const AUTO_CLOSE_ON = false as boolean;
+
 /**
  * Close every fix nobody answered within seven days, and tell the customer.
  * Idempotent: the dedupe key on the project event means a second run (or two
@@ -678,6 +684,8 @@ export async function hearSnagFix(
  * FIXED — every fix sets it, and only a REOPENED unsets it.
  */
 export async function autoCloseSnags(now = new Date(), limit = 500): Promise<{ closed: number }> {
+  /* Since 5 Dec 2026 a fix closes the snag at once, so nothing waits seven days. */
+  if (!AUTO_CLOSE_ON) return { closed: 0 };
   const candidates = await prisma.homeSnag.findMany({
     where: { status: 'FIXED', fixedAt: { lte: new Date(now.getTime() - 7 * 86_400_000) } },
     select: {

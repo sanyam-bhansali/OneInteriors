@@ -26,7 +26,7 @@ export interface InboxSnag {
   fixedLabel: string | null;
   autoClosesLabel: string | null;
   closedLabel: string | null;
-  closedBy: 'customer' | 'auto' | null;
+  closedBy: 'studio' | 'customer' | 'auto' | null;
   before: string | null;
   after: string | null;
   reopenCount: number;
@@ -118,7 +118,7 @@ export function SnagInbox(props: {
                     <span className={`block ${muted}`}>{[s.room, s.raisedLine].filter(Boolean).join(' · ')}</span>
                   </span>
                   <span className="text-right text-[12.5px] text-[var(--good)]">
-                    {s.closedBy === 'auto' ? 'Closed after 7 days' : `Closed · ${customerFirst} confirmed`}
+                    {s.closedBy === 'studio' ? 'Fixed · closed' : s.closedBy === 'auto' ? 'Closed after 7 days' : `Closed · ${customerFirst} confirmed`}
                     {s.closedLabel ? <span className={`block ${muted}`}>{s.closedLabel}</span> : null}
                   </span>
                 </li>

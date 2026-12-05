@@ -90,7 +90,7 @@ export interface StudioSnag {
   fixedAt: Date | null;
   autoClosesAt: Date | null;
   closedAt: Date | null;
-  closedBy: 'customer' | 'auto' | null;
+  closedBy: 'studio' | 'customer' | 'auto' | null;
   before: string[];
   after: string[];
   /** Times the customer said "not fixed". */

@@ -81,7 +81,7 @@ export async function logExpense(form: FormData, now = new Date()): Promise<Pett
   const spentRaw = String(form.get('spentOn') ?? '');
   const spentOn = isDay(spentRaw) && spentRaw <= istDay(now) ? spentRaw : istDay(now);
   const bill = form.get('bill');
-  if (!(bill instanceof File) || bill.size === 0) return { ok: false, error: 'Add the bill photo or a screenshot of the payment. It is needed.' };
+  if (!(bill instanceof File) || bill.size === 0) return { ok: false, error: 'Take a photo of the bill. It is needed.' };
 
   const bytes = Buffer.from(await bill.arrayBuffer());
   const billHash = createHash('sha256').update(bytes).digest('hex');
