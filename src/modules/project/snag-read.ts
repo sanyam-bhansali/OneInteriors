@@ -15,7 +15,7 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentUser, hasRole } from '@/modules/auth/session';
 import { currentMember, memberOnProject } from '@/modules/studio/access';
 import { projectsVisibleTo } from '@/modules/studio/roles';
-import { firstName, homeLabel } from '@/modules/studio/workspace-view';
+import { firstName, clientName, homeLabel } from '@/modules/studio/workspace-view';
 import { signedPhotoMap } from './site-log-storage';
 import { istDay } from './working-days';
 import { assigneesFor } from './snag-flow';
@@ -222,7 +222,7 @@ export interface SiteSnag extends StudioSnag {
 
 const PROJECT_FOR_SITE = {
   id: true,
-  introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true, user: { select: { name: true } } } } } },
+  introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true, contactName: true, user: { select: { name: true } } } } } },
 } as const;
 
 /**
@@ -246,7 +246,7 @@ export async function siteSnagList(now = new Date()): Promise<SiteSnag[]> {
     for (const r of p.snags as unknown as Row[]) {
       const s = toStudioSnag(r, links, now);
       if (!['raised', 'accepted', 'reopened'].includes(s.state)) continue;
-      out.push({ ...s, home: homeLabel(brief), customerFirst: firstName(brief.user?.name), mine: s.assigneeId === member.id, canFix: true });
+      out.push({ ...s, home: clientName(brief) ?? homeLabel(brief), customerFirst: firstName(clientName(brief)), mine: s.assigneeId === member.id, canFix: true });
     }
   }
   return out.sort((a, b) => (a.mine !== b.mine ? (a.mine ? -1 : 1) : inboxOrder(a, b)));
@@ -262,5 +262,5 @@ export async function siteSnag(snagId: string, now = new Date()): Promise<SiteSn
   const links = await signedPhotoMap(allPaths([r]));
   const s = toStudioSnag(r, links, now);
   const brief = r.project.introduction.brief;
-  return { ...s, home: homeLabel(brief), customerFirst: firstName(brief.user?.name), mine: s.assigneeId === check.member.id, canFix: check.access.may('snag.fix') };
+  return { ...s, home: clientName(brief) ?? homeLabel(brief), customerFirst: firstName(clientName(brief)), mine: s.assigneeId === check.member.id, canFix: check.access.may('snag.fix') };
 }

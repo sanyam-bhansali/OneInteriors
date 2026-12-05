@@ -96,7 +96,8 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <span className="st-title">{c.home}</span>
         <span className="st-line">
-          {c.stage ? t('card.line', { customer: c.customerFirst, stage: c.stage, day: c.day, of: c.of }) : t('card.lineNoStage', { customer: c.customerFirst, day: c.day, of: c.of })}
+          {c.place ? `${c.place} · ` : ''}
+          {c.stage ? t('card.line', { stage: c.stage, day: c.day, of: c.of }) : t('card.lineNoStage', { day: c.day, of: c.of })}
         </span>
       </div>
 
