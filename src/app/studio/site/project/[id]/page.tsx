@@ -39,7 +39,7 @@ export default async function SiteProjectPage({ params }: { params: Promise<{ id
           </svg>
         </Link>
         <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span className="sub">{p.home}</span>
+          {p.home !== 'A home' ? <span className="sub">{p.home}</span> : null}
           <h1>{p.client}</h1>
         </div>
       </div>
