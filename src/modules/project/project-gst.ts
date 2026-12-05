@@ -20,6 +20,16 @@ import { pctOfRupees } from '@/modules/studio-quote/pricing';
 export const PROJECT_GST_BPS = 1800;
 export const GST_PCT_MIN = 1;
 export const GST_PCT_MAX = 100;
+/** GST is on by default for a new project, on this share of the value (owner, 5 Dec 2026: "Make the gst default on"). */
+export const GST_PCT_DEFAULT = 30;
+
+/**
+ * The GST share a new project starts with: the default, unless its quotation
+ * already charges GST on its lines (`gstBps` above 0), which would charge it twice.
+ */
+export function defaultGstPct(quoteGstBps: number | null | undefined): number | null {
+  return quoteGstBps && quoteGstBps > 0 ? null : GST_PCT_DEFAULT;
+}
 
 export interface GstStage {
   label: string;
