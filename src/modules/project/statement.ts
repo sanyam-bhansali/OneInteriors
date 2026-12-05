@@ -85,6 +85,19 @@ export interface ProjectStatement {
   quoteId: string | null;
 }
 
+/**
+ * The project's Design Final quotation (owner, 5 Dec 2026: "it should always
+ * take design final"): the one linked when the design was closed, else the
+ * newest Design Final made from the signed quotation while design is still on.
+ * Null only when no Design Final was ever made.
+ */
+export async function designFinalQuoteOf(studioId: string, p: { designFinalQuoteId: string | null; signedQuoteId: string | null }): Promise<string | null> {
+  if (p.designFinalQuoteId) return p.designFinalQuoteId;
+  if (!p.signedQuoteId) return null;
+  const df = await prisma.studioQuote.findFirst({ where: { studioId, basedOnId: p.signedQuoteId, stage: 'DESIGN' }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+  return df?.id ?? null;
+}
+
 const clientOf = (b: { contactName: string | null; user: { name: string | null } | null }) => b.contactName?.trim() || b.user?.name?.trim() || 'Client';
 
 /** One project's statement; null when the member may not read its money or nothing was signed in the app. */
@@ -95,14 +108,15 @@ export async function projectStatement(projectId: string, now = new Date()): Pro
   if (!p) return null;
   const l = ledgerOf(p);
   if (!l) return null;
-  const quoteIds = [p.designFinalQuoteId, p.signedQuoteId, ...p.changeOrders.map((o) => o.scopeQuoteId)].filter((x): x is string => Boolean(x));
+  const designId = await designFinalQuoteOf(staff.studioId, p);
+  const quoteIds = [designId, p.signedQuoteId, ...p.changeOrders.map((o) => o.scopeQuoteId)].filter((x): x is string => Boolean(x));
   const quotes = quoteIds.length
     ? await prisma.studioQuote.findMany({ where: { id: { in: quoteIds }, studioId: staff.studioId }, select: { id: true, number: true } })
     : [];
   const number = new Map(quotes.map((q) => [q.id, q.number]));
   const statuses = new Map(rowStatuses(p.payments.map(toLedgerRow)).map((r) => [r.id, r.status]));
   const statement = buildStatement({
-    quoteNumber: (p.designFinalQuoteId && number.get(p.designFinalQuoteId)) || (p.signedQuoteId && number.get(p.signedQuoteId)) || null,
+    quoteNumber: (designId && number.get(designId)) || (p.signedQuoteId && number.get(p.signedQuoteId)) || null,
     ledger: l,
     orders: p.changeOrders.map((o) => ({
       id: o.id,
@@ -123,8 +137,8 @@ export async function projectStatement(projectId: string, now = new Date()): Pro
     on: new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10),
     statement,
     issuer: await issuerFor(staff.studioId),
-    quotes: { signed: (p.signedQuoteId && number.get(p.signedQuoteId)) || null, designFinal: (p.designFinalQuoteId && number.get(p.designFinalQuoteId)) || null },
-    quoteId: [p.designFinalQuoteId, p.signedQuoteId].find((x): x is string => Boolean(x && number.has(x))) ?? null,
+    quotes: { signed: (p.signedQuoteId && number.get(p.signedQuoteId)) || null, designFinal: (designId && number.get(designId)) || null },
+    quoteId: [designId, p.signedQuoteId].find((x): x is string => Boolean(x && number.has(x))) ?? null,
   };
 }
 

@@ -15,6 +15,7 @@ import { localityLabel } from '@/modules/brief/types';
 import { projectDocuments } from '@/modules/studio-design/documents-store';
 import { bhkLabel, clientName, homeLabel } from '@/modules/studio/workspace-view';
 import { ledgerOf, MONEY_SELECT } from './payments-flow';
+import { designFinalQuoteOf } from './statement';
 import { rupees, type StageState } from './payment-ledger';
 import { dayFromDb, istDay } from './working-days';
 import { formatQty, UNIT_LABELS, type QuoteUnitName } from '@/modules/studio-quote/pricing';
@@ -86,7 +87,8 @@ export async function siteProject(projectId: string): Promise<SiteProjectView | 
     },
   });
   if (!p) return null;
-  const quoteId = p.designFinalQuoteId ?? p.signedQuoteId;
+  const designId = await designFinalQuoteOf(check.member.studioId, p);
+  const quoteId = designId ?? p.signedQuoteId;
   const q = quoteId
     ? await prisma.studioQuote.findFirst({
         where: { id: quoteId, studioId: check.member.studioId },
@@ -146,6 +148,6 @@ export async function siteProject(projectId: string): Promise<SiteProjectView | 
     totals: l && seesMoney ? { total: rupees(l.totalPaise), paid: rupees(l.paidPaise), balance: rupees(l.balancePaise) } : null,
     documents,
     missing: docs?.handoverMissing ?? [],
-    quote: q ? { label: p.designFinalQuoteId ? 'Design final quotation' : 'Sales final quotation', number: q.number, rooms } : null,
+    quote: q ? { label: designId ? 'Design final quotation' : 'Sales final quotation', number: q.number, rooms } : null,
   };
 }
