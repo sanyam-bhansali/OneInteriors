@@ -395,7 +395,8 @@ export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[
   const [studio, projects] = await Promise.all([
     prisma.studio.findUnique({ where: { id: member.studioId }, select: { tradeName: true, workingDays: true, holidays: { where: { day: dayToDb(today) }, select: { day: true } } } }),
     prisma.homeProject.findMany({
-      where: { ...projectsVisibleTo(member), cancelledAt: null },
+      /* A site supervisor sees only projects in execution or snags (owner, 5 Dec 2026); others keep every site. */
+      where: { ...projectsVisibleTo(member), cancelledAt: null, ...(member.role === 'SUPERVISOR' ? { phase: { in: ['EXECUTION', 'SNAGS'] as ('EXECUTION' | 'SNAGS')[] } } : {}) },
       orderBy: { startOn: 'desc' },
       select: {
         id: true,
