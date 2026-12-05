@@ -33,7 +33,7 @@ import { prisma } from '@/lib/prisma';
 import { notify } from '@/modules/notify/service';
 import { ACCESS_ERRORS, can, currentMember, memberOnProject, projectsVisibleTo, type StudioMemberRef } from '@/modules/studio/access';
 import { usesOffice } from '@/modules/studio/surfaces';
-import { firstName, homeLabel } from '@/modules/studio/workspace-view';
+import { clientName, firstName, homeLabel, placeLabel } from '@/modules/studio/workspace-view';
 import { langOfLocale } from '@/modules/i18n/studio';
 import { asSpeechLang, listen, type Heard, type SpeechLang, type TickItem } from '@/modules/speech';
 import { recordEvent } from './events';
@@ -372,7 +372,10 @@ export interface SiteToday {
 
 export interface SiteCard {
   id: string;
+  /** The client's full name (the home's label when there is none). */
   home: string;
+  /** The home's label under the name; null when the title already is it or nothing is known. */
+  place: string | null;
   customerFirst: string;
   stage: string | null;
   /** Day n of the project, of m planned. */
@@ -418,7 +421,8 @@ export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[
     const day = Math.max(1, Math.floor((now.getTime() - p.startOn.getTime()) / 86_400_000) + 1);
     return {
       id: p.id,
-      home: homeLabel(p.introduction.brief),
+      home: clientName(p.introduction.brief) ?? homeLabel(p.introduction.brief),
+      place: clientName(p.introduction.brief) ? placeLabel(p.introduction.brief) : null,
       customerFirst: customerFirst(p.introduction.brief),
       stage: current?.name ?? null,
       day,
@@ -506,7 +510,7 @@ export async function postContext(projectId: string, now = new Date()): Promise<
     ok: true,
     context: {
       projectId,
-      home: homeLabel(p.introduction.brief),
+      home: clientName(p.introduction.brief) ?? homeLabel(p.introduction.brief),
       customerFirst: customerFirst(p.introduction.brief),
       customerLang: customerLang(p.introduction.brief),
       stage: stage ? { name: stage.name } : null,
