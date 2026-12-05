@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ledger, type LedgerRowInput } from '@/modules/project/payment-ledger';
 import { closureStepPlacement, dueAtClosure } from '@/modules/project/closure-due';
-import { buildStatement, isElectrical, moneyDue } from '@/modules/project/statement-rules';
+import { applyMoneyDueQuery, buildStatement, isElectrical, moneyDue, moneyDueStages, readMoneyDueQuery, type MoneyDueRow } from '@/modules/project/statement-rules';
 import { isProjectClosureStep, PROJECT_CLOSURE_STEP, STEP_TEMPLATE, templateFor } from '@/modules/project/step-template';
 import { stepsFor } from '@/modules/portal/quote-to-plan';
 import { projectSources, type Me, type ProjectFacts } from '@/modules/studio/my-work-rules';
@@ -167,6 +167,46 @@ describe('money due', () => {
       ['Bhat', 5_000_000, 'Handover'],
     ]);
     expect(out.totals).toEqual({ totalPaise: 200_000_000, paidPaise: 145_000_000, remainingPaise: 55_000_000 });
+  });
+});
+
+describe('money due: filter and sort (owner, 5 Dec 2026)', () => {
+  const r = (customer: string, total: number, paid: number, nextStage: string | null, idx: number, due: number): MoneyDueRow => ({
+    id: customer, label: `${customer} site`, customer, totalPaise: total, paidPaise: paid, remainingPaise: total - paid, nextStage, nextStageIndex: idx, nextDuePaise: due,
+  });
+  const rows = [
+    r('Kunal', 100, 0, 'Booking advance', 0, 10),
+    r('Radhika', 100, 40, 'Design closure', 2, 20),
+    r('Prasad', 90, 10, 'Design advance', 1, 15),
+    r('Omkar', 50, 50, null, 999, 0),
+  ];
+  it('reads the address, with safe fallbacks', () => {
+    expect(readMoneyDueQuery({})).toEqual({ q: '', stages: [], state: null, sort: 'remaining', dir: 'desc' });
+    expect(readMoneyDueQuery({ sort: 'customer' }).dir).toBe('asc');
+    expect(readMoneyDueQuery({ sort: 'nonsense', dir: 'up', due: 'x' })).toMatchObject({ sort: 'remaining', dir: 'desc', state: null });
+    expect(readMoneyDueQuery({ stage: ['Booking advance', 'Design advance'] }).stages).toEqual(['Booking advance', 'Design advance']);
+  });
+  it('filters by stage and by what is due; totals follow the rows shown', () => {
+    const q = readMoneyDueQuery({ stage: 'Design advance' });
+    expect(applyMoneyDueQuery(rows, q).rows.map((x) => x.customer)).toEqual(['Prasad']);
+    expect(applyMoneyDueQuery(rows, readMoneyDueQuery({ due: 'unpaid' })).rows.map((x) => x.customer)).toEqual(['Kunal']);
+    expect(applyMoneyDueQuery(rows, readMoneyDueQuery({ due: 'part' })).rows.map((x) => x.customer).sort()).toEqual(['Prasad', 'Radhika']);
+    expect(applyMoneyDueQuery(rows, readMoneyDueQuery({ due: 'paid' })).rows.map((x) => x.customer)).toEqual(['Omkar']);
+    const owes = applyMoneyDueQuery(rows, readMoneyDueQuery({ due: 'owes' }));
+    expect(owes.rows).toHaveLength(3);
+    expect(owes.totals).toEqual({ totalPaise: 290, paidPaise: 50, remainingPaise: 240 });
+    expect(applyMoneyDueQuery(rows, readMoneyDueQuery({ q: 'radh site' })).rows.map((x) => x.customer)).toEqual(['Radhika']);
+  });
+  it('sorts either way on any column', () => {
+    const names = (sp: Record<string, string>) => applyMoneyDueQuery(rows, readMoneyDueQuery(sp)).rows.map((x) => x.customer);
+    expect(names({ sort: 'customer', dir: 'asc' })).toEqual(['Kunal', 'Omkar', 'Prasad', 'Radhika']);
+    expect(names({ sort: 'customer', dir: 'desc' })).toEqual(['Radhika', 'Prasad', 'Omkar', 'Kunal']);
+    expect(names({ sort: 'due', dir: 'desc' })).toEqual(['Radhika', 'Prasad', 'Kunal', 'Omkar']);
+    expect(names({ sort: 'stage', dir: 'asc' })).toEqual(['Kunal', 'Prasad', 'Radhika', 'Omkar']);
+    expect(names({ sort: 'paid', dir: 'asc' })[0]).toBe('Kunal');
+  });
+  it('offers the stages in payment-plan order, paid in full last', () => {
+    expect(moneyDueStages(rows).map((s) => s.value)).toEqual(['Booking advance', 'Design advance', 'Design closure', 'Paid in full']);
   });
 });
 
