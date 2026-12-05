@@ -88,7 +88,7 @@ export const toLedgerRow = (r: RowRecord): LedgerRowInput => ({
   backfilled: isBackfilled(r),
 });
 
-const MONEY_SELECT = {
+export const MONEY_SELECT = {
   paymentPhases: true,
   paidPhases: true,
   payments: { select: ROW_SELECT },

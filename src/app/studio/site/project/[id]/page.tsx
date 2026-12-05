@@ -1,0 +1,114 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import type { Metadata } from 'next';
+import { getLang } from '@/modules/i18n/server';
+import { translator } from '@/modules/i18n/site';
+import { siteProject } from '@/modules/project/site-project';
+import { PROJECT_WORDS } from '../words';
+
+export const metadata: Metadata = { title: 'Project', robots: { index: false, follow: false } };
+export const dynamic = 'force-dynamic';
+
+/**
+ * Site mode · one project (owner, 5 Dec 2026): who and where, the team, the
+ * stages, the payment stages (paid or not; rupees only for those who may see
+ * money) and the handover documents to open on site. Read only.
+ */
+export default async function SiteProjectPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const [lang, p] = await Promise.all([getLang(), siteProject(id)]);
+  if (!p) notFound();
+  const t = translator(lang, PROJECT_WORDS);
+  const locale = lang === 'en' ? 'en-IN' : `${lang}-IN`;
+  const day = (d: string) => new Date(`${d}T00:00:00+05:30`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+  const stateWord = { paid: t('pay.paid'), part: t('pay.part'), due: t('pay.due'), later: t('pay.later') } as const;
+  const stateTone = { paid: 'var(--good)', part: 'var(--warn)', due: 'var(--bad)', later: 'var(--muted)' } as const;
+  const row = (label: string, value: React.ReactNode) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 15 }}>
+      <span className="st-line">{label}</span>
+      <span style={{ fontWeight: 500, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</span>
+    </div>
+  );
+
+  return (
+    <>
+      <div className="st-backhead">
+        <Link href="/studio/site" aria-label={t('back')}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+        </Link>
+        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span className="sub">{p.home}</span>
+          <h1>{p.client}</h1>
+        </div>
+      </div>
+
+      <div className="st-page" style={{ paddingTop: 8, gap: 12 }}>
+        <section className="st-sec" aria-label={t('info.h')}>
+          <h2>{t('info.h')}</h2>
+          {row(t('info.client'), p.client)}
+          {p.phone ? row(t('info.phone'), <a href={`tel:${p.phone}`}>{p.phone}</a>) : null}
+          {p.society ? row(t('info.society'), p.society) : null}
+          {p.locality ? row(t('info.area'), p.locality) : null}
+          {p.size ? row(t('info.size'), p.size) : null}
+          {row(t('info.start'), day(p.startOn))}
+          {p.handoverOn ? row(t('info.handover'), day(p.handoverOn)) : null}
+          {p.team.map((m, i) => (
+            <div key={i}>{row(m.role, m.name)}</div>
+          ))}
+        </section>
+
+        <section className="st-sec" aria-label={t('stages.h')}>
+          <h2>{t('stages.h')}</h2>
+          {p.stages.length === 0 ? <p className="st-hint" style={{ margin: 0 }}>{t('stages.none')}</p> : null}
+          {p.stages.map((s, i) => (
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 15, opacity: s.state === 'done' ? 0.6 : 1 }}>
+              <span style={{ fontWeight: s.state === 'now' ? 600 : 400 }}>
+                {s.state === 'done' ? '✓ ' : s.state === 'now' ? '● ' : ''}
+                {s.name}
+              </span>
+              <span className="st-line" style={{ whiteSpace: 'nowrap' }}>
+                {day(s.from)} – {day(s.to)}
+              </span>
+            </div>
+          ))}
+        </section>
+
+        <section className="st-sec" aria-label={t('pay.h')}>
+          <h2>{t('pay.h')}</h2>
+          {p.payments === null ? <p className="st-hint" style={{ margin: 0 }}>{t('pay.none')}</p> : null}
+          {(p.payments ?? []).map((s, i) => (
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 15 }}>
+              <span style={{ minWidth: 0 }}>
+                {s.label}
+                {s.pct !== null ? <span className="st-line"> · {s.pct}%</span> : null}
+                {s.amount ? <span className="st-line"> · {s.amount}</span> : null}
+              </span>
+              <span style={{ fontWeight: 600, color: stateTone[s.state], whiteSpace: 'nowrap' }}>{stateWord[s.state]}</span>
+            </div>
+          ))}
+          {p.totals ? (
+            <p className="st-hint" style={{ margin: 0 }}>
+              {t('pay.totals', { total: p.totals.total, paid: p.totals.paid, balance: p.totals.balance })}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="st-sec" aria-label={t('docs.h')}>
+          <h2>{t('docs.h')}</h2>
+          {p.documents.length === 0 ? <p className="st-hint" style={{ margin: 0 }}>{t('docs.none')}</p> : null}
+          {p.documents.map((d) => (
+            <a key={d.key} href={d.url} target="_blank" rel="noreferrer" download={d.fileName} className="st-link" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 15, minHeight: 44, alignItems: 'center' }}>
+              <span style={{ fontWeight: 500 }}>{d.label}</span>
+              <span className="st-line" style={{ whiteSpace: 'nowrap' }}>
+                {day(d.on)} ↓
+              </span>
+            </a>
+          ))}
+          {p.missing.length ? <p className="st-hint" style={{ margin: 0 }}>{t('docs.missing', { list: p.missing.join(', ') })}</p> : null}
+        </section>
+      </div>
+    </>
+  );
+}

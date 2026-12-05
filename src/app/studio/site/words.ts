@@ -43,8 +43,8 @@ export const SITE_WORDS = {
     mr: 'इथे जे टाकाल ते ग्राहकाच्या ॲपमध्ये लगेच दिसते. फोटो याच ॲपमधून, वेळ आणि ठिकाणासह घेतले जातात.',
   },
 
-  'card.line': { en: '{customer} · {stage}, day {day} of {of}', hi: '{customer} · {stage}, {of} में से दिन {day}', mr: '{customer} · {stage}, {of} पैकी दिवस {day}' },
-  'card.lineNoStage': { en: '{customer} · day {day} of {of}', hi: '{customer} · {of} में से दिन {day}', mr: '{customer} · {of} पैकी दिवस {day}' },
+  'card.line': { en: '{stage}, day {day} of {of}', hi: '{stage}, {of} में से दिन {day}', mr: '{stage}, {of} पैकी दिवस {day}' },
+  'card.lineNoStage': { en: 'Day {day} of {of}', hi: '{of} में से दिन {day}', mr: '{of} पैकी दिवस {day}' },
   'card.notPosted': { en: 'Not posted yet today', hi: 'आज अभी अपडेट नहीं डाला', mr: 'आज अजून अपडेट टाकले नाही' },
   'card.notNeeded': { en: 'No post needed today', hi: 'आज अपडेट ज़रूरी नहीं', mr: 'आज अपडेट गरजेचे नाही' },
   'card.posted': { en: 'Posted {time} · {n} photos', hi: '{time} पर डाला · {n} फ़ोटो', mr: '{time} ला टाकले · {n} फोटो' },

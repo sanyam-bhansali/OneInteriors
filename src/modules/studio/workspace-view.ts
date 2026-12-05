@@ -47,6 +47,21 @@ export function homeLabel(b: { society: string | null; locality: string | null; 
   return [b.society?.trim() || null, localityLabel(b.locality), bhkLabel(b.propertyType)].filter(Boolean).join(', ') || 'A home';
 }
 
+/**
+ * What the site team calls a project (owner, 5 Dec 2026: "named on the
+ * client's name, not A home or address"): the client's full name, and the
+ * home's label when there is no name.
+ */
+export function clientName(b: { contactName?: string | null; user?: { name: string | null } | null }): string | null {
+  return b.contactName?.trim() || b.user?.name?.trim() || null;
+}
+
+/** The home's label, or null when nothing is known of it ("A home"). */
+export function placeLabel(b: { society: string | null; locality: string | null; propertyType: string | null }): string | null {
+  const h = homeLabel(b);
+  return h === 'A home' ? null : h;
+}
+
 export const firstName = (name: string | null | undefined): string => name?.trim().split(/\s+/)[0] || 'Your customer';
 
 export interface WorkspaceInput {
