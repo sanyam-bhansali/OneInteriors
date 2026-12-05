@@ -123,6 +123,10 @@ describe('wiring', () => {
   it('money due leaves lost money out', () => {
     expect(readFileSync('src/modules/project/statement.ts', 'utf8')).toContain('!p.lost &&');
   });
+  it('a value-only project may take the studio’s own payment stages (running execution projects, 5 Dec 2026)', () => {
+    const src = readFileSync('src/modules/studio-bring-in/bring-in.ts', 'utf8');
+    expect(src).toContain("choice.stages === 'studio' ? templateOrDefault(studio.paymentTemplate) : VALUE_SCHEDULE");
+  });
   it('a project without a mobile gets no invite row', () => {
     expect(readFileSync('src/modules/project/own-project.ts', 'utf8')).toMatch(/if \(phone\) \{\r?\n\s+const invite = await tx\.homeProjectInvite\.create/);
   });
