@@ -170,11 +170,12 @@ export default async function ProjectWorkspacePage({
           <Link href="/studio/projects" className="back">
             ← Projects
           </Link>
-          <h1>{w.home}</h1>
+          {/* The project goes by its client's name (owner, 5 Dec 2026); the flat sits in the chip beside it. */}
+          <h1 data-testid="project-title">{w.customer}</h1>
           <div className="flex flex-wrap gap-2">
             <PriorityStars projectId={w.id} initial={w.priority} canEdit={canStar} />
             {carcass ? <CarcassToggle projectId={w.id} initial={carcass.on} canEdit={carcass.canFlag} /> : null}
-            <span className="chip">{w.customer}</span>
+            <span className="chip">{w.home}</span>
             {w.ownClient ? (
               <span className="chip" title="Not introduced by One Interiors: no introduction, no commission">
                 Your own client
