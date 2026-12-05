@@ -291,7 +291,7 @@ describe('raising', () => {
     ]);
     expect(r).toMatchObject({ ok: true });
     expect(db.state.snags).toHaveLength(2);
-    expect(db.state.snags.every((s) => s.photoPaths.length === 1)).toBe(true);
+    expect(db.state.snags.every((s) => (s.photoPaths as string[]).length === 1)).toBe(true);
     expect(db.state.snags.every((s) => s.raisedByStudio === true)).toBe(true);
     expect(db.state.projectEvents.map((e) => (e.payload as { walkThrough?: boolean }).walkThrough)).toEqual([true, true]);
   });
