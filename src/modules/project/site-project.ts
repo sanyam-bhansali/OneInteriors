@@ -17,6 +17,18 @@ import { bhkLabel, clientName, homeLabel } from '@/modules/studio/workspace-view
 import { ledgerOf, MONEY_SELECT } from './payments-flow';
 import { rupees, type StageState } from './payment-ledger';
 import { dayFromDb, istDay } from './working-days';
+import { formatQty, UNIT_LABELS, type QuoteUnitName } from '@/modules/studio-quote/pricing';
+
+/** Millimetres as feet, one decimal: 2400 → "7.9". */
+const ft = (mm: number) => (mm / 304.8).toFixed(1).replace(/\.0$/, '');
+
+/** What a line measures, with no money: "7.9 × 6.9 ft", "12 sq ft", "3 each". */
+function lineSize(l: { unit: QuoteUnitName; widthMm: number | null; heightMm: number | null; qtyMilli: number | null }): string | null {
+  if (l.unit === 'AREA' && l.widthMm && l.heightMm) return `${ft(l.widthMm)} × ${ft(l.heightMm)} ft`;
+  if (l.qtyMilli === null) return null;
+  const q = formatQty(l.qtyMilli);
+  return l.unit === 'SQFT' ? `${q} sq ft` : l.unit === 'RFT' ? `${q} running ft` : l.unit === 'UNIT' ? `${q} ${UNIT_LABELS.UNIT.toLowerCase()}` : q;
+}
 
 const ROLE_WORD: Record<string, string> = {
   OWNER: 'Owner',
@@ -47,6 +59,12 @@ export interface SiteProjectView {
   documents: { key: string; label: string; on: string; url: string; fileName: string }[];
   /** Handover document types still without a final. */
   missing: string[];
+  /**
+   * The quotation the site works from (design final, else sales final), line
+   * items only (owner, 5 Dec 2026: "with amount 0 so they see no amount only
+   * line item"). No rate, amount or total ever leaves the server here.
+   */
+  quote: { label: string; number: string; rooms: { room: string; lines: { product: string; details: string | null; size: string | null; note: string | null }[] }[] } | null;
 }
 
 export async function siteProject(projectId: string): Promise<SiteProjectView | null> {
@@ -62,10 +80,29 @@ export async function siteProject(projectId: string): Promise<SiteProjectView | 
       team: { select: { member: { select: { id: true, role: true, user: { select: { name: true, phone: true } } } } } },
       stages: { orderBy: [{ sortOrder: 'asc' }, { plannedStart: 'asc' }], select: { name: true, plannedStart: true, plannedEnd: true, actualEnd: true } },
       introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true, contactName: true, contactPhone: true, user: { select: { name: true } } } } } },
+      signedQuoteId: true,
+      designFinalQuoteId: true,
       ...MONEY_SELECT,
     },
   });
   if (!p) return null;
+  const quoteId = p.designFinalQuoteId ?? p.signedQuoteId;
+  const q = quoteId
+    ? await prisma.studioQuote.findFirst({
+        where: { id: quoteId, studioId: check.member.studioId },
+        select: {
+          number: true,
+          lines: { orderBy: { sortOrder: 'asc' }, select: { room: true, product: true, details: true, unit: true, widthMm: true, heightMm: true, qtyMilli: true, note: true } },
+        },
+      })
+    : null;
+  const rooms: { room: string; lines: { product: string; details: string | null; size: string | null; note: string | null }[] }[] = [];
+  for (const l of q?.lines ?? []) {
+    const room = l.room.trim() || 'General';
+    let r = rooms.find((x) => x.room === room);
+    if (!r) rooms.push((r = { room, lines: [] }));
+    r.lines.push({ product: l.product, details: l.details?.trim() || null, size: lineSize({ ...l, unit: l.unit as QuoteUnitName }), note: l.note?.trim() || null });
+  }
   const b = p.introduction.brief;
 
   const team = new Map<string, { name: string; role: string }>();
@@ -109,5 +146,6 @@ export async function siteProject(projectId: string): Promise<SiteProjectView | 
     totals: l && seesMoney ? { total: rupees(l.totalPaise), paid: rupees(l.paidPaise), balance: rupees(l.balancePaise) } : null,
     documents,
     missing: docs?.handoverMissing ?? [],
+    quote: q ? { label: p.designFinalQuoteId ? 'Design final quotation' : 'Sales final quotation', number: q.number, rooms } : null,
   };
 }
