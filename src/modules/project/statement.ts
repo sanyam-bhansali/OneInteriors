@@ -81,6 +81,8 @@ export interface ProjectStatement {
   issuer: DocIssuer;
   /** The signed quotation's number and the Design Final's, when there is one. */
   quotes: { signed: string | null; designFinal: string | null };
+  /** The quotation the Final PDF prints in full: the Design Final, else the signed one (owner, 5 Dec 2026). */
+  quoteId: string | null;
 }
 
 const clientOf = (b: { contactName: string | null; user: { name: string | null } | null }) => b.contactName?.trim() || b.user?.name?.trim() || 'Client';
@@ -122,6 +124,7 @@ export async function projectStatement(projectId: string, now = new Date()): Pro
     statement,
     issuer: await issuerFor(staff.studioId),
     quotes: { signed: (p.signedQuoteId && number.get(p.signedQuoteId)) || null, designFinal: (p.designFinalQuoteId && number.get(p.designFinalQuoteId)) || null },
+    quoteId: [p.designFinalQuoteId, p.signedQuoteId].find((x): x is string => Boolean(x && number.has(x))) ?? null,
   };
 }
 
