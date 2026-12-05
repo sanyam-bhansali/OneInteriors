@@ -36,7 +36,7 @@ const card = (o: Partial<BoardCard>): BoardCard =>
 const A = card({ client: 'Asha', pct: 40, stage: 'First draft (3D)', stageOrder: 5, priority: 5, lateDays: 1, category: 'Luxe', designEndsOn: '2026-12-20', startedOn: '2026-10-01', blocker: { side: 'studio', text: '' } });
 const B = card({ client: 'bhushan', pct: 10, stage: '2D layout', stageOrder: 2, priority: 3, lateDays: 9, category: 'Essential', designEndsOn: '2026-11-30', startedOn: '2026-11-10', blocker: { side: 'client', text: '' }, onHold: true });
 const C = card({ client: 'Chetan', pct: 70, stage: 'First draft (3D)', stageOrder: 5, priority: null, lateDays: 0, category: null, designEndsOn: null, startedOn: '2026-09-01', onSiteCarcass: true });
-const board = { design: [A, B, C], preExecution: [], execution: [], snags: [], closed: [], closures: [] };
+const board = { design: [A, B, C], preExecution: [], execution: [], snags: [], completed: [], cancelled: [], closed: [], closures: [] };
 const names = (l: BoardCard[]) => l.map((c) => c.client);
 
 describe('Design board sort and filter (owner, 20 Nov 2026)', () => {
@@ -82,7 +82,7 @@ describe('Design board sort and filter (owner, 20 Nov 2026)', () => {
 describe('new projects on top (owner, 27 Nov 2026)', () => {
   const N1 = card({ client: 'New one', setup: 'designer', createdAt: '2026-11-20T10:00:00.000Z' });
   const N2 = card({ client: 'Newer', setup: 'priority', createdAt: '2026-11-26T10:00:00.000Z' });
-  const b2 = { design: [A, N1, B, N2, C], preExecution: [], execution: [], snags: [], closed: [], closures: [] };
+  const b2 = { design: [A, N1, B, N2, C], preExecution: [], execution: [], snags: [], completed: [], cancelled: [], closed: [], closures: [] };
 
   it('stays first, newest converted first, whatever the sort', () => {
     for (const sort of ['stars', 'late', 'client', 'pct-asc'] as const) {
