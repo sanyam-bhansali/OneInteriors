@@ -8,17 +8,24 @@ Everything below serves one of those.
 
 ## 1. Branching
 
-Trunk-based, with short-lived branches. `main` is always deployable.
+Short-lived branches into `staging`; `staging` is promoted to `main`
+(production) by a release PR. Full flow and the owner's setup steps:
+[docs/STAGING-AND-RELEASE.md](docs/STAGING-AND-RELEASE.md) (3 Dec 2026).
 
 ```
-main ─────●────────●────────●────────●──────▶  always green, auto-deploys to staging
-           \      /          \      /
-            feat/            fix/
+main     ─────────────●───────────────●────▶  production (studio.oneinteriors.in)
+                     /               /
+staging  ──●────●───●───────●───────●──────▶  staging-studio.oneinteriors.in
+          /    /           /
+   claude/…  fix/…      feat/…               PRs target staging; both checks
+                                             (Typecheck, test, build + Pre-production
+                                             scenarios) must pass
 ```
 
 | Branch | Purpose | Lifetime |
 |---|---|---|
-| `main` | Always deployable. Protected. No direct pushes. | permanent |
+| `main` | Production. Changes arrive only by a `staging → main` release PR (or a hotfix PR). Protected. | permanent |
+| `staging` | Everything merged and waiting for release; deploys to staging. Protected. | permanent |
 | `feat/<module>-<slug>` | One feature. e.g. `feat/matching-cold-start` | < 3 days |
 | `fix/<issue>-<slug>` | One bug. e.g. `fix/412-escrow-double-release` | < 1 day |
 | `chore/<slug>` | Deps, config, CI | < 1 day |
@@ -28,7 +35,7 @@ main ─────●────────●────────●─
 branches are where merge conflicts and half-tested code come from, and they are
 the single most common reason small teams stop being able to ship cleanly.
 
-Never branch off a branch. Always branch from `main`.
+Never branch off a branch. Branch from `staging` (a hotfix: from `main`, then merge `main` back into `staging`).
 
 ---
 
@@ -261,9 +268,10 @@ modules/
 
 | Env | Branch | Data | Payments |
 |---|---|---|---|
-| local | any | seeded | provider sandbox |
-| staging | `main` | anonymised copy | provider sandbox |
-| production | `release/x.y` tag | real | live |
+| scenarios (CI and `npm run e2e`) | any | made-up studio in a throwaway in-memory Postgres (`e2e/seed/world.ts`) | none |
+| local | any | seeded / fixtures | none |
+| staging | `staging` | made-up studio in the staging Supabase project, never real data | none (keys unset) |
+| production | `main` | real | live |
 
 Production data never leaves production. If you need real data to debug, use the
 anonymisation script — it scrubs phone, name, email, and address while keeping
