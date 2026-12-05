@@ -153,6 +153,10 @@ export interface MoneyDueRow {
   remainingPaise: number;
   /** The first stage with money still open: what to ask for next. */
   nextStage: string | null;
+  /** What is still open on that stage: what to ask for now (owner, 5 Dec 2026). 0 when paid in full. */
+  nextDuePaise: number;
+  /** That stage's place in the payment plan (0 = first); a project paid in full sorts after every stage. */
+  nextStageIndex: number;
 }
 
 /** Who owes how much: every project with a signed payment plan, the most owed first. Totals are the sums of the rows. */
@@ -167,8 +171,110 @@ export function moneyDue(projects: readonly MoneyDueInput[]): { rows: MoneyDueRo
       paidPaise: p.ledger.paidPaise,
       remainingPaise: p.ledger.balancePaise,
       nextStage: p.ledger.stages.find((s) => s.openPaise > 0)?.label ?? null,
+      nextDuePaise: p.ledger.stages.find((s) => s.openPaise > 0)?.openPaise ?? 0,
+      nextStageIndex: p.ledger.stages.findIndex((s) => s.openPaise > 0) === -1 ? 999 : p.ledger.stages.findIndex((s) => s.openPaise > 0),
     }))
     .sort((a, b) => b.remainingPaise - a.remainingPaise || a.label.localeCompare(b.label));
   const sum = (k: 'totalPaise' | 'paidPaise' | 'remainingPaise') => rows.reduce((n, r) => n + r[k], 0);
   return { rows, totals: { totalPaise: sum('totalPaise'), paidPaise: sum('paidPaise'), remainingPaise: sum('remainingPaise') } };
+}
+
+// ── Money due: filter and sort (owner, 5 Dec 2026) ────────────
+
+/**
+ * Owner, 5 Dec 2026: "we need filter here, we should be able to filter it
+ * according to stage, due etc and also sort ascending descending". Read from
+ * the page address so a view can be shared and survives a reload.
+ */
+export const MONEY_DUE_STATES = ['owes', 'unpaid', 'part', 'paid'] as const;
+export type MoneyDueState = (typeof MONEY_DUE_STATES)[number];
+export const MONEY_DUE_STATE_LABELS: Record<MoneyDueState, string> = {
+  owes: 'Owes money',
+  unpaid: 'Nothing paid yet',
+  part: 'Part paid',
+  paid: 'Paid in full',
+};
+export const MONEY_DUE_SORTS = ['customer', 'total', 'paid', 'remaining', 'due', 'stage'] as const;
+export type MoneyDueSort = (typeof MONEY_DUE_SORTS)[number];
+
+export interface MoneyDueQuery {
+  q: string;
+  /** "Ask for next" stage labels; empty = every stage. NOT_DUE_STAGE = paid in full. */
+  stages: string[];
+  state: MoneyDueState | null;
+  sort: MoneyDueSort;
+  dir: 'asc' | 'desc';
+}
+
+/** The "stage" of a project with nothing left to ask for. */
+export const NOT_DUE_STAGE = 'Paid in full';
+
+type Params = Record<string, string | string[] | undefined>;
+const one = (v: string | string[] | undefined): string => (Array.isArray(v) ? (v[0] ?? '') : (v ?? '')).trim();
+const many = (v: string | string[] | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []).map((x) => x.trim()).filter(Boolean).slice(0, 30);
+
+/** Reads the address. Unknown values fall back: most remaining first, as before. */
+export function readMoneyDueQuery(sp: Params): MoneyDueQuery {
+  const sort = one(sp.sort) as MoneyDueSort;
+  const state = one(sp.due) as MoneyDueState;
+  const dir = one(sp.dir);
+  const s: MoneyDueSort = (MONEY_DUE_SORTS as readonly string[]).includes(sort) ? sort : 'remaining';
+  return {
+    q: one(sp.q).slice(0, 80),
+    stages: many(sp.stage),
+    state: (MONEY_DUE_STATES as readonly string[]).includes(state) ? state : null,
+    sort: s,
+    dir: dir === 'asc' || dir === 'desc' ? dir : s === 'customer' || s === 'stage' ? 'asc' : 'desc',
+  };
+}
+
+const stageOf = (r: MoneyDueRow): string => r.nextStage ?? (r.remainingPaise > 0 ? '—' : NOT_DUE_STAGE);
+
+function stateOf(r: MoneyDueRow): MoneyDueState {
+  if (r.remainingPaise <= 0) return 'paid';
+  return r.paidPaise <= 0 ? 'unpaid' : 'part';
+}
+
+/** The stages to offer in the filter, in payment-plan order (booking first, paid in full last), with counts. */
+export function moneyDueStages(rows: readonly MoneyDueRow[]): { value: string; n: number }[] {
+  const n = new Map<string, { n: number; at: number }>();
+  for (const r of rows) {
+    const k = stageOf(r);
+    const was = n.get(k);
+    n.set(k, { n: (was?.n ?? 0) + 1, at: Math.min(was?.at ?? 999, r.nextStageIndex) });
+  }
+  return [...n.entries()].sort((a, b) => a[1].at - b[1].at || a[0].localeCompare(b[0])).map(([value, v]) => ({ value, n: v.n }));
+}
+
+/** Filters and sorts; the totals are the shown rows' sums. */
+export function applyMoneyDueQuery(rows: readonly MoneyDueRow[], q: MoneyDueQuery): { rows: MoneyDueRow[]; totals: { totalPaise: number; paidPaise: number; remainingPaise: number } } {
+  const words = q.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const stages = new Set(q.stages);
+  const shown = rows.filter((r) => {
+    if (stages.size && !stages.has(stageOf(r))) return false;
+    if (q.state === 'owes' ? r.remainingPaise <= 0 : q.state && stateOf(r) !== q.state) return false;
+    if (words.length) {
+      const hay = `${r.customer} ${r.label}`.toLowerCase();
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
+    return true;
+  });
+  const key: Record<MoneyDueSort, (r: MoneyDueRow) => number | string> = {
+    customer: (r) => r.customer.toLowerCase(),
+    total: (r) => r.totalPaise,
+    paid: (r) => r.paidPaise,
+    remaining: (r) => r.remainingPaise,
+    due: (r) => r.nextDuePaise,
+    stage: (r) => r.nextStageIndex,
+  };
+  const k = key[q.sort];
+  const sign = q.dir === 'asc' ? 1 : -1;
+  const sorted = [...shown].sort((a, b) => {
+    const x = k(a);
+    const y = k(b);
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+    return c * sign || a.customer.localeCompare(b.customer);
+  });
+  const sum = (f: 'totalPaise' | 'paidPaise' | 'remainingPaise') => sorted.reduce((t, r) => t + r[f], 0);
+  return { rows: sorted, totals: { totalPaise: sum('totalPaise'), paidPaise: sum('paidPaise'), remainingPaise: sum('remainingPaise') } };
 }
