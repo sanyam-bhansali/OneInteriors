@@ -95,6 +95,39 @@ export default async function SiteProjectPage({ params }: { params: Promise<{ id
           ) : null}
         </section>
 
+        <section className="st-sec" aria-label={t('quote.h')}>
+          <h2>{t('quote.h')}</h2>
+          {p.quote === null ? <p className="st-hint" style={{ margin: 0 }}>{t('quote.none')}</p> : null}
+          {p.quote ? (
+            <p className="st-hint" style={{ margin: 0 }}>
+              {p.quote.label} {p.quote.number} · {t('quote.noMoney')}
+            </p>
+          ) : null}
+          {(p.quote?.rooms ?? []).map((r) => (
+            <details key={r.room} open={p.quote!.rooms.length <= 3}>
+              <summary style={{ fontSize: 15, fontWeight: 600, minHeight: 40, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                {r.room} <span className="st-line">· {r.lines.length}</span>
+              </summary>
+              <ul style={{ margin: '4px 0 8px', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {r.lines.map((l, i) => (
+                  <li key={i} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 15 }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span style={{ fontWeight: 500, minWidth: 0, overflowWrap: 'anywhere' }}>{l.product}</span>
+                      {l.size ? (
+                        <span className="st-line" style={{ whiteSpace: 'nowrap' }}>
+                          {l.size}
+                        </span>
+                      ) : null}
+                    </span>
+                    {l.details ? <span className="st-line" style={{ fontSize: 13.5 }}>{l.details}</span> : null}
+                    {l.note ? <span className="st-line" style={{ fontSize: 13.5, fontStyle: 'italic' }}>{l.note}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </section>
+
         <section className="st-sec" aria-label={t('docs.h')}>
           <h2>{t('docs.h')}</h2>
           {p.documents.length === 0 ? <p className="st-hint" style={{ margin: 0 }}>{t('docs.none')}</p> : null}
