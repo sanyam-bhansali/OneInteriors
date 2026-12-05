@@ -388,15 +388,15 @@ export interface SiteCard {
 }
 
 /** The signed-in member's sites, for "My sites today". Only the ones they may post to. */
-export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[]; studio: string | null } | null> {
+export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean } = {}): Promise<{ cards: SiteCard[]; studio: string | null } | null> {
   const member = await currentMember();
   if (!member) return null;
   const today = istDay(now);
   const [studio, projects] = await Promise.all([
     prisma.studio.findUnique({ where: { id: member.studioId }, select: { tradeName: true, workingDays: true, holidays: { where: { day: dayToDb(today) }, select: { day: true } } } }),
     prisma.homeProject.findMany({
-      /* A site supervisor sees only projects in execution or snags (owner, 5 Dec 2026); others keep every site. */
-      where: { ...projectsVisibleTo(member), cancelledAt: null, ...(member.role === 'SUPERVISOR' ? { phase: { in: ['EXECUTION', 'SNAGS'] as ('EXECUTION' | 'SNAGS')[] } } : {}) },
+      /* Site mode, and a site supervisor anywhere, sees only projects in execution or snags (owner, 5 Dec 2026). */
+      where: { ...projectsVisibleTo(member), cancelledAt: null, ...(opts.siteMode || member.role === 'SUPERVISOR' ? { phase: { in: ['EXECUTION', 'SNAGS'] as ('EXECUTION' | 'SNAGS')[] } } : {}) },
       orderBy: { startOn: 'desc' },
       select: {
         id: true,
