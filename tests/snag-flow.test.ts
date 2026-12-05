@@ -195,6 +195,7 @@ import {
   markSnagFixed,
   openSnagsOn,
   raiseHandoverSnags,
+  raiseSnagAsStudio,
   raiseSnagAsCustomer,
   reportNotFixed,
   SNAG_ERRORS,
@@ -284,19 +285,27 @@ describe('raising', () => {
   it('the handover walk-through adds many at once, skipping empty lines, in one go', async () => {
     as('u-pm');
     const r = await raiseHandoverSnags('p1', [
-      { title: 'Shutter rubbing', room: 'Kitchen' },
+      { title: 'Shutter rubbing', room: 'Kitchen', photo: photo() },
       { title: '', room: '' },
-      { title: 'Switchboard off-centre', room: 'Bedroom 2' },
+      { title: 'Switchboard off-centre', room: 'Bedroom 2', photo: photo() },
     ]);
     expect(r).toMatchObject({ ok: true });
     expect(db.state.snags).toHaveLength(2);
+    expect(db.state.snags.every((s) => s.photoPaths.length === 1)).toBe(true);
     expect(db.state.snags.every((s) => s.raisedByStudio === true)).toBe(true);
     expect(db.state.projectEvents.map((e) => (e.payload as { walkThrough?: boolean }).walkThrough)).toEqual([true, true]);
   });
 
   it('a walk-through line that is too short refuses the whole list', async () => {
     as('u-pm');
-    expect(await raiseHandoverSnags('p1', [{ title: 'Shutter rubbing' }, { title: 'x', room: 'Hall' }])).toEqual({ ok: false, error: 'Line 2: Say what is wrong, in a few words.' });
+    expect(await raiseHandoverSnags('p1', [{ title: 'Shutter rubbing', photo: photo() }, { title: 'x', room: 'Hall', photo: photo() }])).toEqual({ ok: false, error: 'Line 2: Say what is wrong, in a few words.' });
+    expect(db.state.snags).toHaveLength(0);
+  });
+
+  it('every snag needs a photo: a walk-through line without one, and the studio’s own (owner, 5 Dec 2026)', async () => {
+    as('u-pm');
+    expect(await raiseHandoverSnags('p1', [{ title: 'Shutter rubbing', photo: photo() }, { title: 'Switchboard off-centre' }])).toEqual({ ok: false, error: 'Line 2: Add a photo of the problem.' });
+    expect(await raiseSnagAsStudio('p1', { title: 'Shutter rubbing at the top' })).toEqual({ ok: false, error: 'Add a photo of the problem.' });
     expect(db.state.snags).toHaveLength(0);
   });
 

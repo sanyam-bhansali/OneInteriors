@@ -49,6 +49,7 @@ function clock(iso: string, lang: Lang) {
 function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; lang: Lang; online: boolean; queued: QueuedPost[] }) {
   const [nobody, setNobody] = useState(false);
   const [reason, setReason] = useState<NobodyReasonName | null>(null);
+  const [note, setNote] = useState('');
   const pending = queued.find((p) => p.status !== 'sent') ?? null;
   const posted = c.today !== null || queued.length > 0;
 
@@ -82,6 +83,7 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
       home: c.home,
       kind: 'NOBODY',
       reason,
+      note: reason === 'OTHER' ? note.trim() : null,
       postedAt: new Date().toISOString(),
       photos: [],
       voice: null,
@@ -158,13 +160,21 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
               </button>
             ))}
           </div>
+          {reason === 'OTHER' ? (
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="st-label" style={{ fontSize: 14 }}>
+                {t('nobody.noteQ')}
+              </span>
+              <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 500))} rows={3} className="st-textarea" placeholder={t('nobody.notePh')} />
+            </label>
+          ) : null}
           {reason ? (
             <span className="st-hint">
               {countsAgainstStudio(reason) ? t('nobody.counts', { customer: c.customerFirst }) : t('nobody.free', { customer: c.customerFirst })}
             </span>
           ) : null}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
-            <button type="button" disabled={!reason} onClick={() => void saveNobody()} className="st-big" style={{ minHeight: 52, fontSize: 15 }}>
+            <button type="button" disabled={!reason || (reason === 'OTHER' && !note.trim())} onClick={() => void saveNobody()} className="st-big" style={{ minHeight: 52, fontSize: 15 }}>
               {t('nobody.save')}
             </button>
             <button type="button" onClick={() => setNobody(false)} className="st-link">
