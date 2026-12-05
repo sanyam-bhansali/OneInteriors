@@ -215,7 +215,7 @@ function Designer({ d, showLoad }: { d: DesignerRow; showLoad: boolean }) {
           {d.name} <span className={muted}>· {d.projects.length} project{d.projects.length === 1 ? '' : 's'} in design</span>
         </h2>
         {showLoad ? (
-          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title={`Hours on the designer's open steps (${d.load.leftHours} h in all), each project's spread evenly up to its design end date; the hours falling in the next 30 days, against ${d.load.capacityHours} working hours (8 a working day). A project past its end date counts all its hours now.`}>
+          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title={`Hours on the designer's open steps planned in the next 30 days, late ones included (${d.load.leftHours} h open in all), against ${d.load.capacityHours} working hours (8 a working day). Steps waiting on a payment count too; steps planned later or with no date do not.`}>
             {d.load.loadHours} of {d.load.capacityHours} h in the next 30 days ({d.load.pct}%){over ? ' · too much' : ''}
           </span>
         ) : null}
