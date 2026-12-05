@@ -191,6 +191,12 @@ export async function PaymentsTab({ projectId, customer }: { projectId: string; 
               Statement (PDF)
             </Link>
           ) : null}
+          {/* Final PDF (owner, 5 Dec 2026): the full quotation, electrical bill and additional items, then total, paid and pending. */}
+          {data ? (
+            <Link href={`/studio/projects/${projectId}/final`} className="btn sec sm" data-testid="final-pdf-link">
+              Final PDF
+            </Link>
+          ) : null}
           <CustomerSees name={customer} />
         </span>
       </div>
