@@ -93,13 +93,18 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
 
   return (
     <li className="st-card">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-        <span className="st-title">{c.home}</span>
+      <Link href={`/studio/site/project/${c.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 3, color: 'inherit', textDecoration: 'none' }}>
+        <span className="st-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          {c.home}
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: 'var(--muted)', flexShrink: 0 }}>
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </span>
         <span className="st-line">
           {c.place ? `${c.place} · ` : ''}
           {c.stage ? t('card.line', { stage: c.stage, day: c.day, of: c.of }) : t('card.lineNoStage', { day: c.day, of: c.of })}
         </span>
-      </div>
+      </Link>
 
       <p role="status" className={`st-status ${status.tone}`} style={{ margin: 0 }}>
         <i aria-hidden="true" />
