@@ -19,6 +19,8 @@ export type ProjectEvent =
   | { kind: 'handover-signed'; projectId: string; client: string; home: string; warrantyLabel: string }
   // Studio workspace Phase 2: a working day with no site update by 21:00 IST (to the office, and to ops on Assured).
   | { kind: 'site-missed'; projectId: string; home: string; studio: string; days: number; toOps: boolean }
+  // Owner, 5 Dec 2026: the supervisor's "too few carpenters" (or painters…) on site today, to the office and the project's team.
+  | { kind: 'site-manpower'; projectId: string; home: string; trade: string; present: number; by: string }
   // Studio workspace Phase 4: the rest of a snag's life.
   | { kind: 'snag-accepted'; snagId: string; title: string; fixByLabel: string }
   | { kind: 'snag-disputed'; snagId: string; title: string }
@@ -349,6 +351,13 @@ export function messageFor(e: ProjectEvent): Message {
         title: 'Decision date passed',
         body: clip(`${e.title}: not picked yet. Any delay from here is the customer's.`, 160),
         url: `/studio/projects/${e.projectId}`,
+      };
+    case 'site-manpower':
+      return {
+        template: 'site.manpower',
+        title: `Short of ${e.trade.toLowerCase()}s on site`,
+        body: clip(`${e.home}: ${e.by} says ${e.present === 0 ? 'no' : `only ${e.present}`} ${e.trade.toLowerCase()}${e.present === 1 ? ' is' : 's are'} on site today. Send more.`, 160),
+        url: `/studio/projects/${e.projectId}?tab=log`,
       };
     case 'site-missed':
       return {

@@ -288,6 +288,8 @@ async function writePost(
         date,
         kind,
         reason: input.kind === 'NOBODY' ? input.reason : null,
+        note: input.kind === 'NOBODY' ? input.note : null,
+        trades: input.trades.length ? (input.trades as unknown as Prisma.InputJsonValue) : undefined,
         voicePath: ctx.voice?.voicePath ?? null,
         transcript: ctx.voice?.transcript ?? null,
         transcriptLang: ctx.voice?.transcriptLang ?? null,
@@ -387,6 +389,9 @@ export interface SiteCard {
   openSnags: number;
 }
 
+/** A test project's client name: the word "test" on its own ("Ankita (Test)", "Test client"), not inside a word ("Contest"). */
+export const isTestName = (name: string): boolean => /\btest\b/i.test(name);
+
 /** The signed-in member's sites, for "My sites today". Only the ones they may post to. */
 export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean } = {}): Promise<{ cards: SiteCard[]; studio: string | null } | null> {
   const member = await currentMember();
@@ -441,7 +446,8 @@ export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean 
       openSnags: p.snags.length,
     };
   });
-  return { cards, studio: studio?.tradeName ?? null };
+  /* Test projects (a client named "… (Test)") stay out of site mode (owner, 5 Dec 2026). */
+  return { cards: opts.siteMode ? cards.filter((c) => !isTestName(c.home)) : cards, studio: studio?.tradeName ?? null };
 }
 
 export interface PostStep {

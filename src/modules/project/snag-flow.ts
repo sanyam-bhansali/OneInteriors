@@ -429,6 +429,8 @@ export async function raiseSnagAsStudio(
   if (!staff.ok) return staff;
   const check = checkSnag(input);
   if (!check.ok) return check;
+  /* Owner, 5 Dec 2026: "snags added by anyone should be added with a photo". */
+  if (!photos.some((f) => f && f.size > 0)) return { ok: false, error: SNAG_ERRORS.needsPhoto };
   const stored = await storePhotos(projectId, photos);
   if (!stored.ok) return stored;
   const id = await prisma.$transaction((tx) =>
@@ -441,21 +443,29 @@ export type BulkResult = { ok: true; ids: string[] } | { ok: false; error: strin
 
 /**
  * The handover walk-through: the studio walks the flat with the customer and
- * adds everything at once — one line and a room each, no photos needed (the
- * customer is standing there). One transaction: all or none.
+ * adds everything at once — one line, a room and a photo each (owner, 5 Dec
+ * 2026: every snag has a photo). Photos are stored first; the snags go in
+ * one transaction: all or none.
  */
-export async function raiseHandoverSnags(projectId: string, items: { title: unknown; room?: unknown }[]): Promise<BulkResult> {
+export async function raiseHandoverSnags(projectId: string, items: { title: unknown; room?: unknown; photo?: File | null }[]): Promise<BulkResult> {
   const staff = await staffOn(projectId, 'snag.accept');
   if (!staff.ok) return staff;
-  const rows: { title: string; room: string | null }[] = [];
+  const lines: { title: string; room: string | null; photo: File }[] = [];
   for (const [i, item] of (Array.isArray(items) ? items : []).entries()) {
     if (!clean(item?.title, SNAG_LIMITS.title) && !clean(item?.room, SNAG_LIMITS.room)) continue; // an empty line
     const check = checkSnag({ title: item?.title, room: item?.room });
     if (!check.ok) return { ok: false, error: `Line ${i + 1}: ${check.error}` };
-    rows.push({ title: check.value.title, room: check.value.room });
+    if (!item?.photo || item.photo.size === 0) return { ok: false, error: `Line ${i + 1}: ${SNAG_ERRORS.needsPhoto}` };
+    lines.push({ title: check.value.title, room: check.value.room, photo: item.photo });
   }
-  if (rows.length === 0) return { ok: false, error: 'Add at least one snag.' };
-  if (rows.length > SNAG_FLOW_LIMITS.bulk) return { ok: false, error: `At most ${SNAG_FLOW_LIMITS.bulk} at a time.` };
+  if (lines.length === 0) return { ok: false, error: 'Add at least one snag.' };
+  if (lines.length > SNAG_FLOW_LIMITS.bulk) return { ok: false, error: `At most ${SNAG_FLOW_LIMITS.bulk} at a time.` };
+  const rows: { title: string; room: string | null; photoPaths: string[] }[] = [];
+  for (const [i, l] of lines.entries()) {
+    const stored = await storePhotos(projectId, [l.photo]);
+    if (!stored.ok) return { ok: false, error: `Line ${i + 1}: ${stored.error}` };
+    rows.push({ title: l.title, room: l.room, photoPaths: stored.paths });
+  }
   const ids = await prisma.$transaction(async (tx) => {
     const out: string[] = [];
     for (const r of rows) {
@@ -465,7 +475,7 @@ export async function raiseHandoverSnags(projectId: string, items: { title: unkn
           title: r.title,
           room: r.room,
           note: null,
-          photoPaths: [],
+          photoPaths: r.photoPaths,
           raisedById: staff.userId,
           byStudio: staff.actor.type === 'STUDIO',
           actor: staff.actor,

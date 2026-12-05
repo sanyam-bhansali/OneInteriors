@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { acceptSnagAction, addSnagsAction, disputeSnagAction } from './snag-actions';
+import { readyPhoto } from '../../site/lib/photo';
 
 /** One snag as the office inbox shows it (built in SnagsTab.tsx). */
 export interface InboxSnag {
@@ -399,18 +400,34 @@ function DisputeForm({ snag, projectId, customerFirst, onClose }: { snag: InboxS
 }
 
 function AddSnags({ projectId, customerFirst, onDone }: { projectId: string; customerFirst: string; onDone: () => void }) {
-  const blank = () => ({ key: Math.random().toString(36).slice(2), title: '', room: '' });
+  const blank = () => ({ key: Math.random().toString(36).slice(2), title: '', room: '', photo: null as File | null });
   const [rows, setRows] = useState(() => [blank(), blank(), blank()]);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   const filled = rows.filter((r) => r.title.trim()).length;
-  const set = (key: string, patch: Partial<{ title: string; room: string }>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const set = (key: string, patch: Partial<{ title: string; room: string; photo: File | null }>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  /* Every snag has a photo (owner, 5 Dec 2026), shrunk on this device so a walk-through fits in one save. */
+  const pickPhoto = async (key: string, file: File | undefined) => {
+    if (!file) return;
+    try {
+      const ready = await readyPhoto(file, false);
+      set(key, { photo: new File([ready.blob], 'snag.jpg', { type: ready.type }) });
+    } catch {
+      set(key, { photo: file });
+    }
+  };
+  const missingPhoto = rows.some((r) => (r.title.trim() || r.room.trim()) && !r.photo);
   const save = () =>
     start(async () => {
-      const r = await addSnagsAction(
-        projectId,
-        rows.filter((x) => x.title.trim() || x.room.trim()).map(({ title, room }) => ({ title, room })),
-      );
+      const lines = rows.filter((x) => x.title.trim() || x.room.trim());
+      const form = new FormData();
+      form.set('lines', String(lines.length));
+      lines.forEach((l, i) => {
+        form.set(`title.${i}`, l.title);
+        form.set(`room.${i}`, l.room);
+        if (l.photo) form.set(`photo.${i}`, l.photo);
+      });
+      const r = await addSnagsAction(projectId, form);
       if (r.ok) {
         setRows([blank(), blank(), blank()]);
         setMessage({ ok: true, text: r.message ?? 'Added.' });
@@ -420,7 +437,7 @@ function AddSnags({ projectId, customerFirst, onDone }: { projectId: string; cus
     <div className="flex flex-col gap-2 rounded-[12px] border border-[var(--fill2)] bg-[var(--fill)] p-3.5">
       <p className="m-0 text-[14px] font-semibold">Handover walk-through</p>
       <p className={`m-0 ${muted}`}>
-        Walk the flat with {customerFirst} and add everything here, one line each. {customerFirst} sees the list in the app. Accept each one after, with a date and who fixes it.
+        Walk the flat with {customerFirst} and add everything here, one line and a photo each. {customerFirst} sees the list in the app. Accept each one after, with a date and who fixes it.
       </p>
       <div className="flex flex-col gap-1.5">
         {rows.map((r, i) => (
@@ -437,6 +454,12 @@ function AddSnags({ projectId, customerFirst, onDone }: { projectId: string; cus
               }}
             />
             <input className="fld" aria-label={`Snag ${i + 1}: room`} placeholder="Room" maxLength={40} value={r.room} onChange={(e) => set(r.key, { room: e.target.value })} />
+            {r.title.trim() || r.room.trim() || r.photo ? (
+              <label className="col-span-2 flex items-center gap-2 text-[13px]">
+                <span className={r.photo ? 'text-[var(--good)]' : 'text-[var(--bad)]'}>{r.photo ? 'Photo added ✓' : 'Photo needed'}</span>
+                <input type="file" accept="image/*" capture="environment" aria-label={`Snag ${i + 1}: photo`} onChange={(e) => void pickPhoto(r.key, e.target.files?.[0])} />
+              </label>
+            ) : null}
           </div>
         ))}
       </div>
@@ -449,7 +472,7 @@ function AddSnags({ projectId, customerFirst, onDone }: { projectId: string; cus
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn pri sm" disabled={pending || filled === 0} onClick={save}>
+        <button type="button" className="btn pri sm" disabled={pending || filled === 0 || missingPhoto} onClick={save}>
           {pending ? 'Adding…' : filled > 0 ? `Add ${filled} snag${filled === 1 ? '' : 's'}` : 'Add snags'}
         </button>
         <button type="button" className="btn ghost sm" onClick={onDone}>

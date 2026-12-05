@@ -370,9 +370,12 @@ export function ChatRoom({ projectId, kind, back, onBack, asStudio = false }: { 
                     ) : null}
                     {asStudio && !m.mine && (m.side === 'CLIENT' || m.side === 'FAMILY') ? (
                       <>
-                        <button type="button" onClick={() => void makeSnag(m)}>
-                          Make a snag
-                        </button>
+                        {/* Every snag has a photo (owner, 5 Dec 2026): only a photo message becomes one. */}
+                        {m.kind === 'PHOTO' ? (
+                          <button type="button" onClick={() => void makeSnag(m)}>
+                            Make a snag
+                          </button>
+                        ) : null}
                         <a href={`/studio/projects/${encodeURIComponent(projectId)}/decisions/new?title=${encodeURIComponent((m.body || '').slice(0, 80))}`}>Make a decision</a>
                       </>
                     ) : null}

@@ -4,12 +4,13 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Lang } from '@/modules/i18n/site';
 import type { PostContext } from '@/modules/project/site-log';
-import { BackIcon, CameraIcon, CheckIcon, CloudIcon, EyeIcon, GalleryIcon, MicIcon, StopIcon } from '../../icons';
+import { BackIcon, CameraIcon, CheckIcon, CloudIcon, EyeIcon, MicIcon, StopIcon } from '../../icons';
 import { enqueue, newClientRef, uploadFile, type QueuedCrew, type SpeechLangName } from '../../lib/queue';
 import { readyPhoto, wherePhoneIs } from '../../lib/photo';
 import { useOnline, useOutbox } from '../../lib/useOutbox';
 import { useRecorder, type Recording } from '../../lib/useRecorder';
 import { CREW_ROLES, errorWords, siteWords, type SiteT } from '../../words';
+import { TRADE_MAX, TRADE_WORDS, TRADES, type TradeName } from '@/modules/project/site-log-rules';
 
 /**
  * Post today's update, in the brief's order: photos with a mic under each
@@ -81,9 +82,11 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
   const [shots, setShots] = useState<Shot[]>([]);
   const [other, setOther] = useState<Spoken>(NO_SPEECH);
   const [busyPhoto, setBusyPhoto] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState(false);
+  const [photoError, setPhotoError] = useState<false | 'bad' | 'location'>(false);
   const [removed, setRemoved] = useState<{ shot: Shot; at: number } | null>(null);
   const [crew, setCrew] = useState<Set<string>>(new Set());
+  /** Who came, by trade: 0 = not ticked (owner, 5 Dec 2026). */
+  const [trades, setTrades] = useState<Partial<Record<TradeName, number>>>({});
   const [newcomers, setNewcomers] = useState<{ name: string; role: string; save: boolean }[]>([]);
   const [since, setSince] = useState<string | null>(null);
   const [manual, setManual] = useState<Record<string, boolean>>({});
@@ -91,7 +94,6 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
   const [sentRef, setSentRef] = useState<string | null>(null);
   const where = useRef<{ lat: number; lng: number } | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
-  const galleryInput = useRef<HTMLInputElement>(null);
   /** Which step the next picked photo is for (null = a general photo). */
   const target = useRef<string | null>(null);
   const urls = useRef<string[]>([]);
@@ -170,15 +172,21 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
     if (!files?.length) return;
     setBusyPhoto(stepId ?? OTHER);
     setPhotoError(false);
-    const pos = where.current;
-    void wherePhoneIs().then((p) => p && (where.current = p));
+    /* Owner, 5 Dec 2026: photos only from the camera, each with where the phone is. No location, no photo. */
+    const pos = (await wherePhoneIs()) ?? where.current;
+    if (!pos) {
+      setPhotoError('location');
+      setBusyPhoto(null);
+      return;
+    }
+    where.current = pos;
     for (const file of Array.from(files).slice(0, stepId ? 1 : MAX_SHOTS)) {
       try {
         const ready = await readyPhoto(file, viaGallery);
         const url = URL.createObjectURL(ready.blob);
         urls.current.push(url);
         const key = newClientRef();
-        const shot: Shot = { key, url, ...ready, lat: pos?.lat ?? null, lng: pos?.lng ?? null, room: null, spoken: NO_SPEECH, stepId, typed: null };
+        const shot: Shot = { key, url, ...ready, lat: pos.lat, lng: pos.lng, room: null, spoken: NO_SPEECH, stepId, typed: null };
         setShots((list) => {
           if (stepId) {
             const was = list.find((s) => s.stepId === stepId);
@@ -188,15 +196,15 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
           return [...list, shot].slice(0, MAX_SHOTS);
         });
       } catch {
-        setPhotoError(true);
+        setPhotoError('bad');
       }
     }
     setBusyPhoto(null);
   };
 
-  const pickPhoto = (stepId: string | null, how: 'camera' | 'gallery') => {
+  const pickPhoto = (stepId: string | null) => {
     target.current = stepId;
-    (how === 'camera' ? cameraInput : galleryInput).current?.click();
+    cameraInput.current?.click();
   };
 
   const removeShot = (key: string) => {
@@ -284,6 +292,7 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
       })),
       voice: voiceOf(other),
       crew: people,
+      trades: TRADES.filter((k) => (trades[k] ?? 0) > 0).map((k) => ({ trade: k, count: trades[k]! })),
       ticks,
     });
     setSentRef(clientRef);
@@ -391,19 +400,14 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
           ) : null}
 
           {generalShots.length === 0 ? <span className="hint">{t('photo.corner')}</span> : null}
-          <div className="st-two" style={{ gap: 8 }}>
-            <button type="button" onClick={() => pickPhoto(null, 'camera')} disabled={busyPhoto !== null || shots.length >= MAX_SHOTS} className="st-big" style={{ minHeight: 52, fontSize: 15, borderRadius: 14 }}>
+          <div style={{ display: 'grid', gap: 8 }}>
+            <button type="button" onClick={() => pickPhoto(null)} disabled={busyPhoto !== null || shots.length >= MAX_SHOTS} className="st-big" style={{ minHeight: 52, fontSize: 15, borderRadius: 14 }}>
               <CameraIcon size={20} />
               {busyPhoto === OTHER ? t('photo.working') : generalShots.length === 0 ? t('photo.first') : t('photo.another')}
             </button>
-            <button type="button" onClick={() => pickPhoto(null, 'gallery')} disabled={busyPhoto !== null || shots.length >= MAX_SHOTS} className="st-fill">
-              <GalleryIcon size={20} />
-              {t('photo.gallery')}
-            </button>
           </div>
-          {photoError ? <p className="st-bad-t" style={{ margin: 0, fontSize: 14 }}>{t('photo.bad')}</p> : null}
+          {photoError ? <p className="st-bad-t" style={{ margin: 0, fontSize: 14 }}>{t(photoError === 'location' ? 'photo.noLocation' : 'photo.bad')}</p> : null}
           <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void addFiles(e.target.files, false).then(() => (e.target.value = ''))} />
-          <input ref={galleryInput} type="file" accept="image/*" multiple hidden onChange={(e) => void addFiles(e.target.files, true).then(() => (e.target.value = ''))} />
 
           <Mic spoken={other} recording={recordingKey === OTHER} blocked={recordingKey !== null && recordingKey !== OTHER} onTap={() => tapMic(OTHER)} label={t('mic.other')} t={t} c={c} quiet />
           {recorder.state.status === 'denied' || recorder.state.status === 'unsupported' ? <p className="st-bad-t" style={{ margin: 0, fontSize: 14 }}>{t('mic.denied')}</p> : null}
@@ -412,6 +416,7 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
         {/* 2 · Crew */}
         <section aria-labelledby="h-crew" className="st-sec">
           <h2 id="h-crew">{t('s2.h')}</h2>
+          <TradeCounts projectId={c.projectId} lang={lang} value={trades} onChange={setTrades} t={t} />
           {c.crew.length === 0 && newcomers.length === 0 ? <span className="hint">{t('crew.none')}</span> : null}
           <div role="group" aria-labelledby="h-crew" className="st-chips">
             {c.crew.map((m) => {
@@ -495,8 +500,7 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
                             // A new photo cannot go past the post's 12; a step that has one may retake it.
                             blocked={(busyPhoto !== null && busyPhoto !== item.id) || (!shot && shots.length >= MAX_SHOTS)}
                             recordingKey={recordingKey}
-                            onCamera={() => pickPhoto(item.id, 'camera')}
-                            onGallery={() => pickPhoto(item.id, 'gallery')}
+                            onCamera={() => pickPhoto(item.id)}
                             onRemove={() => shot && removeShot(shot.key)}
                             onMic={() => shot && tapMic(shot.key)}
                             onTyped={(v) => shot && setTyped(shot.key, v)}
@@ -585,7 +589,6 @@ function StepSlot({
   blocked,
   recordingKey,
   onCamera,
-  onGallery,
   onRemove,
   onMic,
   onTyped,
@@ -597,7 +600,6 @@ function StepSlot({
   blocked: boolean;
   recordingKey: string | null;
   onCamera: () => void;
-  onGallery: () => void;
   onRemove: () => void;
   onMic: () => void;
   onTyped: (v: string) => void;
@@ -610,16 +612,10 @@ function StepSlot({
         <span className="hint" style={{ fontSize: 14, color: 'var(--text2)' }}>
           {t('step.photo')}
         </span>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
-          <button type="button" onClick={onCamera} disabled={busy || blocked} className="st-big" style={{ minHeight: 52, fontSize: 15, borderRadius: 14 }}>
-            <CameraIcon size={20} />
-            {busy ? t('photo.working') : t('step.take')}
-          </button>
-          <button type="button" onClick={onGallery} disabled={busy || blocked} className="st-fill">
-            <GalleryIcon size={20} />
-            {t('photo.gallery')}
-          </button>
-        </div>
+        <button type="button" onClick={onCamera} disabled={busy || blocked} className="st-big" style={{ minHeight: 52, fontSize: 15, borderRadius: 14 }}>
+          <CameraIcon size={20} />
+          {busy ? t('photo.working') : t('step.take')}
+        </button>
       </div>
     );
   }
@@ -716,6 +712,87 @@ function Mic({
           {t('mic.redo')}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Who came, by trade (owner, 5 Dec 2026): a tick and how many for each trade,
+ * and "Too few — alert office" on a ticked trade, sent at once to the office
+ * and the project's team (/api/studio/site/alert), not with the post.
+ */
+function TradeCounts({
+  projectId,
+  lang,
+  value,
+  onChange,
+  t,
+}: {
+  projectId: string;
+  lang: string;
+  value: Partial<Record<TradeName, number>>;
+  onChange: (next: Partial<Record<TradeName, number>>) => void;
+  t: SiteT;
+}) {
+  const [alerts, setAlerts] = useState<Partial<Record<TradeName, 'sending' | 'sent' | 'failed'>>>({});
+  const word = (k: TradeName) => TRADE_WORDS[k][lang === 'hi' ? 'hi' : lang === 'mr' ? 'mr' : 'en'];
+  const set = (k: TradeName, n: number) => onChange({ ...value, [k]: Math.max(0, Math.min(TRADE_MAX, n)) });
+  const alert = async (k: TradeName) => {
+    setAlerts((a) => ({ ...a, [k]: 'sending' }));
+    try {
+      const res = await fetch('/api/studio/site/alert', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ projectId, trade: k, present: value[k] ?? 0 }),
+      });
+      const json = (await res.json()) as { ok?: boolean };
+      setAlerts((a) => ({ ...a, [k]: json.ok ? 'sent' : 'failed' }));
+    } catch {
+      setAlerts((a) => ({ ...a, [k]: 'failed' }));
+    }
+  };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <span className="hint">{t('trade.hint')}</span>
+      {TRADES.map((k) => {
+        const n = value[k] ?? 0;
+        const on = n > 0;
+        const a = alerts[k];
+        return (
+          <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 0', borderTop: '1px solid var(--fill)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, minHeight: 44, fontSize: 16 }}>
+                <input type="checkbox" checked={on} onChange={(e) => set(k, e.target.checked ? 1 : 0)} style={{ width: 22, height: 22 }} />
+                {word(k)}
+              </label>
+              {on ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button type="button" aria-label={`${t('trade.less')} · ${word(k)}`} onClick={() => set(k, n - 1)} className="st-chip sm" style={{ minWidth: 44, justifyContent: 'center' }}>
+                    −
+                  </button>
+                  <span aria-live="polite" style={{ minWidth: 26, textAlign: 'center', fontSize: 18, fontWeight: 600 }}>
+                    {n}
+                  </span>
+                  <button type="button" aria-label={`${t('trade.more')} · ${word(k)}`} onClick={() => set(k, n + 1)} className="st-chip sm" style={{ minWidth: 44, justifyContent: 'center' }}>
+                    +
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            {on ? (
+              <button
+                type="button"
+                disabled={a === 'sending' || a === 'sent'}
+                onClick={() => void alert(k)}
+                className="st-fill"
+                style={{ minHeight: 44, fontSize: 14, color: a === 'sent' ? 'var(--good)' : 'var(--bad)' }}
+              >
+                {a === 'sending' ? t('trade.alerting') : a === 'sent' ? t('trade.alerted') : a === 'failed' ? t('trade.alertFail') : `${t('trade.alert')} · ${word(k)}`}
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
