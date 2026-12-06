@@ -125,7 +125,7 @@ function Expense({ cash, pending, run }: { cash: Cash; pending: boolean; run: (f
         e.preventDefault();
         if (!bill) return;
         setPreparing(true);
-        /* Bill photos need no location (owner, 6 Dec 2026: "turn off location for this"); site photos still do. */
+        /* Petty cash only (owner, 6 Dec 2026): the bill photo may come from the gallery and needs no location. Every other site photo stays camera-only with location. */
         let photo: Blob = bill;
         let type = bill.type;
         try {
@@ -184,8 +184,8 @@ function Expense({ cash, pending, run }: { cash: Cash; pending: boolean; run: (f
         <input className="st-input" type="date" value={spentOn} max={cash.today} onChange={(e) => setSpentOn(e.target.value)} required />
       </label>
       <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        Bill photo, taken now with the camera (needed)
-        <input ref={fileRef} className="st-input" type="file" accept="image/*" capture="environment" onChange={(e) => setBill(e.target.files?.[0] ?? null)} required />
+        Bill photo, from the camera or the gallery (needed)
+        <input ref={fileRef} className="st-input" type="file" accept="image/*" onChange={(e) => setBill(e.target.files?.[0] ?? null)} required />
       </label>
       <button type="submit" className="st-fill" disabled={pending || preparing || !bill}>
         {preparing ? 'Getting the photo ready…' : pending ? 'Saving…' : 'Mark spent'}
