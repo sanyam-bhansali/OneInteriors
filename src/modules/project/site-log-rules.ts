@@ -62,14 +62,14 @@ export interface TradeCount {
   trade: TradeName;
   count: number;
 }
-/** The trades on a post, checked: known trades, once each, 1 to 50 people. */
+/** The trades on a post, checked: known trades, once each, 0 to 50 people (0 = none came today, owner 6 Dec 2026). */
 export function readTrades(raw: unknown): TradeCount[] {
   const out: TradeCount[] = [];
   for (const t of Array.isArray(raw) ? raw.slice(0, TRADES.length) : []) {
     const r = t && typeof t === 'object' ? (t as Record<string, unknown>) : null;
     if (!r || !isTrade(r.trade) || out.some((x) => x.trade === r.trade)) continue;
-    const n = typeof r.count === 'number' && Number.isInteger(r.count) ? r.count : 0;
-    if (n < 1 || n > TRADE_MAX) continue;
+    const n = typeof r.count === 'number' && Number.isInteger(r.count) ? r.count : -1;
+    if (n < 0 || n > TRADE_MAX) continue;
     out.push({ trade: r.trade, count: n });
   }
   return out;
