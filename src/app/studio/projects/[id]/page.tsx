@@ -15,6 +15,8 @@ import { PaymentsTab as PaymentsPanel } from './PaymentsTab';
 import { PettyExpenses } from './PettyExpenses';
 import { DecisionsCard } from './DecisionsCard';
 import { LockerCard } from './LockerCard';
+import { SiteTeamCard } from './SiteTeamCard';
+import { siteTeamFor } from '@/modules/project/site-team';
 import { PlanTab as PlanEditor } from './PlanTab';
 import { planForStudio } from '@/modules/project/plan-edit';
 import { studioDecisions } from '@/modules/project/decision-flow';
@@ -114,7 +116,7 @@ export default async function ProjectWorkspacePage({
   /* Every panel at once (speed, owner 24 Nov 2026): they waited for each other in turn. Each panel that is not the
      project itself degrades to empty on its own rather than taking the page down. */
   const viewer = await currentMember();
-  const [canStar, broughtIn, decisions, life, closure, snagWin, extras, signoffs, electrical, hold, scope, carcass] = await Promise.all([
+  const [canStar, broughtIn, decisions, life, closure, snagWin, extras, signoffs, electrical, hold, scope, carcass, siteTeam] = await Promise.all([
     /* Priority stars: the owner, the PM and the designer on the project set them (DESIGN-PROCESS-PLAN.md §2.4). */
     viewer ? mayDo(viewer, 'design.work', w.id).catch(() => false) : Promise.resolve(false),
     viewer ? broughtInOf(w.id, viewer.studioId).catch(() => null) : Promise.resolve(null),
@@ -133,6 +135,7 @@ export default async function ProjectWorkspacePage({
     scopeView(w.id, now).catch(() => null),
     /* On-site carcass (owner, 13 Nov 2026: "which projects can we take manual?"): carcass on site, shutters from the factory. */
     carcassFor(w.id).catch(() => null),
+    siteTeamFor(w.id).catch(() => null),
   ]);
   /* The project value counts approved electrical bills (owner, 22 Nov 2026). */
   const electricalPaise = (electrical?.bills ?? []).filter((b) => b.status === 'APPROVED' || b.status === 'PAID').reduce((a, b) => a + b.totalPaise, 0);
@@ -286,6 +289,8 @@ export default async function ProjectWorkspacePage({
           {decisions ? <DecisionsCard data={decisions} customer={w.customerFirst} /> : null}
           {signoffs ? <SignoffCard data={signoffs} customer={w.customerFirst} /> : null}
           <LockerCard projectId={w.id} customer={w.customerFirst} />
+          {/* The project's site supervisors, set by its PM (owner, 6 Dec 2026). */}
+          {siteTeam ? <SiteTeamCard view={siteTeam} /> : null}
           <OnlyYourTeam>
             <TeamNotes projectId={w.id} initial={w.teamNotes} canEdit={w.canEditNotes} max={TEAM_NOTES_MAX} />
           </OnlyYourTeam>

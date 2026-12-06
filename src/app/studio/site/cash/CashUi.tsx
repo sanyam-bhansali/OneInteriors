@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { myCash } from '@/modules/petty-cash/store';
-import { readyPhoto, wherePhoneIs } from '../lib/photo';
+import { readyPhoto } from '../lib/photo';
 import { logExpenseAction, markReceivedAction } from './actions';
 
 type Cash = NonNullable<Awaited<ReturnType<typeof myCash>>>;
@@ -110,7 +110,6 @@ function Expense({ cash, pending, run }: { cash: Cash; pending: boolean; run: (f
   const [spentOn, setSpentOn] = useState(cash.today);
   const [bill, setBill] = useState<File | null>(null);
   const [preparing, setPreparing] = useState(false);
-  const [noLocation, setNoLocation] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const reset = () => {
     setAmount('');
@@ -126,13 +125,7 @@ function Expense({ cash, pending, run }: { cash: Cash; pending: boolean; run: (f
         e.preventDefault();
         if (!bill) return;
         setPreparing(true);
-        /* Owner, 5 Dec 2026: live camera photos with location only in site mode. */
-        if (!(await wherePhoneIs())) {
-          setPreparing(false);
-          setNoLocation(true);
-          return;
-        }
-        setNoLocation(false);
+        /* Bill photos need no location (owner, 6 Dec 2026: "turn off location for this"); site photos still do. */
         let photo: Blob = bill;
         let type = bill.type;
         try {
@@ -194,11 +187,6 @@ function Expense({ cash, pending, run }: { cash: Cash; pending: boolean; run: (f
         Bill photo, taken now with the camera (needed)
         <input ref={fileRef} className="st-input" type="file" accept="image/*" capture="environment" onChange={(e) => setBill(e.target.files?.[0] ?? null)} required />
       </label>
-      {noLocation ? (
-        <p role="alert" style={{ margin: 0, color: 'var(--bad)', fontSize: 14 }}>
-          Turn on location and try again. Every photo needs where it was taken.
-        </p>
-      ) : null}
       <button type="submit" className="st-fill" disabled={pending || preparing || !bill}>
         {preparing ? 'Getting the photo ready…' : pending ? 'Saving…' : 'Mark spent'}
       </button>

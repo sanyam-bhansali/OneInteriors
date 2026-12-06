@@ -139,3 +139,15 @@ describe('the pilot switch: off', () => {
     for (const role of ROLES) expect(mayOpen(m(role), SETUP_PATH), role).toBe(role === 'OWNER');
   });
 });
+
+describe('a site supervisor opening a project notice (owner, 6 Dec 2026)', () => {
+  it('goes to that project in site mode, not home', () => {
+    expect(mayOpen(m('SUPERVISOR'), '/studio/projects/p1')).toBe(false);
+    expect(doorFor(m('SUPERVISOR'), '/studio/projects/p1?tab=extras')).toEqual({ kind: 'home', to: '/studio/site/project/p1' });
+    expect(doorFor(m('SUPERVISOR'), '/studio/projects/p1/statement')).toEqual({ kind: 'home', to: '/studio/site/project/p1' });
+    /* Without the full software site mode is closed: their home, which says why. */
+    expect(doorFor(m('SUPERVISOR', false), '/studio/projects/p1')).toEqual({ kind: 'home', to: '/studio/home' });
+    /* Nobody else is moved. */
+    expect(doorFor(m('SALES'), '/studio/projects/p1')).toEqual({ kind: 'home', to: '/studio/home' });
+  });
+});
