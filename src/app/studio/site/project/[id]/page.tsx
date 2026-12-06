@@ -23,6 +23,8 @@ export default async function SiteProjectPage({ params }: { params: Promise<{ id
   const day = (d: string) => new Date(`${d}T00:00:00+05:30`).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
   const stateWord = { paid: t('pay.paid'), part: t('pay.part'), due: t('pay.due'), later: t('pay.later') } as const;
   const stateTone = { paid: 'var(--good)', part: 'var(--warn)', due: 'var(--bad)', later: 'var(--muted)' } as const;
+  const extraWord = { client: t('extra.client'), approved: t('extra.approved'), paid: t('extra.paid'), released: t('extra.released'), declined: t('extra.declined') } as const;
+  const extraTone = { client: 'var(--muted)', approved: 'var(--warn)', paid: 'var(--warn)', released: 'var(--good)', declined: 'var(--bad)' } as const;
   const row = (label: string, value: React.ReactNode) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 15 }}>
       <span className="st-line">{label}</span>
@@ -45,6 +47,15 @@ export default async function SiteProjectPage({ params }: { params: Promise<{ id
       </div>
 
       <div className="st-page" style={{ paddingTop: 8, gap: 12 }}>
+        {p.hold ? (
+          <section className="st-sec" role="status" style={{ borderLeft: '4px solid var(--bad)' }}>
+            <h2 style={{ color: 'var(--bad)' }}>{t('hold.h')}</h2>
+            <p style={{ margin: 0, fontSize: 15 }}>
+              {p.hold.reason}
+              {p.hold.since ? <span className="st-line"> · {t('hold.since', { day: day(p.hold.since) })}</span> : null}
+            </p>
+          </section>
+        ) : null}
         <section className="st-sec" aria-label={t('info.h')}>
           <h2>{t('info.h')}</h2>
           {row(t('info.client'), p.client)}
@@ -93,6 +104,49 @@ export default async function SiteProjectPage({ params }: { params: Promise<{ id
               {t('pay.totals', { total: p.totals.total, paid: p.totals.paid, balance: p.totals.balance })}
             </p>
           ) : null}
+        </section>
+
+        <section className="st-sec" aria-label={t('extra.h')} id="extras">
+          <h2>
+            {t('extra.h')}
+            {p.extras.length ? <span className="st-line"> · {p.extras.length}</span> : null}
+          </h2>
+          {p.extras.length === 0 ? <p className="st-hint" style={{ margin: 0 }}>{t('extra.none')}</p> : null}
+          {p.extras.map((e) => (
+            <details key={e.number} open={e.state === 'released' || e.state === 'approved' || e.state === 'paid'}>
+              <summary style={{ display: 'flex', flexDirection: 'column', gap: 2, minHeight: 44, justifyContent: 'center', cursor: 'pointer' }}>
+                <span style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 15 }}>
+                  <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
+                    {t('extra.no', { n: String(e.number) })} · {e.title}
+                  </span>
+                  {e.amount ? <span className="st-line" style={{ whiteSpace: 'nowrap' }}>{e.amount}</span> : null}
+                </span>
+                <span style={{ fontSize: 13.5, fontWeight: 600, color: extraTone[e.state] }}>
+                  {extraWord[e.state]}
+                  {e.on ? <span className="st-line" style={{ fontWeight: 400 }}> · {day(e.on)}</span> : null}
+                </span>
+              </summary>
+              {e.reason ? <p className="st-line" style={{ margin: '4px 0', fontSize: 13.5 }}>{e.reason}</p> : null}
+              <ul style={{ margin: '4px 0 8px', padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {e.lines.map((l, i) => (
+                  <li key={i} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 15 }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                      <span style={{ fontWeight: 500, minWidth: 0, overflowWrap: 'anywhere' }}>
+                        {l.product}
+                        {l.room ? <span className="st-line"> · {l.room}</span> : null}
+                      </span>
+                      {l.size ? (
+                        <span className="st-line" style={{ whiteSpace: 'nowrap' }}>
+                          {l.size}
+                        </span>
+                      ) : null}
+                    </span>
+                    {l.details ? <span className="st-line" style={{ fontSize: 13.5 }}>{l.details}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
         </section>
 
         <section className="st-sec" aria-label={t('quote.h')}>

@@ -390,7 +390,8 @@ export async function releaseExtra(id: string, now = new Date()): Promise<ExtraR
   const refusal = releaseRefusal(o.status, paid);
   if (refusal) return { ok: false, error: refusal };
   const moved = await prisma.$transaction((tx) => moveOrder(tx, o, 'RELEASED', staff.actor, now, { releasedAt: now, releasedById: staff.userId }));
-  return moved ? { ok: true, id: o.id, message: 'Released to the factory / the work.' } : { ok: false, error: 'Someone just changed this. Reload to see it.' };
+  if (moved) void notifyStudio(staff.studioId, { kind: 'extra-released', projectId: o.projectId, title: `Extra work ${o.number}: ${o.title}` });
+  return moved ?{ ok: true, id: o.id, message: 'Released to the factory / the work.' } : { ok: false, error: 'Someone just changed this. Reload to see it.' };
 }
 
 /**

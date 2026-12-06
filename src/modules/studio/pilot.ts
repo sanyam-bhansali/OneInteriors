@@ -119,6 +119,9 @@ export function doorFor(member: MemberRole, path: string): { kind: 'open' } | { 
   if (mayOpen(member, path)) return { kind: 'open' };
   const area = member.fullSoftware === false && !needsFullSoftware(member.role) ? pilotAreaFor(path) : null;
   if (area && mayOpen({ ...member, fullSoftware: true }, path)) return { kind: 'soon', area };
+  /* A site supervisor tapping a project notice (extra work approved, released…) lands on that project's site page, not home (owner, 6 Dec 2026). */
+  const project = member.role === 'SUPERVISOR' ? /^\/studio\/projects\/([A-Za-z0-9_-]{1,64})(?:[/?#]|$)/.exec(path) : null;
+  if (project && mayOpen(member, `/studio/site/project/${project[1]}`)) return { kind: 'home', to: `/studio/site/project/${project[1]}` };
   return { kind: 'home', to: homeFor(member.role, member.fullSoftware) };
 }
 
