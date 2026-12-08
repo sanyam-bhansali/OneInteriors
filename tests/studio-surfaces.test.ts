@@ -39,10 +39,13 @@ describe('mayOpen and homeFor', () => {
     expect(homeFor('ACCOUNTS')).toBe('/studio/home');
   });
 
-  it('a project manager keeps the office, except the team and vendor rates', () => {
-    for (const p of office) expect(mayOpen(m('PM'), p), p).toBe(true);
-    expect(mayOpen(m('PM'), '/studio/settings/team')).toBe(false);
-    expect(mayOpen(m('PM'), '/studio/vendors')).toBe(false);
+  it('a project manager opens Projects, Documents and the Calendar only (owner, 8 Dec 2026)', () => {
+    for (const p of ['/studio/home', '/studio/projects', '/studio/projects/p1', '/studio/projects/p1/statement', '/studio/projects/p1/final', '/studio/documents', '/studio/calendar', '/studio/calendar/appointments', '/studio/quotations/q1', '/studio/quotations/q1/print']) {
+      expect(mayOpen(m('PM'), p), p).toBe(true);
+    }
+    for (const p of ['/studio/clients', '/studio/quotations', '/studio/quotations/builder', '/studio/today', '/studio/dashboard', '/studio/chats', '/studio/site', '/studio/settings', '/studio/settings/team', '/studio/settings/payments', '/studio/vendors', '/studio/service-visits', '/studio/payments']) {
+      expect(mayOpen(m('PM'), p), p).toBe(false);
+    }
     expect(homeFor('PM')).toBe('/studio/home');
     expect(homeFor('OWNER')).toBe('/studio/home');
   });

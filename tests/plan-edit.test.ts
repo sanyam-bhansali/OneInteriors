@@ -219,8 +219,6 @@ describe('moving a date', () => {
     expect(await moveDate(move, NOW)).toEqual(NOT_YOUR_ROLE);
     as('u-acc'); // accounts sees the project for its payments, nothing else
     expect(await moveDate(move, NOW)).toEqual(NOT_YOUR_ROLE);
-    as('u-pm');
-    expect(await moveDate({ ...move, projectId: 'p2' }, NOW)).toEqual(NOT_YOURS);
     expect(writes()).toEqual([]);
   });
 

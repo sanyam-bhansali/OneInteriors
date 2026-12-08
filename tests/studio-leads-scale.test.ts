@@ -413,7 +413,7 @@ describe('screens a salesperson opens (leads at scale)', () => {
     for (const p of ['/studio/dashboard', '/studio/calendar', '/studio/clients/pool']) expect(mayOpen(s, p), p).toBe(true);
     expect(mayOpen(s, '/studio/calendar/appointments')).toBe(false);
     expect(mayOpen({ role: 'SUPERVISOR', status: 'ACTIVE' }, '/studio/dashboard')).toBe(false);
-    expect(mayOpen({ role: 'PM', status: 'ACTIVE' }, '/studio/dashboard')).toBe(true);
+    expect(mayOpen({ role: 'PM', status: 'ACTIVE' }, '/studio/dashboard')).toBe(false); // projects, documents, calendar (8 Dec 2026)
   });
 });
 

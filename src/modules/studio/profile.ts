@@ -54,7 +54,7 @@ export interface Profile {
   prefs: HomePrefs;
 }
 
-const SEES_PICKED: readonly StudioRoleName[] = ['PM', 'SUPERVISOR'];
+const SEES_PICKED: readonly StudioRoleName[] = ['SUPERVISOR'];
 
 export async function myProfile(): Promise<Profile | null> {
   const [user, member] = await Promise.all([getCurrentUser(), currentMember()]);

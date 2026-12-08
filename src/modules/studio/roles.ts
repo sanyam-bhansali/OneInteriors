@@ -408,8 +408,11 @@ const NEEDS_ASSIGNMENT: ReadonlySet<StudioAction> = new Set<StudioAction>([
   'signoff.request',
 ]);
 
-/** Accounts works across every project, so assignment never applies to it. */
-const STUDIO_WIDE_ROLES: ReadonlySet<StudioRoleName> = new Set(['OWNER', 'ACCOUNTS']);
+/**
+ * Accounts works across every project, so assignment never applies to it. Nor to a project manager
+ * (owner, 8 Dec 2026: "project manager should be able to see all projects").
+ */
+const STUDIO_WIDE_ROLES: ReadonlySet<StudioRoleName> = new Set(['OWNER', 'ACCOUNTS', 'PM']);
 
 export interface MemberRole {
   role: StudioRoleName;
@@ -766,5 +769,5 @@ export const isSeat = (m: { status: StudioMemberStatusName }): boolean => m.stat
  */
 export const sessionDaysFor = (role: StudioRoleName): number => (role === 'SUPERVISOR' ? 90 : 30);
 
-/** Roles that are put on particular projects (site chips on Settings → Team). */
-export const PICKS_SITES: readonly StudioRoleName[] = ['PM', 'SUPERVISOR'];
+/** Roles that are put on particular projects (site chips on Settings → Team). A PM sees every project (8 Dec 2026). */
+export const PICKS_SITES: readonly StudioRoleName[] = ['SUPERVISOR'];
