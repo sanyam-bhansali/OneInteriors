@@ -74,6 +74,7 @@ const ACTION_LABELS: Record<StudioAction, string> = {
   'payments.template': 'Set the payment stages',
   'design.work': 'Design steps, drawings and site visits',
   'design.assign': 'Pick the designer',
+  'site.assign': 'Put site supervisors on a project',
   'design.template': 'Set the design steps',
   'design.workload': "See designers' workload",
   'crew.list': 'See the crews, to pick one',

@@ -38,10 +38,15 @@ export async function disputeSnagAction(projectId: string, snagId: string, reaso
 });
 }
 
-export async function addSnagsAction(projectId: string, items: { title: string; room: string }[]): Promise<Result> {
+/** The walk-through's lines as a form: title.N, room.N and photo.N for each line N (a photo is required, owner 5 Dec 2026). */
+export async function addSnagsAction(projectId: string, form: FormData): Promise<Result> {
   return guarded('addSnagsAction', { ok: false, error: SAVE_FAILED }, async () => {
   const id = String(projectId).slice(0, 64);
-  const rows = Array.isArray(items) ? items.slice(0, 60).map((i) => ({ title: String(i?.title ?? ''), room: String(i?.room ?? '') })) : [];
+  const n = Math.min(60, Number(form.get('lines')) || 0);
+  const rows = Array.from({ length: n }, (_, i) => {
+    const photo = form.get(`photo.${i}`);
+    return { title: String(form.get(`title.${i}`) ?? ''), room: String(form.get(`room.${i}`) ?? ''), photo: photo instanceof File ? photo : null };
+  });
   const r = await raiseHandoverSnags(id, rows);
   if (!r.ok) return r;
   refresh(id);

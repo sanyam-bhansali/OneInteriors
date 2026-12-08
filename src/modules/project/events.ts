@@ -116,6 +116,8 @@ export const PROJECT_EVENT_TYPES = [
   'project.carcass_set',
   // Studio OS Phase 2 (docs/studio-os/PHASE-2-DESIGN.md): design
   'designer.assigned',
+  // The site supervisors on a project, set by its project manager or the owner (owner, 6 Dec 2026; project/site-team.ts)
+  'site.team_set',
   'design.ticked',
   'design.step_moved',
   // Holidays and leave (owner, 13 Nov 2026; studio-leave/): a holiday or a designer's approved leave moved the open design steps

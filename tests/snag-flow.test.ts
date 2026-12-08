@@ -4,12 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * Snags, written (modules/project/snag-flow.ts), against a small in-memory
  * stand-in for Prisma (no database). What a real studio could get wrong:
  *
- * - a snag cannot close on the studio's tap alone — only the customer's
- *   confirm, or seven days after the fix;
+ * - the fix closes the snag (owner, 5 Dec 2026: no client approval), and
+ *   the customer is told; after it the customer cannot confirm or reopen;
  * - mark fixed needs the after photo;
- * - dispute needs a reason, and stays open;
- * - "not fixed" reopens it and goes back to the studio;
- * - the seven-day close is written once, by the cron, and tells the customer;
+ * - dispute needs a reason, and stays open until the customer agrees;
+ * - the seven-day close is off: the cron closes nothing;
  * - a supervisor fixes but does not accept (studio/roles.ts);
  * - two taps racing on the same state write one step;
  * - the last payment cannot be due while a snag is open.
@@ -195,6 +194,7 @@ import {
   markSnagFixed,
   openSnagsOn,
   raiseHandoverSnags,
+  raiseSnagAsStudio,
   raiseSnagAsCustomer,
   reportNotFixed,
   SNAG_ERRORS,
@@ -284,19 +284,27 @@ describe('raising', () => {
   it('the handover walk-through adds many at once, skipping empty lines, in one go', async () => {
     as('u-pm');
     const r = await raiseHandoverSnags('p1', [
-      { title: 'Shutter rubbing', room: 'Kitchen' },
+      { title: 'Shutter rubbing', room: 'Kitchen', photo: photo() },
       { title: '', room: '' },
-      { title: 'Switchboard off-centre', room: 'Bedroom 2' },
+      { title: 'Switchboard off-centre', room: 'Bedroom 2', photo: photo() },
     ]);
     expect(r).toMatchObject({ ok: true });
     expect(db.state.snags).toHaveLength(2);
+    expect(db.state.snags.every((s) => (s.photoPaths as string[]).length === 1)).toBe(true);
     expect(db.state.snags.every((s) => s.raisedByStudio === true)).toBe(true);
     expect(db.state.projectEvents.map((e) => (e.payload as { walkThrough?: boolean }).walkThrough)).toEqual([true, true]);
   });
 
   it('a walk-through line that is too short refuses the whole list', async () => {
     as('u-pm');
-    expect(await raiseHandoverSnags('p1', [{ title: 'Shutter rubbing' }, { title: 'x', room: 'Hall' }])).toEqual({ ok: false, error: 'Line 2: Say what is wrong, in a few words.' });
+    expect(await raiseHandoverSnags('p1', [{ title: 'Shutter rubbing', photo: photo() }, { title: 'x', room: 'Hall', photo: photo() }])).toEqual({ ok: false, error: 'Line 2: Say what is wrong, in a few words.' });
+    expect(db.state.snags).toHaveLength(0);
+  });
+
+  it('every snag needs a photo: a walk-through line without one, and the studio’s own (owner, 5 Dec 2026)', async () => {
+    as('u-pm');
+    expect(await raiseHandoverSnags('p1', [{ title: 'Shutter rubbing', photo: photo() }, { title: 'Switchboard off-centre' }])).toEqual({ ok: false, error: 'Line 2: Add a photo of the problem.' });
+    expect(await raiseSnagAsStudio('p1', { title: 'Shutter rubbing at the top' })).toEqual({ ok: false, error: 'Add a photo of the problem.' });
     expect(db.state.snags).toHaveLength(0);
   });
 
@@ -364,7 +372,7 @@ describe('fixing (snag.fix)', () => {
     expect(kinds(id)).toEqual(['RAISED', 'ACCEPTED']);
   });
 
-  it('a supervisor on the site fixes it; it waits for the customer — the studio’s tap does not close it', async () => {
+  it('a supervisor on the site fixes it, and the fix closes it — no client approval (owner, 5 Dec 2026)', async () => {
     const id = await fixed();
     expect(kinds(id)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
     const ev = db.state.snagEvents.find((e) => e.kind === 'FIXED')!;
@@ -373,9 +381,9 @@ describe('fixing (snag.fix)', () => {
     // Legacy columns kept in step, so today's app still shows the fix.
     expect(legacy(id)).toMatchObject({ status: 'FIXED', fixedNote: 'Filler strip fitted above the wardrobe.' });
     expect(legacy(id).fixedPhotoPaths).toEqual(ev.photoPaths);
-    // …but it is still open.
-    expect(status(id, later(1))).toMatchObject({ state: 'fixed', open: true });
-    expect(await openSnagsOn('p1', later(1))).toBe(1);
+    // Closed by the studio, at the fix.
+    expect(status(id, later(1))).toMatchObject({ state: 'closed', open: false, closedBy: 'studio', closedAt: ev.at });
+    expect(await openSnagsOn('p1', later(1))).toBe(0);
     expect(notified).toContainEqual({ to: 'u-customer', kind: 'snag-fixed' });
   });
 
@@ -385,16 +393,16 @@ describe('fixing (snag.fix)', () => {
     expect(await markSnagFixed(id, { photos: [photo()] }, T0)).toEqual(NOT_YOURS);
   });
 
-  it('there is no studio path to close: the studio cannot confirm its own fix', async () => {
+  it('the studio cannot confirm (that is the customer’s), and cannot fix a closed snag again', async () => {
     const id = await fixed();
     for (const studioUser of ['u-owner', 'u-pm', 'u-sup']) {
       as(studioUser);
       expect(await confirmSnag(studioUser, id, later(1))).toEqual({ ok: false, error: SNAG_ERRORS.notYours });
     }
-    // Fixing again does not close it either.
     as('u-sup');
     expect(await markSnagFixed(id, { photos: [photo()] }, later(1))).toEqual({ ok: false, error: SNAG_ERRORS.notNow.FIXED });
-    expect(status(id, later(1)).state).toBe('fixed');
+    expect(kinds(id)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
+    expect(status(id, later(1))).toMatchObject({ state: 'closed', closedBy: 'studio' });
   });
 
   it('accepts uploaded paths only from this project’s site folder', async () => {
@@ -406,24 +414,21 @@ describe('fixing (snag.fix)', () => {
 });
 
 describe('the customer’s answer', () => {
-  it('Confirm closes it', async () => {
+  it('Confirm after a fix is refused: the fix already closed it', async () => {
     const id = await fixed();
-    expect(await confirmSnag('u-customer', id, later(2))).toEqual({ ok: true, id });
-    expect(status(id, later(2))).toMatchObject({ state: 'closed', closedBy: 'customer' });
-    expect(legacy(id).status).toBe('FIXED');
-    expect(await openSnagsOn('p1', later(2))).toBe(0);
+    expect(await confirmSnag('u-customer', id, later(2))).toEqual({ ok: false, error: SNAG_ERRORS.closed });
+    expect(kinds(id)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
+    expect(status(id, later(2))).toMatchObject({ state: 'closed', closedBy: 'studio' });
   });
 
-  it('Not fixed reopens it with the reason; the studio and the assigned supervisor hear; a second fix waits again', async () => {
+  it('Not fixed after a fix is refused: nothing reopens, nobody is told; a new snag is the way', async () => {
     const id = await fixed();
-    expect(await reportNotFixed('u-customer', id, 'Still a gap on the left', later(1))).toEqual({ ok: true, id });
-    expect(status(id, later(1))).toMatchObject({ state: 'reopened', notFixedReason: 'Still a gap on the left' });
-    expect(legacy(id).status).toBe('OPEN');
-    expect(notified).toContainEqual({ to: 'studio:s1', kind: 'snag-not-fixed' });
-    expect(notified).toContainEqual({ to: 'u-sup', kind: 'snag-not-fixed' });
-    as('u-sup');
-    expect(await markSnagFixed(id, { photos: [photo()] }, later(2))).toMatchObject({ ok: true });
-    expect(status(id, later(3))).toMatchObject({ state: 'fixed', reopenCount: 1 });
+    notified.length = 0;
+    expect(await reportNotFixed('u-customer', id, 'Still a gap on the left', later(1))).toEqual({ ok: false, error: SNAG_ERRORS.closed });
+    expect(kinds(id)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
+    expect(legacy(id).status).toBe('FIXED');
+    expect(notified).toEqual([]);
+    expect(status(id, later(1))).toMatchObject({ state: 'closed', reopenCount: 0 });
   });
 
   it('cannot confirm before there is a fix', async () => {
@@ -432,49 +437,41 @@ describe('the customer’s answer', () => {
   });
 
   it('two taps racing on the same state write one step', async () => {
-    const id = await fixed();
-    // The other tap got there first: its project event holds the key for "moving on from the FIXED event".
-    const fixedEvent = db.state.snagEvents.find((e) => e.kind === 'FIXED')!;
-    db.state.projectEvents.push({ id: 'other', dedupeKey: `snag|${id}|${fixedEvent.id}` });
+    const id = await raised();
+    as('u-pm');
+    expect(await disputeSnag(id, 'Natural stone has veins like this.', T0)).toMatchObject({ ok: true });
+    // The other tap got there first: its project event holds the key for "moving on from the DISPUTED event".
+    const disputed = db.state.snagEvents.find((e) => e.kind === 'DISPUTED')!;
+    db.state.projectEvents.push({ id: 'other', dedupeKey: `snag|${id}|${disputed.id}` });
     expect(await confirmSnag('u-customer', id, later(1))).toEqual({ ok: false, error: SNAG_ERRORS.raced });
-    expect(kinds(id)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
+    expect(kinds(id)).toEqual(['RAISED', 'DISPUTED']);
   });
 });
 
-describe('the seven-day close (cron)', () => {
-  it('closes an unanswered fix at seven days, once, and tells the customer', async () => {
+describe('the seven-day close (cron) — off since 5 Dec 2026', () => {
+  it('closes nothing and writes nothing, however old the fix', async () => {
     const id = await fixed(T0);
-    expect(await autoCloseSnags(later(6))).toEqual({ closed: 0 });
-    expect(await autoCloseSnags(later(7))).toEqual({ closed: 1 });
-    const ev = db.state.snagEvents.find((e) => e.kind === 'AUTO_CLOSED')!;
-    expect(ev).toMatchObject({ actorType: 'SYSTEM', byId: null });
-    expect((ev.at as Date).toISOString()).toBe(later(7).toISOString());
-    expect(notified).toContainEqual({ to: 'u-customer', kind: 'snag-auto-closed' });
-    expect(status(id, later(8))).toMatchObject({ state: 'closed', closedBy: 'auto' });
-    // A second run writes nothing.
-    expect(await autoCloseSnags(later(8))).toEqual({ closed: 0 });
-    expect(kinds(id).filter((k) => k === 'AUTO_CLOSED')).toHaveLength(1);
+    notified.length = 0;
+    expect(await autoCloseSnags(later(7))).toEqual({ closed: 0 });
+    expect(await autoCloseSnags(later(30))).toEqual({ closed: 0 });
+    expect(kinds(id)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
+    expect(notified).toEqual([]);
+    // It was closed by the fix, not by the clock.
+    expect(status(id, later(30))).toMatchObject({ state: 'closed', closedBy: 'studio' });
   });
 
-  it('after seven days the customer can no longer answer it', async () => {
-    const id = await fixed(T0);
-    expect(await reportNotFixed('u-customer', id, 'no', later(7))).toEqual({ ok: false, error: SNAG_ERRORS.closed });
-  });
-
-  it('leaves answered fixes alone', async () => {
-    const id = await fixed(T0);
-    await confirmSnag('u-customer', id, later(1));
-    expect(await autoCloseSnags(later(9))).toEqual({ closed: 0 });
+  it('leaves open snags alone too', async () => {
+    const id = await accepted();
+    expect(await autoCloseSnags(later(30))).toEqual({ closed: 0 });
+    expect(status(id, later(30))).toMatchObject({ state: 'accepted', open: true });
   });
 });
 
 describe('the final payment gate (project-store.ts setPaymentStage)', () => {
-  it('the last payment cannot be due while a snag is open — fixes waiting for the customer included', async () => {
+  it('the last payment cannot be due while a snag is open; the fix releases it', async () => {
     // Real time here: setPaymentStage judges the snags as of now.
     const id = await raised();
     const now = new Date();
-    as('u-sup');
-    expect(await markSnagFixed(id, { photos: [photo()] }, now)).toMatchObject({ ok: true });
     as('u-owner');
     const r = await setPaymentStage('p1', 2, { dueOn: '2026-12-14' });
     expect(r).toEqual({ ok: false, error: 'The last payment can be due only once every snag is closed. 1 snag is still open.' });
@@ -482,8 +479,10 @@ describe('the final payment gate (project-store.ts setPaymentStage)', () => {
     // An earlier stage is not held.
     const earlier = await setPaymentStage('p1', 1, { dueOn: '2026-11-14' });
     expect(earlier, JSON.stringify(earlier)).toEqual({ ok: true });
-    // Once the customer confirms, it may be due.
-    expect(await confirmSnag('u-customer', id, new Date(now.getTime() + 1_000))).toEqual({ ok: true, id });
+    // Once the studio fixes it, it is closed and the last payment may be due.
+    as('u-sup');
+    expect(await markSnagFixed(id, { photos: [photo()] }, now)).toMatchObject({ ok: true });
+    as('u-owner');
     expect(await setPaymentStage('p1', 2, { dueOn: '2026-12-14' })).toEqual({ ok: true });
   });
 });

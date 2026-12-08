@@ -19,6 +19,8 @@ export type ProjectEvent =
   | { kind: 'handover-signed'; projectId: string; client: string; home: string; warrantyLabel: string }
   // Studio workspace Phase 2: a working day with no site update by 21:00 IST (to the office, and to ops on Assured).
   | { kind: 'site-missed'; projectId: string; home: string; studio: string; days: number; toOps: boolean }
+  // Owner, 5 Dec 2026: the supervisor's "too few carpenters" (or painters…) on site today, to the office and the project's team.
+  | { kind: 'site-manpower'; projectId: string; home: string; trade: string; present: number; by: string }
   // Studio workspace Phase 4: the rest of a snag's life.
   | { kind: 'snag-accepted'; snagId: string; title: string; fixByLabel: string }
   | { kind: 'snag-disputed'; snagId: string; title: string }
@@ -48,6 +50,8 @@ export type ProjectEvent =
   // Change orders and sign-offs (15 Oct 2026; project/change-orders.ts, project/signoffs.ts). To the customer once when sent (never WhatsApp); to the studio when answered.
   | { kind: 'extra-work'; studio: string; title: string; totalPaise: number }
   | { kind: 'extra-answered'; projectId: string; title: string; approved: boolean; totalPaise: number }
+  /** Paid and released: the site may start it (owner, 6 Dec 2026: the site supervisor hears of extra work). */
+  | { kind: 'extra-released'; projectId: string; title: string }
   | { kind: 'signoff-requested'; studio: string; what: string }
   | { kind: 'signoff-signed'; projectId: string; what: string; name: string }
   // Project documents (24 Oct 2026; DESIGN-PROCESS-PLAN.md §3.3), to the studio: the client approved a drawing, or asked for changes.
@@ -161,7 +165,7 @@ export function messageFor(e: ProjectEvent): Message {
     case 'snag-fixed':
       return {
         template: 'snag.fixed',
-        title: 'Snag fixed',
+        title: 'Snag fixed and closed',
         body: clip(e.title, 160),
         url: `/app/snags`,
       };
@@ -287,6 +291,13 @@ export function messageFor(e: ProjectEvent): Message {
         body: clip(e.approved ? `${e.title} (${formatINR(e.totalPaise)}): approved. Accounts records the payment, then release it.` : `${e.title}: the client declined. Their reason is on the project.`, 160),
         url: `/studio/projects/${e.projectId}?tab=extras`,
       };
+    case 'extra-released':
+      return {
+        template: 'extra.released',
+        title: 'Extra work released',
+        body: clip(`${e.title}: paid and released. The site may start it.`, 160),
+        url: `/studio/projects/${e.projectId}?tab=extras`,
+      };
     case 'signoff-requested':
       return {
         template: 'project.signoff',
@@ -349,6 +360,13 @@ export function messageFor(e: ProjectEvent): Message {
         title: 'Decision date passed',
         body: clip(`${e.title}: not picked yet. Any delay from here is the customer's.`, 160),
         url: `/studio/projects/${e.projectId}`,
+      };
+    case 'site-manpower':
+      return {
+        template: 'site.manpower',
+        title: `Short of ${e.trade.toLowerCase()}s on site`,
+        body: clip(`${e.home}: ${e.by} says ${e.present === 0 ? 'no' : `only ${e.present}`} ${e.trade.toLowerCase()}${e.present === 1 ? ' is' : 's are'} on site today. Send more.`, 160),
+        url: `/studio/projects/${e.projectId}?tab=log`,
       };
     case 'site-missed':
       return {

@@ -288,6 +288,8 @@ async function writePost(
         date,
         kind,
         reason: input.kind === 'NOBODY' ? input.reason : null,
+        note: input.kind === 'NOBODY' ? input.note : null,
+        trades: input.trades.length ? (input.trades as unknown as Prisma.InputJsonValue) : undefined,
         voicePath: ctx.voice?.voicePath ?? null,
         transcript: ctx.voice?.transcript ?? null,
         transcriptLang: ctx.voice?.transcriptLang ?? null,
@@ -387,15 +389,19 @@ export interface SiteCard {
   openSnags: number;
 }
 
+/** A test project's client name: the word "test" on its own ("Ankita (Test)", "Test client"), not inside a word ("Contest"). */
+export const isTestName = (name: string): boolean => /\btest\b/i.test(name);
+
 /** The signed-in member's sites, for "My sites today". Only the ones they may post to. */
-export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[]; studio: string | null } | null> {
+export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean } = {}): Promise<{ cards: SiteCard[]; studio: string | null } | null> {
   const member = await currentMember();
   if (!member) return null;
   const today = istDay(now);
   const [studio, projects] = await Promise.all([
     prisma.studio.findUnique({ where: { id: member.studioId }, select: { tradeName: true, workingDays: true, holidays: { where: { day: dayToDb(today) }, select: { day: true } } } }),
     prisma.homeProject.findMany({
-      where: { ...projectsVisibleTo(member), cancelledAt: null },
+      /* Site mode, and a site supervisor anywhere, sees only projects in execution or snags (owner, 5 Dec 2026). */
+      where: { ...projectsVisibleTo(member), cancelledAt: null, ...(opts.siteMode || member.role === 'SUPERVISOR' ? { phase: { in: ['EXECUTION', 'SNAGS'] as ('EXECUTION' | 'SNAGS')[] } } : {}) },
       orderBy: { startOn: 'desc' },
       select: {
         id: true,
@@ -440,7 +446,8 @@ export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[
       openSnags: p.snags.length,
     };
   });
-  return { cards, studio: studio?.tradeName ?? null };
+  /* Test projects (a client named "… (Test)") stay out of site mode (owner, 5 Dec 2026). */
+  return { cards: opts.siteMode ? cards.filter((c) => !isTestName(c.home)) : cards, studio: studio?.tradeName ?? null };
 }
 
 export interface PostStep {

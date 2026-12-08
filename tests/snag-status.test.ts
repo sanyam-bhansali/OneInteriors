@@ -9,7 +9,6 @@ import {
   legacySnagStatus,
   openSnagCount,
   orderSnagEvents,
-  SNAG_AUTO_CLOSE_DAYS,
   SNAG_EVENT_KINDS,
   snagStatus,
   writtenState,
@@ -47,58 +46,45 @@ describe('snagStatus', () => {
     expect(snagStatus([RAISED, ACCEPTED, ev('ACCEPTED', 2, { fixBy: at(6), assigneeId: 'm-2' })]).assigneeId).toBe('m-2');
   });
 
-  it('a fix leaves the snag OPEN until the customer answers — the studio cannot close it', () => {
+  it('the fix closes the snag (owner, 5 Dec 2026): closedBy studio, at the fix time', () => {
     const s = snagStatus([RAISED, ACCEPTED, FIXED], at(4));
-    expect(s.state).toBe('fixed');
-    expect(s.open).toBe(true);
+    expect(s).toMatchObject({ state: 'closed', open: false, closedBy: 'studio', closedAt: at(3), autoClosesAt: null, autoCloseDue: false });
     expect(s.fixedAt).toEqual(at(3));
     expect(s.fix?.customerText).toBe('Filler strip fitted.');
-    expect(s.autoClosesAt).toEqual(at(3 + SNAG_AUTO_CLOSE_DAYS));
-  });
-
-  it('the customer confirming closes it', () => {
-    const s = snagStatus([RAISED, ACCEPTED, FIXED, ev('CONFIRMED', 4)], at(5));
-    expect(s).toMatchObject({ state: 'closed', open: false, closedBy: 'customer', closedAt: at(4), autoClosesAt: null });
     expect(s.fix?.photoPaths).toEqual(['after.jpg']);
+    // The same without `now`: nothing waits on a clock.
+    expect(snagStatus([RAISED, ACCEPTED, FIXED]).state).toBe('closed');
   });
 
-  it('not fixed reopens it, with the reason, and forgets the fix', () => {
+  it('a customer CONFIRMED after the fix is skipped: it stays closed by the studio', () => {
+    const s = snagStatus([RAISED, ACCEPTED, FIXED, ev('CONFIRMED', 4)], at(5));
+    expect(s).toMatchObject({ state: 'closed', closedBy: 'studio', closedAt: at(3) });
+    expect(s.last).toBe(FIXED);
+  });
+
+  it('a REOPENED after the fix is ignored: still closed, the fix kept, no reopen counted', () => {
     const s = snagStatus([RAISED, ACCEPTED, FIXED, ev('REOPENED', 4, { note: 'Still a gap on the left' })], at(5));
-    expect(s).toMatchObject({ state: 'reopened', open: true, fix: null, fixedAt: null, notFixedReason: 'Still a gap on the left', reopenCount: 1 });
+    expect(s).toMatchObject({ state: 'closed', open: false, closedBy: 'studio', notFixedReason: null, reopenCount: 0, fixedAt: at(3) });
+    expect(s.fix).toBe(FIXED);
   });
 
-  it('a second fix after a reopen waits for the customer again', () => {
+  it('a second FIXED after the close is ignored: the first fix stands', () => {
     const second = ev('FIXED', 5, { photoPaths: ['after2.jpg'] });
     const s = snagStatus([RAISED, ACCEPTED, FIXED, ev('REOPENED', 4), second], at(6));
-    expect(s.state).toBe('fixed');
-    expect(s.fix).toBe(second);
-    expect(s.reopenCount).toBe(1);
-    expect(s.notFixedReason).toBeNull();
+    expect(s.state).toBe('closed');
+    expect(s.fix).toBe(FIXED);
+    expect(s.closedAt).toEqual(at(3));
   });
 
-  describe('seven-day auto-close', () => {
-    it('stays fixed one millisecond before seven days', () => {
-      expect(snagStatus([RAISED, FIXED], new Date(at(3 + 7).getTime() - 1)).state).toBe('fixed');
-    });
-
-    it('is closed at exactly seven days, before the cron writes anything', () => {
+  describe('seven-day auto-close (no longer happens)', () => {
+    it('a fix is closed at once, so there is nothing for seven days to close', () => {
       const s = snagStatus([RAISED, FIXED], at(3 + 7));
-      expect(s).toMatchObject({ state: 'closed', open: false, closedBy: 'auto', closedAt: at(10), autoCloseDue: true });
+      expect(s).toMatchObject({ state: 'closed', closedBy: 'studio', closedAt: at(3), autoCloseDue: false, autoClosesAt: null });
     });
 
-    it('without `now`, only what was written counts', () => {
-      expect(snagStatus([RAISED, FIXED]).state).toBe('fixed');
-    });
-
-    it('the written AUTO_CLOSED row closes it and is no longer due', () => {
+    it('an AUTO_CLOSED row after a fix is skipped: closed by the studio, at the fix time', () => {
       const s = snagStatus([RAISED, FIXED, ev('AUTO_CLOSED', 10)], at(20));
-      expect(s).toMatchObject({ state: 'closed', closedBy: 'auto', autoCloseDue: false, closedAt: at(10) });
-    });
-
-    it('counts from the latest fix, not the first', () => {
-      const events = [RAISED, FIXED, ev('REOPENED', 4), ev('FIXED', 8)];
-      expect(snagStatus(events, at(11)).state).toBe('fixed');
-      expect(snagStatus(events, at(15)).state).toBe('closed');
+      expect(s).toMatchObject({ state: 'closed', closedBy: 'studio', autoCloseDue: false, closedAt: at(3) });
     });
 
     it('never closes a snag that was not fixed, however old', () => {
@@ -136,7 +122,7 @@ describe('snagStatus', () => {
       { kind: 'RAISED', at: same },
     ];
     expect(orderSnagEvents(shuffled).map((e) => e.kind)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
-    expect(snagStatus(shuffled).state).toBe('fixed');
+    expect(snagStatus(shuffled).state).toBe('closed');
     expect(shuffled[0]!.kind).toBe('FIXED'); // the input is untouched
   });
 
@@ -158,18 +144,21 @@ describe('snagStatus', () => {
 });
 
 describe('canWrite', () => {
-  it('lets the customer answer a fix within seven days, and not after', () => {
+  it('refuses any customer answer after a fix: the fix closed it', () => {
     const events = [RAISED, FIXED];
-    expect(canWrite(events, 'CONFIRMED', at(9))).toBe(true);
-    expect(canWrite(events, 'REOPENED', at(9))).toBe(true);
-    expect(canWrite(events, 'CONFIRMED', at(10))).toBe(false);
-    expect(canWrite(events, 'REOPENED', at(10))).toBe(false);
+    expect(canWrite(events, 'CONFIRMED', at(4))).toBe(false);
+    expect(canWrite(events, 'REOPENED', at(4))).toBe(false);
+    expect(canWrite(events, 'FIXED', at(4))).toBe(false);
   });
 
-  it('lets the cron auto-close only when due, and only once', () => {
+  it('never lets the cron auto-close a fix, at any age', () => {
     expect(canWrite([RAISED, FIXED], 'AUTO_CLOSED', at(9))).toBe(false);
-    expect(canWrite([RAISED, FIXED], 'AUTO_CLOSED', at(10))).toBe(true);
-    expect(canWrite([RAISED, FIXED, ev('AUTO_CLOSED', 10)], 'AUTO_CLOSED', at(11))).toBe(false);
+    expect(canWrite([RAISED, FIXED], 'AUTO_CLOSED', at(10))).toBe(false);
+    expect(canWrite([RAISED, FIXED], 'AUTO_CLOSED', at(400))).toBe(false);
+  });
+
+  it('a disputed snag can still be confirmed by the customer', () => {
+    expect(canWrite([RAISED, ev('DISPUTED', 1, { note: 'x' })], 'CONFIRMED', at(2))).toBe(true);
   });
 
   it('refuses a customer confirm before any fix, and a studio fix on a closed snag', () => {
@@ -197,8 +186,7 @@ describe('legacy column and legacy rows', () => {
     const legacy = { createdAt: at(0), status: 'FIXED', fixBy: at(4), fixedAt: at(3), fixedNote: 'Done', fixedPhotoPaths: ['a.jpg'], photoPaths: ['b.jpg'] };
     const events = legacySnagEvents(legacy);
     expect(events.map((e) => e.kind)).toEqual(['RAISED', 'ACCEPTED', 'FIXED']);
-    expect(snagStatus(events, at(5)).state).toBe('fixed');
-    expect(snagStatus(events, at(11)).state).toBe('closed');
+    expect(snagStatus(events, at(5))).toMatchObject({ state: 'closed', closedBy: 'studio', closedAt: at(3) });
     expect(snagStatus(legacySnagEvents({ ...legacy, status: 'OPEN', fixBy: null })).state).toBe('raised');
     expect(eventsOrLegacy([], legacy)).toHaveLength(3);
     expect(eventsOrLegacy([RAISED], legacy)).toEqual([RAISED]);
@@ -207,15 +195,15 @@ describe('legacy column and legacy rows', () => {
 
 describe('the final-payment gate', () => {
   const closed = [RAISED, FIXED, ev('CONFIRMED', 4)];
-  const waiting = [RAISED, FIXED];
+  const fixed = [RAISED, FIXED];
   const open = [RAISED, ACCEPTED];
 
-  it('counts every snag that is not closed, fixes waiting for the customer included', () => {
-    expect(openSnagCount([closed, waiting, open], at(5))).toBe(2);
-    expect(hasOpenSnags([closed], at(5))).toBe(false);
+  it('counts every snag that is not closed; a fixed snag is closed at once', () => {
+    expect(openSnagCount([closed, fixed, open], at(4))).toBe(1);
+    expect(hasOpenSnags([closed, fixed], at(4))).toBe(false);
     expect(hasOpenSnags([], at(5))).toBe(false);
-    // Seven days after the fix, the waiting one has closed by itself.
-    expect(openSnagCount([closed, waiting, open], at(10))).toBe(1);
+    // A disputed snag still holds it until the customer agrees.
+    expect(openSnagCount([[RAISED, ev('DISPUTED', 1, { note: 'x' })]], at(5))).toBe(1);
   });
 
   it('holds only the last stage, while any snag is open', () => {
@@ -225,7 +213,8 @@ describe('the final-payment gate', () => {
       open: 1,
       error: 'The last payment can be due only once every snag is closed. 1 snag is still open.',
     });
-    expect(finalPaymentGate({ stageIndex: 2, stageCount: 3, eventsBySnag: [open, waiting], now })).toMatchObject({ ok: false, open: 2 });
+    expect(finalPaymentGate({ stageIndex: 2, stageCount: 3, eventsBySnag: [open, fixed], now })).toMatchObject({ ok: false, open: 1 });
+    expect(finalPaymentGate({ stageIndex: 2, stageCount: 3, eventsBySnag: [fixed], now })).toEqual({ ok: true });
     expect(finalPaymentGate({ stageIndex: 1, stageCount: 3, eventsBySnag: [open], now })).toEqual({ ok: true });
     expect(finalPaymentGate({ stageIndex: 2, stageCount: 3, eventsBySnag: [closed], now })).toEqual({ ok: true });
     expect(finalPaymentGate({ stageIndex: 0, stageCount: 0, eventsBySnag: [open], now })).toEqual({ ok: true });

@@ -73,7 +73,8 @@ export const PAYMENTS_HOME = '/studio/payments';
 export const MONEY_DUE_PATH = '/studio/payments/due';
 /** A project's statement (owner, 13 Nov 2026): whoever reads its money; which project is checked on the page. */
 /** The project statement and a payment stage's invoice (owner, 21 Nov 2026): accounts opens both. */
-const isStatementPath = (path: string): boolean => /^\/studio\/projects\/[^/?#]+\/(statement|invoice\/\d{1,2})\/?$/.test(path);
+/* Also the Final PDF and an electrical bill's PDF (owner, 5 Dec 2026: "in electrical bill generate pdf not working": the door sent them home). */
+const isStatementPath = (path: string): boolean => /^\/studio\/projects\/[^/?#]+\/(statement|final|invoice\/\d{1,2}|electrical\/[A-Za-z0-9_-]+)\/?$/.test(path);
 export const TEAM_PATH = '/studio/settings/team';
 /** The unassigned leads (closed on Pro Solo). */
 export const POOL_PATH = '/studio/clients/pool';
@@ -168,8 +169,8 @@ function designerMayOpen(path: string): boolean {
   /* A Design Final quotation, its comparison and print (the design meeting, 24 Oct 2026): which quotation is checked on the page (quotes.ts `designerQuoteScope`). */
   const q = path.match(/^\/studio\/quotations\/([A-Za-z0-9_-]+)(?:\/(?:compare|print))?\/?$/);
   if (q && !['first', 'builder', 'requests', 'terms', 'new', 'import'].includes(q[1]!)) return true;
-  /* A project page, and its documents (all versions, the handover pack); which project is checked on the page. */
-  const m = path.match(/^\/studio\/projects\/([^/?#]+)(?:\/documents(?:\/handover)?|\/statement)?\/?$/);
+  /* A project page, its documents (all versions, the handover pack), its statement, Final PDF and electrical bill PDFs; which project is checked on the page. */
+  const m = path.match(/^\/studio\/projects\/([^/?#]+)(?:\/documents(?:\/handover)?|\/statement|\/final|\/electrical\/[A-Za-z0-9_-]+)?\/?$/);
   return Boolean(m && m[1] !== 'start' && m[1] !== 'deleted' && m[1] !== 'bring-in');
 }
 

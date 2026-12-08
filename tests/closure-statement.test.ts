@@ -221,4 +221,14 @@ describe('who opens the statement and money due', () => {
     expect(mayOpen(m('DESIGNER', true), '/studio/payments/due')).toBe(true);
     expect(mayOpen(m('DESIGNER'), '/studio/payments/due')).toBe(false);
   });
+  it('the Final PDF and an electrical bill PDF open for whoever opens the statement (owner, 5 Dec 2026: the door sent them home)', () => {
+    for (const p of ['/studio/projects/p1/final', '/studio/projects/p1/electrical/cmxaj0t4a0001ig08smq2l456']) {
+      expect(mayOpen(m('OWNER'), p), p).toBe(true);
+      expect(mayOpen(m('ACCOUNTS'), p), p).toBe(true);
+      expect(mayOpen(m('DESIGNER'), p), p).toBe(true);
+      expect(mayOpen(m('DESIGNER', true), p), p).toBe(true);
+      expect(mayOpen(m('SUPERVISOR'), p), p).toBe(false);
+    }
+    expect(mayOpen(m('DESIGNER'), '/studio/projects/p1/electrical')).toBe(false);
+  });
 });
