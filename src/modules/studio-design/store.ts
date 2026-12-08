@@ -36,6 +36,8 @@ import { readDesignChanges, type CustomerDesignChanges } from './customer-view';
 import {
   dueAndLate,
   designerLoad,
+  designerMinutesDue,
+  loadWindowEnd,
   designerMinutesLeft,
   drawingsOf,
   DESIGN_KINDS,
@@ -620,7 +622,7 @@ export async function designWorkload(now = new Date()): Promise<DesignWorkload |
     return {
       designerId: p.designerId,
       /* On hold: no work is asked of the designer, so it adds nothing to the load. */
-      load: { leftMin: p.holds?.length ? 0 : designerMinutesLeft(steps, bhk, pct), endsOn },
+      load: p.holds?.length ? { leftMin: 0, dueMin: 0 } : { leftMin: designerMinutesLeft(steps, bhk, pct), dueMin: designerMinutesDue(steps, bhk, pct, loadWindowEnd(today)) },
       row: {
         id: p.id,
         home: homeLabel(b),

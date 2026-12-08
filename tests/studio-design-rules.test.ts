@@ -11,6 +11,8 @@ import {
   checkVisit,
   designerLoad,
   designerMinutesLeft,
+  designerMinutesDue,
+  loadWindowEnd,
   designSteps,
   designWeights,
   drawingsOf,
@@ -369,20 +371,40 @@ describe('site visits and measurements', () => {
 describe('a designer’s load', () => {
   // Monday 7 Dec 2026; Monday–Saturday studio: the 30 days to 5 Jan hold 26 working days (208 h).
   const today = '2026-12-07';
-  it('spreads each project’s open hours up to its design end and counts the next 30 days', () => {
+  it('adds up only the hours due in the next 30 days (owner, 5 Dec 2026)', () => {
     expect(designerLoad([], today)).toEqual({ open: 0, leftHours: 0, loadHours: 0, capacityHours: 208, pct: 0 });
-    // Ends inside the window: all 40 h count. Ends in 52 working days: half of 80 h. No end, or late: all of it.
     expect(
       designerLoad(
         [
-          { leftMin: 40 * 60, endsOn: '2026-12-19' },
-          { leftMin: 80 * 60, endsOn: '2027-02-04' },
-          { leftMin: 10 * 60, endsOn: null },
-          { leftMin: 6 * 60, endsOn: '2026-11-30' },
+          { leftMin: 40 * 60, dueMin: 40 * 60 },
+          { leftMin: 80 * 60, dueMin: 12 * 60 },
+          { leftMin: 10 * 60, dueMin: 0 },
         ],
         today,
       ),
-    ).toEqual({ open: 4, leftHours: 136, loadHours: 96, capacityHours: 208, pct: 46 });
+    ).toEqual({ open: 3, leftHours: 130, loadHours: 52, capacityHours: 208, pct: 25 });
+    expect(loadWindowEnd(today)).toBe('2027-01-05');
+  });
+  it('counts a step when it is planned by the last day of the window, late or waiting on a payment too; not later or undated', () => {
+    const step = (plannedOn: string | null, effortMin: number, extra: Record<string, unknown> = {}) => ({ responsible: 'DESIGNER', effortMin, inScope: true, done: false, plannedOn, ...extra });
+    const steps = [
+      step('2026-11-20', 60), // late: still to do
+      step('2026-12-10', 120),
+      step('2027-01-05', 30), // the last day
+      step('2027-01-06', 240), // after the window
+      step(null, 480), // no date
+      step('2026-12-12', 90, { lockedBy: 'Design Advance' }), // waiting on a payment: still counts (owner, 5 Dec 2026)
+      step('2026-12-12', 45, { done: true }),
+      step('2026-12-12', 45, { responsible: 'PM' }),
+    ];
+    expect(designerMinutesDue(steps, 2, 0, loadWindowEnd(today))).toBe(300);
+    expect(designerMinutesLeft(steps, 2, 0)).toBe(60 + 120 + 30 + 240 + 480 + 90);
+    // Older steps with no effort: the stand-in hours (78 h for a 2 BHK, none done) shared over the open steps.
+    const old = [
+      { responsible: null, effortMin: null, inScope: true, done: false, plannedOn: '2026-12-10' },
+      { responsible: null, effortMin: null, inScope: true, done: false, plannedOn: '2027-02-10' },
+    ];
+    expect(designerMinutesDue(old, 2, 0, loadWindowEnd(today))).toBe(39 * 60);
   });
   it('reads the designer’s own open, in-scope steps', () => {
     const steps = [
