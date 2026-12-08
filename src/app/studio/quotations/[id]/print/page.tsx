@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getQuote, totalsFor } from '@/modules/studio-quote/quotes';
 import { quoteDocContext } from '@/modules/studio-quote/document-data';
-import { docHead, quoteFileName } from '@/modules/studio-quote/document';
+import { docHead, quoteFileName, todayDmy } from '@/modules/studio-quote/document';
 import { roomsOfLines } from '@/modules/studio-quote/rooms';
 import { PrintButton } from './PrintButton';
 import { QuotationDocument } from '../../doc/QuotationDocument';
@@ -64,7 +64,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
 
   return (
     <>
-      <PrintButton filename={quoteFileName(quote.clientName, studioName, quote.number, quote.quoteDate)} />
+      <PrintButton filename={quoteFileName(quote.clientName, studioName, quote.number, todayDmy())} />
       <QuotationDocument
         studio={ctx.studio}
         brandPages={ctx.brandPages}

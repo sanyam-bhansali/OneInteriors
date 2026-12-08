@@ -4,7 +4,7 @@ import { formatINR } from '@/lib/money';
 import { getQuote, quotesToCompare, STAGE_LABELS, termsOf, totalsFor } from '@/modules/studio-quote/quotes';
 import { computeTotals } from '@/modules/studio-quote/pricing';
 import { quoteDocContext } from '@/modules/studio-quote/document-data';
-import { docHead, docRooms, quoteFileName } from '@/modules/studio-quote/document';
+import { docHead, docRooms, quoteFileName, todayDmy } from '@/modules/studio-quote/document';
 import { DocFrame, DocOpening, DocSummary, LineNote, TermsSheet } from '../../doc/QuotationDocument';
 import '../../doc/quote-doc.css';
 import { changeSentence, deltaText, finalCounts, finalRooms, withKnownDetails, type FinalKind, type FinalLineInput } from '@/modules/studio-quote/final-doc';
@@ -118,7 +118,7 @@ export default async function ComparePage({
   return (
     <>
       <PrintButton
-        filename={current ? quoteFileName(current.clientName, studioName, `${current.number} ${left} vs ${right}`, current.quoteDate, true) : `${title} ${left} vs ${right}`}
+        filename={current ? quoteFileName(current.clientName, studioName, `${current.number} ${left} vs ${right}`, todayDmy(), true) : `${title} ${left} vs ${right} ${todayDmy()}`}
       />
       <DocFrame accentHex={ctx?.studio?.accentHex ?? null}>
         {head ? <DocOpening studio={ctx?.studio ?? null} brandPages={ctx?.brandPages ?? []} head={head} final /> : null}

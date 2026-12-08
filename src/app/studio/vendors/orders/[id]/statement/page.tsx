@@ -5,6 +5,7 @@ import { formatINR } from '@/lib/money';
 import { statementOf } from '@/modules/studio-crews/store';
 import { qtyWords } from '@/modules/studio-crews/money';
 import { CREW_UNIT_SHORT } from '@/modules/studio-crews/trades';
+import { istToday } from '@/modules/project/own-project';
 import { PrintButton } from './PrintButton';
 import '../../../../office-ui.css';
 import '../../../vendors.css';
@@ -40,7 +41,7 @@ export default async function StatementPage({ params }: { params: Promise<{ id: 
         <Link href={`/studio/vendors/orders/${o.id}`} className="btn ghost">
           ← Back to the work order
         </Link>
-        <PrintButton />
+        <PrintButton filename={`Statement_WO-${o.number}_${s.crew.name}_${istToday()}`} />
         <span className="muted sm">Use &ldquo;Save as PDF&rdquo; to send it from your WhatsApp.</span>
       </div>
       <article className="crew-statement">
