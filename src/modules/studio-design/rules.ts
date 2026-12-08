@@ -746,21 +746,25 @@ export function checkMeasurements(rows: readonly MeasureInput[]): { ok: true; ro
 export interface LoadProject {
   /** Minutes of the designer's own steps still open on this project (in scope, not ticked). */
   leftMin: number;
-  /** The design stage's planned end (the last day the work has to be done by); null when it has none. */
-  endsOn: string | null;
+  /** Of those, the minutes on steps planned up to the last day of the load window, late ones included (`designerMinutesDue`). */
+  dueMin: number;
 }
 
 /** How far ahead the load looks: the next 30 days. */
 export const LOAD_WINDOW_DAYS = 30;
 
+/** The last day of the load window: today and the 29 days after it. */
+export const loadWindowEnd = (today: string): string => addDays(today, LOAD_WINDOW_DAYS - 1);
+
 /**
- * A designer's load (owner, 3 Dec 2026: "calculate days based on the hourly
- * effort ... and take the end date of design into consideration"). Each
- * project's open designer hours are spread evenly over its working days left
- * up to the design end date; the hours that fall in the next 30 days are
- * added up and set against the designer's working hours in those 30 days
- * (studio calendar × DESIGNER_DAY_HOURS). A project already past its end,
- * or with no end, counts all its hours now.
+ * A designer's load (owner, 5 Dec 2026: "only calculate the hrs for the task
+ * that are due or deadlined for that timeline"). The hours of the designer's
+ * open steps planned up to the last day of the next 30 days (already late
+ * ones included: they are still to do) are added up and set against the
+ * designer's working hours in those 30 days (studio calendar ×
+ * DESIGNER_DAY_HOURS). A step waiting on a payment still counts (owner,
+ * 5 Dec 2026: "even if the payment is pending it should calculate hrs");
+ * steps planned later or with no date do not. `leftHours` is still every open hour.
  */
 export function designerLoad(
   projects: readonly LoadProject[],
@@ -768,20 +772,23 @@ export function designerLoad(
   cal: StudioCalendar = DEFAULT_CALENDAR,
 ): { open: number; leftHours: number; loadHours: number; capacityHours: number; pct: number } {
   const from = addDays(today, -1); // workingDaysBetween counts after `from`: today is included
-  const windowDays = Math.max(1, workingDaysBetween(from, addDays(today, LOAD_WINDOW_DAYS - 1), cal));
+  const windowDays = Math.max(1, workingDaysBetween(from, loadWindowEnd(today), cal));
   let left = 0;
-  let inWindow = 0;
+  let due = 0;
   for (const p of projects) {
-    const m = Math.max(0, p.leftMin);
-    if (m === 0) continue;
-    left += m;
-    const daysLeft = p.endsOn && isDay(p.endsOn) ? workingDaysBetween(from, p.endsOn, cal) : 0;
-    inWindow += daysLeft <= windowDays ? m : (m * windowDays) / daysLeft;
+    left += Math.max(0, p.leftMin);
+    due += Math.max(0, p.dueMin);
   }
   const capacityHours = windowDays * DESIGNER_DAY_HOURS;
-  const loadHours = Math.round(inWindow / 60);
-  return { open: projects.length, leftHours: Math.round(left / 60), loadHours, capacityHours, pct: Math.round((inWindow * 100) / (capacityHours * 60)) };
+  return { open: projects.length, leftHours: Math.round(left / 60), loadHours: Math.round(due / 60), capacityHours, pct: Math.round((due * 100) / (capacityHours * 60)) };
 }
+
+type LoadStep = { responsible: string | null; effortMin: number | null; inScope: boolean; done: boolean };
+
+/** Older projects' steps carry no effort: the default process's designer hours for the flat size stand in. */
+const noEffort = (steps: readonly LoadStep[]) => steps.length > 0 && steps.every((s) => s.effortMin === null);
+const fallbackMin = (bhk: number | null, designPct: number) =>
+  Math.round(HAUSPIRE_DESIGN.filter((t) => t.responsible === 'DESIGNER').reduce((a, t) => a + scaledEffort(t.effortMin, bhk), 0) * (1 - Math.min(100, Math.max(0, designPct)) / 100));
 
 /**
  * The designer's minutes still open on one project: the effort on each
@@ -789,16 +796,30 @@ export function designerLoad(
  * effort read the default process's designer hours for the flat size,
  * less the share of design already done.
  */
-export function designerMinutesLeft(
-  steps: readonly { responsible: string | null; effortMin: number | null; inScope: boolean; done: boolean }[],
+export function designerMinutesLeft(steps: readonly LoadStep[], bhk: number | null, designPct: number): number {
+  if (noEffort(steps)) return fallbackMin(bhk, designPct);
+  return steps.reduce((a, s) => a + (s.responsible === 'DESIGNER' && s.inScope && !s.done && s.effortMin ? Math.max(0, s.effortMin) : 0), 0);
+}
+
+/**
+ * The designer's open minutes on one project that fall due by `lastDay`: steps
+ * planned on or before it (late ones too, and those waiting on a payment). Older
+ * projects with no effort on their steps: the stand-in hours, shared equally
+ * over the open steps, for those dated by `lastDay`.
+ */
+export function designerMinutesDue(
+  steps: readonly (LoadStep & { plannedOn: string | null })[],
   bhk: number | null,
   designPct: number,
+  lastDay: string,
 ): number {
-  if (steps.length > 0 && steps.every((s) => s.effortMin === null)) {
-    const full = HAUSPIRE_DESIGN.filter((t) => t.responsible === 'DESIGNER').reduce((a, t) => a + scaledEffort(t.effortMin, bhk), 0);
-    return Math.round(full * (1 - Math.min(100, Math.max(0, designPct)) / 100));
+  const dueBy = (s: { plannedOn: string | null }) => s.plannedOn !== null && s.plannedOn <= lastDay;
+  if (noEffort(steps)) {
+    const open = steps.filter((s) => s.inScope && !s.done);
+    if (open.length === 0) return 0;
+    return Math.round((fallbackMin(bhk, designPct) * open.filter(dueBy).length) / open.length);
   }
-  return steps.reduce((a, s) => a + (s.responsible === 'DESIGNER' && s.inScope && !s.done && s.effortMin ? Math.max(0, s.effortMin) : 0), 0);
+  return steps.reduce((a, s) => a + (s.responsible === 'DESIGNER' && s.inScope && !s.done && s.effortMin && dueBy(s) ? Math.max(0, s.effortMin) : 0), 0);
 }
 
 /** Open steps due in the next 7 days (today included) and those already late. A step waiting on a payment is neither. */
