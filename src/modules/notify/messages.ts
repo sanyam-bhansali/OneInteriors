@@ -50,6 +50,8 @@ export type ProjectEvent =
   // Change orders and sign-offs (15 Oct 2026; project/change-orders.ts, project/signoffs.ts). To the customer once when sent (never WhatsApp); to the studio when answered.
   | { kind: 'extra-work'; studio: string; title: string; totalPaise: number }
   | { kind: 'extra-answered'; projectId: string; title: string; approved: boolean; totalPaise: number }
+  /** Paid and released: the site may start it (owner, 6 Dec 2026: the site supervisor hears of extra work). */
+  | { kind: 'extra-released'; projectId: string; title: string }
   | { kind: 'signoff-requested'; studio: string; what: string }
   | { kind: 'signoff-signed'; projectId: string; what: string; name: string }
   // Project documents (24 Oct 2026; DESIGN-PROCESS-PLAN.md §3.3), to the studio: the client approved a drawing, or asked for changes.
@@ -287,6 +289,13 @@ export function messageFor(e: ProjectEvent): Message {
         template: e.approved ? 'extra.approved' : 'extra.declined',
         title: e.approved ? 'Extra work approved' : 'Extra work declined',
         body: clip(e.approved ? `${e.title} (${formatINR(e.totalPaise)}): approved. Accounts records the payment, then release it.` : `${e.title}: the client declined. Their reason is on the project.`, 160),
+        url: `/studio/projects/${e.projectId}?tab=extras`,
+      };
+    case 'extra-released':
+      return {
+        template: 'extra.released',
+        title: 'Extra work released',
+        body: clip(`${e.title}: paid and released. The site may start it.`, 160),
         url: `/studio/projects/${e.projectId}?tab=extras`,
       };
     case 'signoff-requested':

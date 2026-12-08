@@ -67,7 +67,7 @@ describe('speed', () => {
   it('the project page reads its access once and its panels together', () => {
     expect(readFileSync('src/modules/studio/access.ts', 'utf8')).toContain('const projectFacts = cache(async (studioId: string, memberId: string, needsAssign: boolean, homeProjectId: string)');
     const page = readFileSync('src/app/studio/projects/[id]/page.tsx', 'utf8');
-    expect(page).toContain('const [canStar, broughtIn, decisions, life, closure, snagWin, extras, signoffs, electrical, hold, scope, carcass] = await Promise.all([');
+    expect(page).toContain('const [canStar, broughtIn, decisions, life, closure, snagWin, extras, signoffs, electrical, hold, scope, carcass, siteTeam] = await Promise.all([');
   });
 
   it('My Quotations reads only what the totals need, and the board only the newest note per card', () => {

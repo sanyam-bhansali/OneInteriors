@@ -187,6 +187,11 @@ export const SITE_WORDS = {
   'step.photo': { en: 'Add the photo that shows it done', hi: 'वह फ़ोटो लें जिसमें यह पूरा दिखे', mr: 'हे पूर्ण झालेले दिसेल असा फोटो घ्या' },
   'step.take': { en: 'Take its photo', hi: 'इसकी फ़ोटो लें', mr: 'याचा फोटो घ्या' },
   'step.retake': { en: 'Take again', hi: 'फिर से लें', mr: 'पुन्हा घ्या' },
+  'step.more': { en: 'Add another photo', hi: 'एक और फ़ोटो लें', mr: 'अजून एक फोटो घ्या' },
+  'photo.text': { en: 'What it shows ({customer} reads this)', hi: 'इसमें क्या दिख रहा है ({customer} यह पढ़ेंगे)', mr: 'यात काय दिसते ({customer} हे वाचतील)' },
+  'photo.textPh': { en: 'What this photo shows (optional)', hi: 'इस फ़ोटो में क्या है (ज़रूरी नहीं)', mr: 'या फोटोत काय आहे (गरजेचे नाही)' },
+  'other.label': { en: 'Anything else for {customer}', hi: '{customer} के लिए कुछ और', mr: '{customer} साठी अजून काही' },
+  'other.ph': { en: 'e.g. Material arrives tomorrow.', hi: 'जैसे: सामान कल आएगा।', mr: 'उदा. साहित्य उद्या येईल.' },
   'step.sentence': { en: 'What was done ({customer} reads this)', hi: 'क्या काम हुआ ({customer} यह पढ़ेंगे)', mr: 'काय काम झाले ({customer} हे वाचतील)' },
   'step.sentencePh': {
     en: 'e.g. POP framing is up in the living room.',

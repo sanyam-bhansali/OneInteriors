@@ -31,6 +31,11 @@ import './studio-extra.css';
 import { getLang } from '@/modules/i18n/server';
 import { tx } from '@/modules/i18n/site';
 import { STUDIO_WORDS } from '@/modules/i18n/studio';
+import type { Metadata } from 'next';
+import { STUDIO_APP_METADATA } from '@/modules/studio/site-app';
+
+/* Installs as the studio's "Site" app, not the clients' One Interiors app (owner, 6 Dec 2026; studio/site-app.ts). */
+export const metadata: Metadata = { ...STUDIO_APP_METADATA };
 
 /**
  * The studio surface's auth gate, and its frame.
