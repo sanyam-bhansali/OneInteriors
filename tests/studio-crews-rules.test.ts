@@ -83,7 +83,7 @@ describe('the PM sees quantities only', () => {
   it('the roles: PM builds on their projects but never sees or moves money; accounts pays; supervisor reads', () => {
     const m = (role: StudioRoleName) => ({ role, status: 'ACTIVE' as const });
     expect(can(m('PM'), 'workorder.build', { assigned: true })).toBe(true);
-    expect(can(m('PM'), 'workorder.build', { assigned: false })).toBe(false);
+    expect(can(m('PM'), 'workorder.build', { assigned: false })).toBe(true); // every project (8 Dec 2026)
     expect(can(m('PM'), 'workorder.money', { assigned: true })).toBe(false);
     expect(can(m('PM'), 'crew.pay', { assigned: true })).toBe(false);
     expect(can(m('PM'), 'crew.edit')).toBe(false);

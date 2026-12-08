@@ -405,9 +405,9 @@ describe('startOwnProject: the plan, by the same code as signing', () => {
     expect(types.every((t) => t.actorType === 'STUDIO')).toBe(true);
   });
 
-  it('puts the PM who started it on the project; an owner needs no row', async () => {
+  it('needs no team row for the PM or the owner who started it (both see every project, 8 Dec 2026)', async () => {
     await startOwnProject(member('PM'), input(), NOW);
-    expect(ops('tx.studioProjectMember.create')[0]!.args).toEqual({ data: { homeProjectId: 'hp1', memberId: 'm-pm' } });
+    expect(ops('tx.studioProjectMember.create')).toEqual([]);
     db.calls.length = 0;
     await startOwnProject(member('OWNER'), input(), NOW);
     expect(ops('tx.studioProjectMember.create')).toEqual([]);
