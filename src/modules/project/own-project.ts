@@ -57,6 +57,7 @@ import {
   type InviteLang,
 } from './own-project-rules';
 import { categoryRefusal } from '@/modules/studio-quote/category-rules';
+import { defaultGstPct } from '@/modules/project/project-gst';
 
 /** Every column `quoteTotals` reads, plus the lines the plan is built from. */
 const QUOTE_SELECT = {
@@ -302,6 +303,8 @@ export async function startOwnProject(
           signedAt,
           code,
           design,
+          // GST on by default (owner, 5 Dec 2026), unless the quotation already charges it.
+          gstPct: defaultGstPct(q.gstBps),
           onCreated: opts.onCreated,
         }),
       PLAN_TX,
@@ -335,6 +338,8 @@ export interface OwnProjectWrite {
   signedAt: Date;
   code: string;
   design: Awaited<ReturnType<typeof designPlanInput>>;
+  /** GST on this % of the value (project-gst.ts); null or left out: none (a past project brought in). */
+  gstPct?: number | null;
   onCreated?: StartOwnProjectOptions['onCreated'];
 }
 
@@ -424,6 +429,7 @@ export async function writeOwnProject(tx: Prisma.TransactionClient, w: OwnProjec
     filedById: member.userId,
     filedByStudio: true,
     design,
+    gstPct: w.gstPct ?? null,
   });
 
   // A PM sees only projects they are on; the one who started it is on it.

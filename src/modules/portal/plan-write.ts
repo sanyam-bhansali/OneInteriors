@@ -9,6 +9,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { FILED_CONTENT_TYPE, signedQuoteDocs } from './documents';
+import { regst } from '@/modules/project/project-gst';
 import { planSpanDays, quoteToPlan, type DesignPlanInput, type PlanMaterial, type PlanPayment, type PlanQuoteLine, type PlanStage, type SignedStageInput } from './quote-to-plan';
 
 export type PlanDb = Pick<Prisma.TransactionClient, 'homeProjectStage' | 'homeMaterial' | 'homeDocument'>;
@@ -136,6 +137,12 @@ export interface SignedProjectInput {
   assuredRequestedAt?: Date | null;
   /** Studio OS Phase 2: the studio's design steps and the flat size (Hauspire's steps, usual design share when left out). */
   design?: DesignPlanInput | null;
+  /**
+   * GST on this % of the value (project-gst.ts), added to the stages after the
+   * design advance and to the total, as the Payments tab's tick does. Left out
+   * or null: no GST (a past project brought in, its value already with GST).
+   */
+  gstPct?: number | null;
 }
 
 /**
@@ -158,7 +165,16 @@ export async function createSignedProject(db: SignedProjectDb, input: SignedProj
     // The quotation's category sets the design days (owner, 13 Nov 2026): Essential half of Premium's, Luxe 30% more.
     design: input.design ? { ...input.design, category: input.design.category ?? signed?.category ?? null } : null,
   });
-  const payments = built.payments.map((s) => ({ label: s.label, pct: s.pct, amountPaise: s.amountPaise }));
+  let payments = built.payments.map((s) => ({ label: s.label, pct: s.pct, amountPaise: s.amountPaise }));
+  let contractPaise = input.contractPaise;
+  const gstPct = input.gstPct ?? null;
+  let gstPaise = 0;
+  if (gstPct !== null) {
+    const r = regst(payments, 0, gstPct);
+    payments = r.stages.map((s) => ({ label: s.label, pct: s.pct, amountPaise: s.amountPaise }));
+    contractPaise = r.totalPaise;
+    gstPaise = r.gstPaise;
+  }
   const created = await db.homeProject.create({
     data: {
       introductionId: input.introductionId,
@@ -169,8 +185,9 @@ export async function createSignedProject(db: SignedProjectDb, input: SignedProj
       totalDays: planSpanDays(input.startOn, built.stages) ?? input.totalDays,
       signedAt: input.signedAt,
       signedQuoteId: input.quote.id,
-      contractPaise: BigInt(input.contractPaise),
+      contractPaise: BigInt(contractPaise),
       paymentPhases: payments,
+      ...(gstPct !== null ? { gstPctOfValue: gstPct, gstPaise: BigInt(gstPaise) } : {}),
       assuredRequestedAt: input.assuredRequestedAt ?? null,
     },
     select: { id: true },
