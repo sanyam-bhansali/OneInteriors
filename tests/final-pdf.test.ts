@@ -27,7 +27,9 @@ describe('Final PDF', () => {
   it('is behind the money door (the statement’s check) and prints the Design Final, else the signed quotation', () => {
     expect(page).toContain('await projectStatement(id)');
     const st = readFileSync('src/modules/project/statement.ts', 'utf8');
-    expect(st).toContain('quoteId: [p.designFinalQuoteId, p.signedQuoteId]');
+    expect(st).toContain('quoteId: [designId, p.signedQuoteId]');
+    // Always the Design Final (owner, 5 Dec 2026), even before the design is closed.
+    expect(st).toContain("basedOnId: p.signedQuoteId, stage: 'DESIGN'");
   });
 
   it('has its own button next to the Statement on the Payments tab', () => {

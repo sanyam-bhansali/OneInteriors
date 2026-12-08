@@ -173,6 +173,8 @@ export type StudioAction =
   | 'design.work'
   /** Pick or change a project's designer, close the design (Phase 2). */
   | 'design.assign'
+  /** Put site supervisors on a project (owner, 6 Dec 2026: "Project manager assigns projects to site supervisors"). */
+  | 'site.assign'
   /** Set the studio's design steps (Settings, Design steps). */
   | 'design.template'
   /** See every designer's design projects and load (Phase 2). */
@@ -247,6 +249,7 @@ export const STUDIO_ACTIONS: readonly StudioAction[] = [
   'payments.template',
   'design.work',
   'design.assign',
+  'site.assign',
   'design.template',
   'design.workload',
   'crew.list',
@@ -309,6 +312,7 @@ const GRANTS: Record<Exclude<StudioRoleName, 'OWNER'>, readonly StudioAction[]> 
     'calendar.edit',
     'design.work',
     'design.assign',
+    'site.assign',
     'design.workload',
     'design.close',
     'project.closure',
@@ -393,6 +397,7 @@ const NEEDS_ASSIGNMENT: ReadonlySet<StudioAction> = new Set<StudioAction>([
   'project.read',
   'design.work',
   'design.assign',
+  'site.assign',
   'workorder.read',
   'workorder.build',
   /* Lifecycle: a designer sees crew money only on their own projects. Owner and accounts are studio-wide, so unchanged. */
@@ -595,6 +600,7 @@ export const FULL_SOFTWARE_ACTIONS: ReadonlySet<StudioAction> = new Set<StudioAc
   'crew.manage',
   'design.work',
   'design.assign',
+  'site.assign',
   'design.template',
   'design.workload',
   'crew.list',

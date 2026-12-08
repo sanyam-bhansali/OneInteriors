@@ -315,7 +315,7 @@ function AcceptForm({
       <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
         <legend className="mb-1.5 text-[12.5px] font-semibold text-[var(--text2)]">Who fixes it · only your team</legend>
         {assignees.length === 0 ? (
-          <p className={`m-0 ${muted}`}>Nobody on this project yet. Add a supervisor to it from Settings, Team.</p>
+          <p className={`m-0 ${muted}`}>Nobody on this project yet. Its project manager adds site supervisors on the project page.</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {assignees.map((a) => (

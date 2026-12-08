@@ -58,6 +58,7 @@ const TABLE: Record<StudioAction, Record<StudioRoleName, Cell>> = {
   // Studio OS Phase 2: design. For DESIGNER, 'A' means "a project they are the designer on".
   'design.work': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
   'design.assign': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'site.assign': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'design.template': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'design.workload': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   // Studio OS Phase 3: site crews. The PM builds and measures but never sees or sets money.

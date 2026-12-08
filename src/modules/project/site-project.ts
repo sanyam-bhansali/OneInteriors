@@ -15,9 +15,17 @@ import { localityLabel } from '@/modules/brief/types';
 import { projectDocuments } from '@/modules/studio-design/documents-store';
 import { bhkLabel, clientName, homeLabel } from '@/modules/studio/workspace-view';
 import { ledgerOf, MONEY_SELECT } from './payments-flow';
+import { designFinalQuoteOf } from './statement';
 import { rupees, type StageState } from './payment-ledger';
 import { dayFromDb, istDay } from './working-days';
 import { formatQty, UNIT_LABELS, type QuoteUnitName } from '@/modules/studio-quote/pricing';
+import { ELECTRICAL } from './electrical-rules';
+import { HOLD_REASONS, isHoldReason } from '@/modules/studio-hold/rules';
+import { fromDb } from '@/lib/money';
+
+/** Where an extra stands, in site words: may the site make it yet. */
+export type SiteExtraState = 'client' | 'approved' | 'paid' | 'released' | 'declined';
+const EXTRA_STATE: Partial<Record<string, SiteExtraState>> = { SENT_TO_CLIENT: 'client', APPROVED: 'approved', PAID: 'paid', RELEASED: 'released', DECLINED: 'declined' };
 
 /** Millimetres as feet, one decimal: 2400 → "7.9". */
 const ft = (mm: number) => (mm / 304.8).toFixed(1).replace(/\.0$/, '');
@@ -65,6 +73,15 @@ export interface SiteProjectView {
    * line item"). No rate, amount or total ever leaves the server here.
    */
   quote: { label: string; number: string; rooms: { room: string; lines: { product: string; details: string | null; size: string | null; note: string | null }[] }[] } | null;
+  /**
+   * Additional items (owner, 6 Dec 2026: "here there should be notification and
+   * info about additional items"): sent, approved, paid, released or declined,
+   * newest first, items and sizes; rupees only for those who may see money.
+   * Not drafts, not cancelled, not the electrical bill.
+   */
+  extras: { number: number; title: string; reason: string | null; state: SiteExtraState; on: string | null; amount: string | null; lines: { product: string; room: string | null; details: string | null; size: string | null }[] }[];
+  /** The project is on hold (e.g. until an additional item is paid). */
+  hold: { reason: string; since: string | null } | null;
 }
 
 export async function siteProject(projectId: string): Promise<SiteProjectView | null> {
@@ -86,7 +103,28 @@ export async function siteProject(projectId: string): Promise<SiteProjectView | 
     },
   });
   if (!p) return null;
-  const quoteId = p.designFinalQuoteId ?? p.signedQuoteId;
+  const [orders, hold] = await Promise.all([
+    prisma.homeChangeOrder.findMany({
+      where: { projectId, kind: { not: ELECTRICAL }, status: { in: ['SENT_TO_CLIENT', 'APPROVED', 'PAID', 'RELEASED', 'DECLINED'] } },
+      orderBy: { number: 'desc' },
+      take: 50,
+      select: {
+        number: true,
+        title: true,
+        reason: true,
+        status: true,
+        totalPaise: true,
+        sentAt: true,
+        decidedAt: true,
+        paidAt: true,
+        releasedAt: true,
+        lines: { orderBy: { sortOrder: 'asc' }, select: { product: true, room: true, details: true, unit: true, widthMm: true, heightMm: true, qtyMilli: true } },
+      },
+    }),
+    prisma.homeProjectHold.findFirst({ where: { projectId, status: 'ON' }, orderBy: { askedAt: 'desc' }, select: { reason: true, startedOn: true } }),
+  ]);
+  const designId = await designFinalQuoteOf(check.member.studioId, p);
+  const quoteId = designId ?? p.signedQuoteId;
   const q = quoteId
     ? await prisma.studioQuote.findFirst({
         where: { id: quoteId, studioId: check.member.studioId },
@@ -146,6 +184,23 @@ export async function siteProject(projectId: string): Promise<SiteProjectView | 
     totals: l && seesMoney ? { total: rupees(l.totalPaise), paid: rupees(l.paidPaise), balance: rupees(l.balancePaise) } : null,
     documents,
     missing: docs?.handoverMissing ?? [],
-    quote: q ? { label: p.designFinalQuoteId ? 'Design final quotation' : 'Sales final quotation', number: q.number, rooms } : null,
+    quote: q ? { label: designId ? 'Design final quotation' : 'Sales final quotation', number: q.number, rooms } : null,
+    extras: orders.flatMap((o) => {
+      const state = EXTRA_STATE[o.status];
+      if (!state) return [];
+      const at = o.releasedAt ?? o.paidAt ?? o.decidedAt ?? o.sentAt;
+      return [
+        {
+          number: o.number,
+          title: o.title,
+          reason: o.reason?.trim() || null,
+          state,
+          on: at ? istDay(at) : null,
+          amount: seesMoney ? rupees(fromDb(o.totalPaise)) : null,
+          lines: o.lines.map((x) => ({ product: x.product, room: x.room?.trim() || null, details: x.details?.trim() || null, size: lineSize({ ...x, unit: x.unit as QuoteUnitName }) })),
+        },
+      ];
+    }),
+    hold: hold ? { reason: isHoldReason(hold.reason) ? HOLD_REASONS[hold.reason] : 'On hold', since: hold.startedOn ? dayFromDb(hold.startedOn) : null } : null,
   };
 }
