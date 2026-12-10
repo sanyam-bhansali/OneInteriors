@@ -125,7 +125,7 @@ function Expense({ cash, pending, run }: { cash: Cash; pending: boolean; run: (f
         e.preventDefault();
         if (!bill) return;
         setPreparing(true);
-        /* Petty cash only (owner, 6 Dec 2026): the bill photo may come from the gallery and needs no location. Every other site photo stays camera-only with location. */
+        /* Petty cash only (owner, 6 Dec 2026): the bill photo may come from the gallery and needs no location. Every other site photo stays camera-only (location optional since 10 Dec 2026, until the store apps). */
         let photo: Blob = bill;
         let type = bill.type;
         try {

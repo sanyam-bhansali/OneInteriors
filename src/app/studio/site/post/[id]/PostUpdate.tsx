@@ -65,7 +65,7 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
   /** "Anything else": the note not about any one photo, typed. */
   const [other, setOther] = useState('');
   const [busyPhoto, setBusyPhoto] = useState<string | null>(null);
-  const [photoError, setPhotoError] = useState<false | 'bad' | 'location'>(false);
+  const [photoError, setPhotoError] = useState<false | 'bad'>(false);
   const [removed, setRemoved] = useState<{ shot: Shot; at: number } | null>(null);
   const [crew, setCrew] = useState<Set<string>>(new Set());
   /** Who came, by trade: 0 = not ticked (owner, 5 Dec 2026). */
@@ -96,21 +96,16 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
     if (!files?.length) return;
     setBusyPhoto(stepId ?? OTHER);
     setPhotoError(false);
-    /* Owner, 5 Dec 2026: photos only from the camera, each with where the phone is. No location, no photo. */
-    const pos = (await wherePhoneIs()) ?? where.current;
-    if (!pos) {
-      setPhotoError('location');
-      setBusyPhoto(null);
-      return;
-    }
-    where.current = pos;
+    /* Owner, 10 Dec 2026: location is not required until the store apps are out. Saved with the photo when the phone gives it. */
+    const pos = where.current ?? (await wherePhoneIs());
+    if (pos) where.current = pos;
     for (const file of Array.from(files).slice(0, MAX_SHOTS)) {
       try {
         const ready = await readyPhoto(file, viaGallery);
         const url = URL.createObjectURL(ready.blob);
         urls.current.push(url);
         const key = newClientRef();
-        const shot: Shot = { key, url, ...ready, lat: pos.lat, lng: pos.lng, room: null, stepId, typed: null };
+        const shot: Shot = { key, url, ...ready, lat: pos?.lat ?? null, lng: pos?.lng ?? null, room: null, stepId, typed: null };
         setShots((list) => [...list, shot].slice(0, MAX_SHOTS));
       } catch {
         setPhotoError('bad');
@@ -319,7 +314,7 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
               {busyPhoto === OTHER ? t('photo.working') : generalShots.length === 0 ? t('photo.first') : t('photo.another')}
             </button>
           </div>
-          {photoError ? <p className="st-bad-t" style={{ margin: 0, fontSize: 14 }}>{t(photoError === 'location' ? 'photo.noLocation' : 'photo.bad')}</p> : null}
+          {photoError ? <p className="st-bad-t" style={{ margin: 0, fontSize: 14 }}>{t('photo.bad')}</p> : null}
           <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void addFiles(e.target.files, false).then(() => (e.target.value = ''))} />
 
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14, fontWeight: 500, color: 'var(--muted)' }}>
