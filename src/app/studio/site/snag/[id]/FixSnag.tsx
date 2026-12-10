@@ -111,17 +111,12 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
     setPhoto((cur) => (cur && cur.preview === p.preview ? { ...cur, status: path ? 'saved' : 'failed', path } : cur));
   };
 
-  /* Owner, 5 Dec 2026: the after photo only from the camera, with where the phone is. */
+  /* Owner, 10 Dec 2026: location is not required until the store apps are out. Saved with the fix when the phone gives it. */
   const where = useRef<{ lat: number; lng: number } | null>(null);
   const onPhoto = async (f: File | undefined, fromGallery: boolean) => {
     if (!f) return;
     setError(null);
-    const pos = await wherePhoneIs();
-    if (!pos) {
-      setError(w.noLocation);
-      return;
-    }
-    where.current = pos;
+    where.current = where.current ?? (await wherePhoneIs());
     const file = await shrinkImage(f);
     const p: Photo = { preview: URL.createObjectURL(file), file, fromGallery, status: 'saving', path: null };
     await savePhoto(p);

@@ -688,8 +688,11 @@ function tickError(code: unknown): string {
   }
 }
 
+/** The site log takes up to 12 photos per post (site-log-rules MAX_PHOTOS). */
+const MAX_TICK_PHOTOS = 12;
+
 /**
- * "Tick with a photo": the photo that shows the step done and one sentence
+ * "Tick with a photo": photos that show the step done and one sentence
  * for the customer, previewed exactly as they will read it, then posted to
  * today's site log (an update, or added to today's if there is one) through
  * the same route site mode uses, which ticks the step.
@@ -698,44 +701,56 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
   const ref = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const router = useRouter();
-  const [photo, setPhoto] = useState<{ url: string; ready: ReadyPhoto } | null>(null);
+  /** Owner, 10 Dec 2026: several photos per tick. The first carries the sentence; the rest go into the same post. */
+  const [photos, setPhotos] = useState<{ url: string; ready: ReadyPhoto }[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<'photo' | 'posting' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const urls = useRef<string[]>([]);
 
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
+    const made = urls.current;
+    return () => made.forEach((u) => URL.revokeObjectURL(u));
   }, []);
-  useEffect(() => () => (photo ? URL.revokeObjectURL(photo.url) : undefined), [photo]);
 
   const close = () => {
     ref.current?.close();
     onClose();
   };
 
-  const pick = async (file: File | undefined) => {
-    if (!file) return;
+  const pick = async (files: FileList | null) => {
+    if (!files?.length) return;
     setError(null);
     setBusy('photo');
-    try {
-      // From a laptop it is a picked file, never a camera capture: the customer sees "from gallery".
-      const ready = await readyPhoto(file, true);
-      setPhoto({ url: URL.createObjectURL(ready.blob), ready });
-    } catch {
-      setError('That photo could not be read. Pick another one.');
+    const room = MAX_TICK_PHOTOS - photos.length;
+    if (files.length > room) setError(`Up to ${MAX_TICK_PHOTOS} photos in one tick. The first ${Math.max(0, room)} were added.`);
+    for (const file of Array.from(files).slice(0, Math.max(0, room))) {
+      try {
+        // From a laptop it is a picked file, never a camera capture: the customer sees "from gallery".
+        const ready = await readyPhoto(file, true);
+        const url = URL.createObjectURL(ready.blob);
+        urls.current.push(url);
+        setPhotos((list) => [...list, { url, ready }].slice(0, MAX_TICK_PHOTOS));
+      } catch {
+        setError('A photo could not be read. Pick another one.');
+      }
     }
     setBusy(null);
   };
 
+  const remove = (url: string) => setPhotos((list) => list.filter((p) => p.url !== url));
+
   const sentence = text.replace(/\s+/g, ' ').trim();
   const post = async () => {
-    if (!photo) return setError('Add the photo that shows it done.');
+    if (!photos.length) return setError('Add the photo that shows it done.');
     if (sentence.length < 3) return setError(`Write one sentence for ${customer} about what was done.`);
     setError(null);
     setBusy('posting');
     try {
-      const path = await uploadFile(plan.projectId, 'site', photo.ready.blob, photo.ready.type);
+      const paths: string[] = [];
+      for (const p of photos) paths.push(await uploadFile(plan.projectId, 'site', p.ready.blob, p.ready.type));
       const res = await fetch('/api/studio/site/post', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -745,7 +760,7 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
           clientRef: newClientRef(),
           kind: 'UPDATE',
           postedAt: new Date().toISOString(),
-          photos: [{ path, takenAt: photo.ready.takenAt, fromGallery: photo.ready.fromGallery, lat: null, lng: null, text: sentence }],
+          photos: photos.map((p, i) => ({ path: paths[i], takenAt: p.ready.takenAt, fromGallery: p.ready.fromGallery, lat: null, lng: null, text: i === 0 ? sentence : null })),
           voice: null,
           crew: [],
           ticks: [{ itemId: step.id, source: 'TICK', photoIndex: 0 }],
@@ -760,8 +775,8 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
       const stillDue = isProjectClosureStep(step.label) && plan.closureDue && plan.closureDue.openPaise > 0 ? ` Still due from ${customer}: ${formatINR(plan.closureDue.openPaise)}. Ask for it today.` : '';
       say(
         json.post?.ticked
-          ? { ok: true, message: `Ticked: ${step.label}. The photo and your sentence are in today's site log, and ${customer} sees them now.${stillDue}` }
-          : { ok: false, error: `The photo is in today's site log, but “${step.label}” was already ticked.` },
+          ? { ok: true, message: `Ticked: ${step.label}. ${photos.length === 1 ? 'The photo' : `The ${photos.length} photos`} and your sentence are in today's site log, and ${customer} sees them now.${stillDue}` }
+          : { ok: false, error: `${photos.length === 1 ? 'The photo is' : 'The photos are'} in today's site log, but “${step.label}” was already ticked.` },
       );
       close();
       router.refresh();
@@ -800,21 +815,30 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
         {isProjectClosureStep(step.label) ? <ClosureDueBox due={plan.closureDue} customer={customer} projectId={plan.projectId} /> : null}
 
         <div>
-          <span className={label}>1 · The photo that shows it done</span>
-          {photo ? (
-            <div className="flex items-start gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.url} alt={`Photo for ${step.label}`} className="h-[120px] w-[160px] flex-none rounded-[10px] bg-[var(--fill)] object-cover" />
-              <button type="button" className="btn ghost sm" disabled={busy !== null} onClick={() => input.current?.click()}>
-                Change photo
-              </button>
+          <span className={label}>1 · Photos that show it done (up to {MAX_TICK_PHOTOS})</span>
+          {photos.length ? (
+            <div className="flex flex-wrap items-start gap-3">
+              {photos.map((p, i) => (
+                <div key={p.url} className="flex flex-col items-start gap-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.url} alt={`Photo ${i + 1} for ${step.label}`} className="h-[90px] w-[120px] flex-none rounded-[10px] bg-[var(--fill)] object-cover" />
+                  <button type="button" className="btn ghost sm" disabled={busy !== null} onClick={() => remove(p.url)} aria-label={`Remove photo ${i + 1}`}>
+                    Remove
+                  </button>
+                </div>
+              ))}
+              {photos.length < MAX_TICK_PHOTOS ? (
+                <button type="button" className="btn ghost sm" disabled={busy !== null} onClick={() => input.current?.click()}>
+                  {busy === 'photo' ? 'Getting photos ready…' : 'Add more photos'}
+                </button>
+              ) : null}
             </div>
           ) : (
             <button type="button" className="btn pri lg" disabled={busy !== null} onClick={() => input.current?.click()}>
-              {busy === 'photo' ? 'Getting the photo ready…' : 'Choose a photo'}
+              {busy === 'photo' ? 'Getting photos ready…' : 'Choose photos'}
             </button>
           )}
-          <input ref={input} type="file" accept="image/*" className="hidden" onChange={(e) => void pick(e.target.files?.[0]).then(() => (e.target.value = ''))} />
+          <input ref={input} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void pick(e.target.files).then(() => (e.target.value = ''))} />
         </div>
 
         <div>
@@ -835,9 +859,13 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
 
         <div className="oi-sees flex flex-col gap-2 p-4">
           <p className="m-0 text-[12px] font-semibold uppercase tracking-[0.06em] oi-im">{customer} will read, in the site feed</p>
-          {photo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={photo.url} alt="" className="max-h-[180px] w-full rounded-[8px] object-cover" />
+          {photos.length ? (
+            <div className={`grid gap-1.5 ${photos.length > 1 ? 'grid-cols-2' : ''}`}>
+              {photos.map((p) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={p.url} src={p.url} alt="" className={`w-full rounded-[8px] object-cover ${photos.length > 1 ? 'h-[110px]' : 'max-h-[180px]'}`} />
+              ))}
+            </div>
           ) : null}
           <p className="m-0 text-[15.5px] font-semibold leading-snug">{doneLabel(step.label)}</p>
           <p className="m-0 text-[15px] leading-snug">{sentence || 'Your sentence shows here.'}</p>
