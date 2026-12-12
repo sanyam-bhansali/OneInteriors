@@ -907,6 +907,7 @@ export function QuoteBuilder({
                 readOnly={locked}
                 stages={designStages}
                 gstInside={gstInside}
+                quoteId={quote.id}
               />
             </fieldset>
           </>

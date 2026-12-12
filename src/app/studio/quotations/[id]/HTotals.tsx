@@ -17,7 +17,7 @@ function inrPaise(paise: number): string {
  * only: the customer's PDF, the stages and the project value do not change,
  * and the tick is not saved.
  */
-function GstInside({ totalPaise }: { totalPaise: number }) {
+function GstInside({ totalPaise, quoteId }: { totalPaise: number; quoteId: string | null }) {
   const [on, setOn] = useState(false);
   const s = gstInsideSplit(totalPaise);
   return (
@@ -48,6 +48,11 @@ function GstInside({ totalPaise }: { totalPaise: number }) {
           </tbody>
         </table>
       ) : null}
+      {on && quoteId ? (
+        <a href={`/studio/quotations/${quoteId}/print?gst=inside`} target="_blank" rel="noopener" className="btn ghost sm self-start">
+          PDF with GST inside
+        </a>
+      ) : null}
     </div>
   );
 }
@@ -74,6 +79,7 @@ export function TotalsTable({
   readOnly = false,
   stages = null,
   gstInside = false,
+  quoteId = null,
 }: {
   totals: QuoteTotals;
   /** The quotation's own fee (7%, or an older quotation's figure). */
@@ -92,6 +98,8 @@ export function TotalsTable({
   stages?: { label: string; amountPaise: number }[] | null;
   /** Show the accounts "GST inside the total" tick (gst-inside.ts). */
   gstInside?: boolean;
+  /** For the accounts copy's PDF link. */
+  quoteId?: string | null;
 }) {
   const feePct = feeBps > 0 ? feeBps / 100 : 7;
   return (
@@ -166,7 +174,7 @@ export function TotalsTable({
         </tbody>
       </table>
 
-      {gstInside && totals.totalPaise > 0 ? <GstInside totalPaise={totals.totalPaise} /> : null}
+      {gstInside && totals.totalPaise > 0 ? <GstInside totalPaise={totals.totalPaise} quoteId={quoteId} /> : null}
 
       <h3 className="hsec">Payment stages{gstOn ? ' (incl. GST)' : ''}</h3>
       {stages && stages.length > 0 ? (

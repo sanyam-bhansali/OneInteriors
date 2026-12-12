@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { ItemRef } from '@/modules/items/rules';
 import { ItemName } from '@/components/items/ItemName';
 import { formatINR } from '@/lib/money';
-import { DEFAULT_DISCOUNT_NAME, type QuoteTotals } from '@/modules/studio-quote/pricing';
+import { DEFAULT_DISCOUNT_NAME, gstInsideSplit, type QuoteTotals } from '@/modules/studio-quote/pricing';
 import type { PaymentStage } from '@/modules/studio-sales/payment-template';
 import {
   STAGES_NOTE,
@@ -86,6 +86,27 @@ export interface QuotationDocProps {
    * page in a new tab. Absent (the PDF, the print page): the plain name.
    */
   itemRefs?: Record<string, ItemRef | null>;
+  /** The accounts copy (owner, 12 Dec 2026; gst-inside.ts): the totals end on value + GST + round off. */
+  gstInside?: boolean;
+}
+
+/** "3,813.48": rupees with paise, for the accounts copy's GST split. */
+const np = (paise: number) => `${paise < 0 ? '− ' : ''}${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** The accounts copy's last rows: the total with GST inside it (gstInsideSplit). */
+function GstInsideRows({ totalPaise }: { totalPaise: number }) {
+  const s = gstInsideSplit(totalPaise);
+  return (
+    <>
+      <Row k="Total Project Value" v={np(s.valuePaise)} bold />
+      <Row k="GST (18%)" v={np(s.gstPaise)} />
+      <Row k="Round off" v={np(s.roundOffPaise)} />
+      <tr className="qd-grand">
+        <td>Grand Total (incl. GST)</td>
+        <td className="r">₹{np(totalPaise)}</td>
+      </tr>
+    </>
+  );
 }
 
 /** A figure as the old PDF prints it: `Math.round(rupees).toLocaleString("en-IN")`. */
@@ -284,7 +305,7 @@ export function QuotationDocument(props: QuotationDocProps) {
           </div>
         ))}
 
-        <DocSummary rooms={rooms} studio={studio} totals={totals} feeBps={props.feeBps} discountBps={props.discountBps} gstBps={props.gstBps} onSpotLabel={props.onSpotLabel} schedule={props.schedule} salesTotalPaise={props.salesTotalPaise ?? null} spec={props.spec} />
+        <DocSummary rooms={rooms} studio={studio} totals={totals} feeBps={props.feeBps} discountBps={props.discountBps} gstBps={props.gstBps} onSpotLabel={props.onSpotLabel} schedule={props.schedule} salesTotalPaise={props.salesTotalPaise ?? null} spec={props.spec} gstInside={props.gstInside ?? false} />
 
         {props.extra}
 
@@ -327,6 +348,7 @@ export function DocSummary({
   salesTotalPaise = null,
   spec,
   compare = null,
+  gstInside = false,
 }: {
   rooms: DocRoom[];
   studio: DocStudio | null;
@@ -340,6 +362,8 @@ export function DocSummary({
   spec: DocSpecRow[];
   /** The Final (Original vs Revised): the initial and final value under the totals (owner, 14 Nov 2026). */
   compare?: { initialLabel: string; initialPaise: number; finalLabel: string; finalPaise: number; initialPricePaise: number; finalPricePaise: number } | null;
+  /** The accounts copy (gst-inside.ts): the total split with GST inside it. */
+  gstInside?: boolean;
 }) {
   const shares = roomShares(rooms);
   const palette = donutPalette(studio?.accentHex ?? null, shares.length);
@@ -384,7 +408,9 @@ export function DocSummary({
             <Row k="Sub-Total" v={n(totals.subTotalPaise)} bold />
             {discountBps > 0 ? <Row k={`Discount on Modular (${Math.round(discountBps / 100)}%)`} v={n(totals.discountPaise)} /> : null}
             {totals.onSpotPaise ? <Row k={`${onSpotLabel || DEFAULT_DISCOUNT_NAME} (₹)`} v={n(totals.onSpotPaise)} /> : null}
-            {gstOn ? (
+            {gstInside ? (
+              <GstInsideRows totalPaise={totals.totalPaise} />
+            ) : gstOn ? (
               <>
                 <Row k="Total Project Value (before GST)" v={n(totals.beforeTaxPaise)} bold />
                 <Row k={`GST (${Math.round(gstBps / 100)}%)`} v={n(totals.gstPaise)} />
