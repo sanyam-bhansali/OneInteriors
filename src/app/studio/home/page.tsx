@@ -458,6 +458,8 @@ function tileFor(key: AppKey, n: (id: SectionId) => number, meetingsToAnswer = 0
       return { sub: 'Your price list', tone: '', badge: 0 };
     case 'team':
       return { sub: 'People, roles and settings', tone: '', badge: 0 };
+    case 'ask':
+      return { sub: 'Ask Claude about calls, quotes, projects, next month', tone: '', badge: 0 };
   }
 }
 

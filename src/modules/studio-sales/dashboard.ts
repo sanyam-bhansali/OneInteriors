@@ -62,8 +62,9 @@ async function counted(scope: LeadScope, specs: KpiSpec[], now: Date): Promise<K
   return shown.map((s, i) => ({ ...s, value: values[i] ?? 0 }));
 }
 
-export async function myDashboard(range: RangeToken, now = new Date()): Promise<Dashboard | null> {
-  const seen = await myLeadScope();
+/* `given`: a scope already worked out for the signed-in member (Ask, studio-ask/tools.ts), so the read needs no request cookies. */
+export async function myDashboard(range: RangeToken, now = new Date(), given?: LeadScope): Promise<Dashboard | null> {
+  const seen = given ?? (await myLeadScope());
   if (!seen) return null;
   /* Sales roles (owner, 22 Oct 2026): counted in their analytics reach (team: their subtree only). */
   const scope = analyticsScope(seen);

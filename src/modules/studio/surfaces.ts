@@ -104,6 +104,8 @@ export const SERVICE_VISITS_PATH = '/studio/service-visits';
 export const LEAVE_PATH = '/studio/calendar/leave';
 /** "Add an existing project" (docs/studio-os/BRING-IN-PROJECTS.md): owner, PM and designer, Max only (under /studio/projects). */
 export const BRING_IN_PATH = '/studio/projects/bring-in';
+/** Ask (owner, 12 Dec 2026; studio-ask/rules.ts): the owner's chat with Claude about the studio's numbers. The owner only, not a director. */
+export const ASK_PATH = '/studio/ask';
 /** The owner's "Set up your studio" quiz (studio/setup-quiz.ts). Owner only. */
 export const SETUP_PATH = '/studio/setup';
 
@@ -294,6 +296,8 @@ export function mayOpen(viewer: MemberRole, path: string): boolean {
   /* A director (owner, 24 Nov 2026): leads and quotations read only, so none of the screens that only write them. */
   if (isDirector(member) && DIRECTOR_CLOSED.some((p) => under(path, p))) return false;
   if (under(path, CHATS_HOME)) return member.role !== 'SALES' && member.role !== 'ACCOUNTS' && member.role !== 'PM';
+  /* Ask spends API money and reads every number: the owner's alone (a director is not asked; owner, 12 Dec 2026). */
+  if (under(path, ASK_PATH)) return member.role === 'OWNER' && member.director !== true;
   /* The setup quiz sets the studio's settings up: the owner's alone. */
   if (under(path, SETUP_PATH)) return member.role === 'OWNER';
   /* Invoice settings (owner, 21 Nov 2026): the owner's alone. */
