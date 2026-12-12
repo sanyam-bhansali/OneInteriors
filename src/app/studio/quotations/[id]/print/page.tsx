@@ -104,6 +104,7 @@ export default async function PrintPage({ params, searchParams }: { params: Prom
         spec={ctx.spec}
         terms={ctx.terms}
         welcomeNote={quote.welcomeNote}
+        customerNotes={quote.customerNotes}
         showMark={ctx.showMark}
         markText={ctx.markText}
         validDays={ctx.validDays}

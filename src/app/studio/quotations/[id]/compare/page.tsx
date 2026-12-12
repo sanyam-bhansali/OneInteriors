@@ -7,7 +7,8 @@ import { quoteDocContext } from '@/modules/studio-quote/document-data';
 import { docHead, docRooms, quoteFileName, todayDmy } from '@/modules/studio-quote/document';
 import { DocFrame, DocOpening, DocSummary, LineNote, TermsSheet } from '../../doc/QuotationDocument';
 import '../../doc/quote-doc.css';
-import { changeSentence, deltaText, finalCounts, finalRooms, withKnownDetails, type FinalKind, type FinalLineInput } from '@/modules/studio-quote/final-doc';
+import { changeSentence, deltaText, designMix, finalCounts, finalRooms, withKnownDetails, type FinalKind, type FinalLineInput } from '@/modules/studio-quote/final-doc';
+import { DesignMixPie } from './DesignMixPie';
 import { discountedPaise, roomsOfLines } from '@/modules/studio-quote/rooms';
 import { PrintButton } from '../print/PrintButton';
 import { revisionPair } from '@/modules/studio-sales/revisions';
@@ -112,6 +113,8 @@ export default async function ComparePage({
   const known = current?.lines ?? [];
   const rooms = finalRooms(withKnownDetails(wasLines, known), withKnownDetails(nowLines, known), roomsOfLines(nowLines));
   const counts = finalCounts(rooms);
+  /* The design final's make-up (owner, 12 Dec 2026): discounted figures, as the page's own totals. */
+  const mix = designMix(rooms, (row, side) => (side === 'was' ? discOf(row.wasPaise, row.codeWas ?? row.code, wasBps) : discOf(row.nowPaise, row.code, nowBps)));
   const sentences = rooms.flatMap((r) => r.rows.map((row) => changeSentence(r.room, row)).filter((t): t is string => t !== null));
   const studioName = ctx?.studio?.tradeName || ctx?.branding?.legalName || '';
 
@@ -121,6 +124,7 @@ export default async function ComparePage({
         filename={current ? quoteFileName(current.clientName, studioName, `${current.number} ${left} vs ${right}`, todayDmy(), true) : `${title} ${left} vs ${right} ${todayDmy()}`}
       />
       <DocFrame accentHex={ctx?.studio?.accentHex ?? null}>
+        <DesignMixPie mix={mix} />
         {head ? <DocOpening studio={ctx?.studio ?? null} brandPages={ctx?.brandPages ?? []} head={head} final /> : null}
 
         <section className="qd-sheet qd-quote" aria-label="Original vs Revised">
