@@ -72,7 +72,7 @@ describe('rows', () => {
       'priya@example.com',
       'Calling 2',
       'Asha',
-      'Facebook',
+      'Meta (Facebook)',
       'Kumar Primavera',
       'Kothrud',
       '3 BHK',

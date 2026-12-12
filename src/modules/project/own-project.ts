@@ -56,12 +56,16 @@ import {
   cleanCode,
   type InviteLang,
 } from './own-project-rules';
+import { categoryRefusal } from '@/modules/studio-quote/category-rules';
+import { defaultGstPct } from '@/modules/project/project-gst';
 
 /** Every column `quoteTotals` reads, plus the lines the plan is built from. */
 const QUOTE_SELECT = {
   id: true,
   number: true,
   status: true,
+  category: true,
+  scopeForProjectId: true,
   introductionId: true,
   briefId: true,
   clientName: true,
@@ -205,6 +209,13 @@ export type StartOwnProjectResult = { ok: true; projectId: string; introductionI
  */
 export interface StartOwnProjectOptions {
   action?: 'project.create' | 'booking.record' | 'project.bringIn';
+  /**
+   * Convert (owner, 13 Nov 2026): the salesperson converting their own lead.
+   * The caller has checked `quote.salesFinal` on that lead with `mayOnLead`
+   * (a per-lead right `can()` cannot answer without the lead), so the
+   * role-wide check is skipped. Only `studio-sales/convert.ts` sets it.
+   */
+  leadChecked?: boolean;
   contractPaise?: number;
   stages?: { label: string; pct: number | null; amountPaise: number }[];
   onCreated?: (tx: Prisma.TransactionClient, project: { id: string; introductionId: string; customerUserId: string }) => Promise<void>;
@@ -233,7 +244,8 @@ export async function startOwnProject(
   opts: StartOwnProjectOptions = {},
 ): Promise<StartOwnProjectResult> {
   if (!member) return { ok: false, error: ACCESS_ERRORS.signIn };
-  if (!can(member, opts.action ?? 'project.create')) return { ok: false, error: ACCESS_ERRORS.notYourRole };
+  /* `leadChecked`: Convert (studio-sales/convert.ts) has already checked `quote.salesFinal` on this lead, per lead. */
+  if (!opts.leadChecked && !can(member, opts.action ?? 'project.create')) return { ok: false, error: ACCESS_ERRORS.notYourRole };
 
   const customer = checkCustomer(input.customer);
   if (!customer.ok) return customer;
@@ -243,6 +255,9 @@ export async function startOwnProject(
   const quoteId = String(input.quoteId ?? '').slice(0, 64);
   const q = await prisma.studioQuote.findFirst({ where: { id: quoteId, studioId: member.studioId }, select: QUOTE_SELECT });
   if (!q) return { ok: false, error: 'That quotation is not one of yours.' };
+  /* The category sets the design days (owner, 13 Nov 2026: mandatory on every quotation). */
+  const noCategory = categoryRefusal(q);
+  if (noCategory) return { ok: false, error: noCategory };
   const totalDays = parseTotalDays(input.totalDays, defaultDays(q));
   if (totalDays === null) return { ok: false, error: 'Handover between 7 days and two years from the start, please.' };
 
@@ -271,7 +286,6 @@ export async function startOwnProject(
   const design = await designPlanInput(member.studioId, { propertyType: propertyTypeFrom(q.config ?? q.client?.config) });
   const designDays = parseDesignDays(input.designDays, null);
   if (designDays === false) return { ok: false, error: 'Design done in 3 to 365 days, please.' };
-  if (designDays !== null && designDays > totalDays - 4) return { ok: false, error: `Design in ${designDays} days leaves too little of ${totalDays} days for the rest. Make the handover later or the design shorter.` };
   design.days = designDays;
   try {
     const started = await prisma.$transaction(
@@ -289,6 +303,8 @@ export async function startOwnProject(
           signedAt,
           code,
           design,
+          // GST on by default (owner, 5 Dec 2026), unless the quotation already charges it.
+          gstPct: defaultGstPct(q.gstBps),
           onCreated: opts.onCreated,
         }),
       PLAN_TX,
@@ -311,8 +327,9 @@ export async function startOwnProject(
 export interface OwnProjectWrite {
   member: StudioMemberRef;
   q: OwnQuoteRow;
-  customer: { name: string; phone: string; email: string | null };
-  existing: { id: string; role: string; deletedAt: Date | null; name: string | null; email: string | null } | null;
+  /** `phone` null: a past project brought in for the records (owner, 2 Dec 2026); no invite until a mobile is added. */
+  customer: { name: string; phone: string | null; email: string | null };
+  existing:{ id: string; role: string; deletedAt: Date | null; name: string | null; email: string | null } | null;
   emailTaken: boolean;
   startOn: Date;
   totalDays: number;
@@ -321,6 +338,8 @@ export interface OwnProjectWrite {
   signedAt: Date;
   code: string;
   design: Awaited<ReturnType<typeof designPlanInput>>;
+  /** GST on this % of the value (project-gst.ts); null or left out: none (a past project brought in). */
+  gstPct?: number | null;
   onCreated?: StartOwnProjectOptions['onCreated'];
 }
 
@@ -410,6 +429,7 @@ export async function writeOwnProject(tx: Prisma.TransactionClient, w: OwnProjec
     filedById: member.userId,
     filedByStudio: true,
     design,
+    gstPct: w.gstPct ?? null,
   });
 
   // A PM sees only projects they are on; the one who started it is on it.
@@ -426,11 +446,13 @@ export async function writeOwnProject(tx: Prisma.TransactionClient, w: OwnProjec
     payload: { source: 'studio_own_client', payments: project.payments.length, totalDays },
     at: signedAt,
   });
-  const invite = await tx.homeProjectInvite.create({
-    data: { projectId: project.id, code, userId: user.id, phone, name, email, createdById: member.id },
-    select: { id: true },
-  });
-  await recordEvent(tx, { projectId: project.id, type: 'customer.invited', actor, refId: invite.id, at: signedAt });
+  if (phone) {
+    const invite = await tx.homeProjectInvite.create({
+      data: { projectId: project.id, code, userId: user.id, phone, name, email, createdById: member.id },
+      select: { id: true },
+    });
+    await recordEvent(tx, { projectId: project.id, type: 'customer.invited', actor, refId: invite.id, at: signedAt });
+  }
   await tx.auditLog.create({
     data: {
       actorId: member.userId,
@@ -534,6 +556,60 @@ export async function resendOwnInvite(member: StudioMemberRef | null, projectId:
   });
   const invite = await sendOwnInvite({ projectId, code, phone: last.phone, email: last.email, name: last.name, studio: last.project.introduction.studio.tradeName });
   return { ok: true, invite };
+}
+
+/**
+ * "Add the client's mobile and activate the app" (owner, 2 Dec 2026): a past
+ * project brought in for the records has a client account with no number and
+ * no invite. This puts the number on that account, its brief and its lead,
+ * and makes the invite, so the invite banner (link, one-time password) takes
+ * over. Nothing is sent from here. `project.create`, like a new invite link.
+ */
+export async function addClientMobile(member: StudioMemberRef | null, projectId: string, rawPhone: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!member) return { ok: false, error: ACCESS_ERRORS.signIn };
+  if (!can(member, 'project.create')) return { ok: false, error: ACCESS_ERRORS.notYourRole };
+  const check = checkCustomer({ name: 'Client', phone: typeof rawPhone === 'string' ? rawPhone : '' });
+  if (!check.ok) return check;
+  const phone = check.value.phone;
+  const p = await prisma.homeProject.findFirst({
+    where: { id: String(projectId).slice(0, 64), cancelledAt: null, introduction: { studioId: member.studioId, source: 'STUDIO_OWN_CLIENT' } },
+    select: {
+      id: true,
+      introductionId: true,
+      invites: { where: { revokedAt: null }, select: { id: true } },
+      introduction: { select: { brief: { select: { id: true, contactName: true, user: { select: { id: true, phone: true, name: true, email: true } } } } } },
+    },
+  });
+  if (!p) return { ok: false, error: ACCESS_ERRORS.notYours };
+  if (needsAssignment(member.role)) {
+    const on = await prisma.studioProjectMember.findUnique({ where: { homeProjectId_memberId: { homeProjectId: p.id, memberId: member.id } }, select: { id: true } });
+    if (!on) return { ok: false, error: ACCESS_ERRORS.notYours };
+  }
+  const user = p.introduction.brief.user;
+  if (!user) return { ok: false, error: ACCESS_ERRORS.notYours };
+  if (user.phone || p.invites.length > 0) return { ok: false, error: 'This client already has a mobile number on the app. Use the invite above.' };
+  const holder = await prisma.user.findUnique({ where: { phone }, select: { id: true, role: true, deletedAt: true } });
+  const refused = accountRefusal(holder);
+  if (refused) return { ok: false, error: refused };
+  if (holder) return { ok: false, error: 'This number already has a client account with One Interiors. Ask the client for the number they will use for this project.' };
+  const name = user.name?.trim() || p.introduction.brief.contactName?.trim() || 'Client';
+  const ten = phone.replace(/^\+91/, '');
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: user.id }, data: { phone } });
+      await tx.brief.update({ where: { id: p.introduction.brief.id }, data: { contactPhone: phone } });
+      /* The lead keeps the 10-digit form leads use; only a lead with no number of its own. */
+      await tx.studioClient.updateMany({ where: { studioId: member.studioId, bookedIntroductionId: p.introductionId, phone: null }, data: { phone: ten } });
+      const row = await tx.homeProjectInvite.create({ data: { projectId: p.id, code: freshCode(), userId: user.id, phone, name, email: user.email, createdById: member.id }, select: { id: true } });
+      await recordEvent(tx, { projectId: p.id, type: 'customer.invited', actor: { type: 'STUDIO', id: member.userId }, refId: row.id, payload: { mobileAdded: true } });
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return { ok: false, error: 'This number already has an account with One Interiors. Ask the client for another number.' };
+    }
+    throw error;
+  }
+  return { ok: true };
 }
 
 // ── The customer opens the link ────────────────────────────────

@@ -54,8 +54,10 @@ describe('what a designer may do', () => {
     expect(can(head, 'design.work', { assigned: false })).toBe(true);
     expect(can(head, 'design.workload')).toBe(true);
     expect(projectsVisibleTo(head)).toEqual({ introduction: { studioId: 's1' } });
-    // Still a designer: no money recorded, no plan edits, no leads.
-    for (const a of ['payment.record', 'plan.edit', 'lead.read', 'design.template'] as const) expect(can(head, a, { assigned: true }), a).toBe(false);
+    // Still a designer: no plan edits, no leads.
+    for (const a of ['plan.edit', 'lead.read', 'design.template'] as const) expect(can(head, a, { assigned: true }), a).toBe(false);
+    // Records payments received on every project (owner, 12 Nov 2026: "Renuka Designer head should have access to add payment received").
+    expect(can(head, 'payment.record', { assigned: false })).toBe(true);
     // The flag means nothing on anyone but a designer.
     expect(can({ ...designer, role: 'SUPERVISOR' as const, designHead: true }, 'design.workload')).toBe(false);
   });
@@ -75,15 +77,15 @@ describe('where a designer works', () => {
     }
   });
 
-  it('owner and PM see the designers’ page; only the owner sets the design steps', () => {
+  it('the owner sees the designers’ page, a PM no longer (8 Dec 2026); only the owner sets the design steps', () => {
     const pm = { role: 'PM' as const, status: 'ACTIVE' as const };
     const owner = { role: 'OWNER' as const, status: 'ACTIVE' as const };
-    expect(mayOpen(pm, '/studio/design')).toBe(true);
+    expect(mayOpen(pm, '/studio/design')).toBe(false);
     expect(mayOpen(pm, '/studio/settings/design')).toBe(false);
     expect(mayOpen(owner, '/studio/settings/design')).toBe(true);
     expect(can(pm, 'design.workload')).toBe(true);
     expect(can(pm, 'design.assign', { assigned: true })).toBe(true);
-    expect(can(pm, 'design.assign', { assigned: false })).toBe(false);
+    expect(can(pm, 'design.assign', { assigned: false })).toBe(true); // every project (8 Dec 2026)
   });
 });
 

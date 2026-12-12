@@ -239,8 +239,9 @@ describe('the customer project writers (project-store.ts)', () => {
     as('u-pm');
     expect(await setPaymentStage('p1', 0, { dueOn: '2026-11-01' })).toEqual({ ok: true });
     expect(await setPaymentStage('p1', 0, { paidOn: '2026-11-01' })).toEqual(NOT_YOUR_ROLE);
-    expect(await setPaymentStage('p2', 0, { dueOn: '2026-11-01' })).toEqual(NOT_YOURS);
-    expect(ops('homeProject.update')).toHaveLength(1);
+    /* A PM is on every project (owner, 8 Dec 2026). */
+    expect(await setPaymentStage('p2', 0, { dueOn: '2026-11-01' })).toEqual({ ok: true });
+    expect(ops('homeProject.update')).toHaveLength(2);
   });
 
   it('lets accounts mark payments received on every project, and see only the money', async () => {

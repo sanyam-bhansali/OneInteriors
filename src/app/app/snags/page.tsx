@@ -82,7 +82,7 @@ export default function AppSnags() {
             key: s.id,
             title: s.title,
             where: [s.warranty ? 'Warranty' : null, s.room, `raised ${dayLabel(s.raisedAt)}`].filter(Boolean).join(', '),
-            status: [s.line, s.fixedNote, s.progress?.closedBy === 'auto' ? 'closed after 7 days' : s.progress?.closedBy === 'you' ? 'you confirmed' : null].filter(Boolean).join(' · '),
+            status: [s.line, s.fixedNote, s.progress?.closedBy === 'studio' ? 'fixed and closed' : s.progress?.closedBy === 'auto' ? 'closed after 7 days' : s.progress?.closedBy === 'you' ? 'you confirmed' : null].filter(Boolean).join(' · '),
             img: s.fixedPhotos[0] ?? s.photos[0] ?? null,
             urgent: false,
           })),

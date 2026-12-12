@@ -26,10 +26,12 @@
  * `changeOrderSources`); nothing here needs to change.
  */
 
+import { isProjectClosureStep } from '@/modules/project/step-template';
 import { addDays, daysBetween, isDay } from '@/modules/project/working-days';
 
 export type WorkKind =
   | 'design'
+  | 'hold'
   | 'step'
   | 'payment'
   | 'decision'
@@ -47,6 +49,7 @@ export const KIND_TITLE: Record<WorkKind, string> = {
   site: 'Site updates',
   step: 'Site steps',
   design: 'Design steps',
+  hold: 'Holds to approve',
   snag: 'Snags',
   decision: 'Client decisions',
   payment: 'Payments',
@@ -58,7 +61,7 @@ export const KIND_TITLE: Record<WorkKind, string> = {
   task: 'Tasks',
 };
 
-export const KIND_ORDER: readonly WorkKind[] = ['design', 'site', 'step', 'snag', 'decision', 'payment', 'closure', 'change-order', 'sign-off', 'meeting', 'follow-up', 'task'];
+export const KIND_ORDER: readonly WorkKind[] = ['hold', 'design', 'site', 'step', 'snag', 'decision', 'payment', 'closure', 'change-order', 'sign-off', 'meeting', 'follow-up', 'task'];
 
 /** One thing to do, before it is placed in a list. */
 export interface WorkSource {
@@ -371,10 +374,14 @@ export function projectSources(p: ProjectFacts, me: Me, today: string, opts: { s
     });
   }
 
-  if (seesProject && isMineExecStep(me, isDesigner)) {
+  /* Not while the project is in design (owner, 20 Nov 2026: "the home page tasks of design projects are not
+     relevant"): the site steps carry the plan's first dates until design is done, so they all read as missed. */
+  if (p.phase !== 'DESIGN' && seesProject && isMineExecStep(me, isDesigner)) {
     for (const s of p.execSteps) {
       if (!s.plannedOn) continue;
-      out.push({ key: `step:${s.id}`, kind: 'step', title: s.label, place: p.place, due: s.plannedOn, detail: s.stage, href: `${base}?tab=plan#step-${s.id}` });
+      /* The project closure (owner, 13 Nov 2026): in the designer's tasks, saying what it is for. */
+      const detail = isProjectClosureStep(s.label) ? `${s.stage} · raise late extras (paid in advance) and collect the handover payment` : s.stage;
+      out.push({ key: `step:${s.id}`, kind: 'step', title: s.label, place: p.place, due: s.plannedOn, detail, href: `${base}?tab=plan#step-${s.id}` });
     }
   }
 

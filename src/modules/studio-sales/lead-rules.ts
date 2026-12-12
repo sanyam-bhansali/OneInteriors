@@ -174,7 +174,18 @@ function tenDigits(phone: string | null | undefined): string | null {
   return /^[6-9]\d{9}$/.test(ten) ? ten : null;
 }
 
+/** A number kept with its country code (`leadPhone`): `+` and 8 to 15 digits, not an Indian mobile. */
+function otherDigits(phone: string | null | undefined): string | null {
+  const p = (phone ?? '').trim();
+  if (!p.startsWith('+')) return null;
+  const d = p.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91') && /^[6-9]/.test(d.slice(2))) return null;
+  return d.length >= 8 && d.length <= 15 ? d : null;
+}
+
 export function telLink(phone: string | null | undefined): string | null {
+  const other = otherDigits(phone);
+  if (other) return `tel:+${other}`;
   const ten = tenDigits(phone);
   return ten ? `tel:+91${ten}` : null;
 }
@@ -185,6 +196,8 @@ export function telLink(phone: string | null | undefined): string | null {
  * typed and sent by them.
  */
 export function whatsappLink(phone: string | null | undefined): string | null {
+  const other = otherDigits(phone);
+  if (other) return `https://wa.me/${other}`;
   const ten = tenDigits(phone);
   return ten ? `https://wa.me/91${ten}` : null;
 }
@@ -196,6 +209,7 @@ const FIELD_WORDS: Record<string, string> = {
   phone: 'phone',
   email: 'email',
   society: 'society',
+  address: 'address',
   config: 'BHK',
   budget: 'budget',
   source: 'source',
@@ -208,4 +222,36 @@ export function editSummary(changed: readonly string[]): string | null {
   if (words.length === 0) return null;
   if (words.length === 1) return `Changed ${words[0]}`;
   return `Changed ${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/**
+ * A note's guard, not a limit: the owner (20 Nov 2026) wants no word limit
+ * on the note with a floor plan, so nobody types into this; it only stops a
+ * pasted document from being stored as a note.
+ */
+export const PLAN_NOTE_GUARD = 10_000;
+
+/** A long note on one line, for the lead's history: the first 200 characters, line breaks as spaces. The whole note stays with the plan. */
+export function clipLine(note: string, max = 200): string {
+  const one = note.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
+}
+
+/**
+ * The note typed with a floor plan (owner, 19 Nov 2026; no word limit, 20 Nov
+ * 2026), or nothing. Line breaks are kept, so a list of requirements stays a
+ * list; spaces inside a line, and blank lines beyond one, are tidied.
+ */
+export function planNote(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t\f\v]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, PLAN_NOTE_GUARD)
+    .trim();
+  return t || null;
 }

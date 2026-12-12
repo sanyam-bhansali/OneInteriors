@@ -12,7 +12,13 @@
  *    └──────────┴──────────▲                   └─▶ AUTO_CLOSED (7 days, no answer)
  * ```
  *
- * - **Only the customer closes.** The studio's FIXED leaves the snag open,
+ * - **The fix closes it** (owner, 5 Dec 2026: "we don't need client approval
+ *   to close snag"). FIXED, with its after photo, is the close: closedBy
+ *   `studio`. The customer is told and can raise a new snag if it is not
+ *   right. Snags that were waiting on the customer close the same way.
+ *   What follows describes the old flow; CONFIRMED / REOPENED / AUTO_CLOSED
+ *   rows already written still read, but nothing new is waiting for them.
+ * - (Before 5 Dec 2026) **Only the customer closed.** The studio's FIXED left the snag open,
  *   waiting for the customer's CONFIRMED (or REOPENED). Seven days after the
  *   fix with no answer it is closed anyway (AUTO_CLOSED, actor SYSTEM, and
  *   the customer is told). `snagStatus(events, now)` already treats an
@@ -88,8 +94,8 @@ export interface SnagStatus<E extends SnagEventLike = SnagEventLike> {
   /** When an unanswered fix closes by itself; null unless `fixed`. */
   autoClosesAt: Date | null;
   closedAt: Date | null;
-  /** `customer` = they confirmed; `auto` = seven days passed (event written or not yet). */
-  closedBy: 'customer' | 'auto' | null;
+  /** `studio` = the fix closed it (from 5 Dec 2026); `customer` = they confirmed; `auto` = seven days passed. */
+  closedBy: 'studio' | 'customer' | 'auto' | null;
   /** The studio's dispute reason, while disputed. */
   disputeReason: string | null;
   /** The customer's latest "not fixed" reason, while reopened. */
@@ -151,7 +157,7 @@ export function snagStatus<E extends SnagEventLike>(events: readonly E[], now?: 
   let assigneeId: string | null = null;
   let fix: E | null = null;
   let closedAt: Date | null = null;
-  let closedBy: 'customer' | 'auto' | null = null;
+  let closedBy: 'studio' | 'customer' | 'auto' | null = null;
   let disputeReason: string | null = null;
   let notFixedReason: string | null = null;
   let reopenCount = 0;
@@ -176,8 +182,11 @@ export function snagStatus<E extends SnagEventLike>(events: readonly E[], now?: 
         disputeReason = e.note?.trim() || null;
         break;
       case 'FIXED':
-        state = 'fixed';
+        /* Owner, 5 Dec 2026: no client approval — the fix closes the snag. */
+        state = 'closed';
         fix = e;
+        closedAt = e.at;
+        closedBy = 'studio';
         disputeReason = null;
         notFixedReason = null;
         break;
@@ -203,7 +212,7 @@ export function snagStatus<E extends SnagEventLike>(events: readonly E[], now?: 
   // A fix with no answer, seven days on, is closed — whether or not the cron has written it yet.
   let autoCloseDue = false;
   let autoClosesAt: Date | null = null;
-  if (state === 'fixed' && fix) {
+  if ((state as SnagState | null) === 'fixed' && fix) {
     autoClosesAt = new Date(fix.at.getTime() + SNAG_AUTO_CLOSE_MS);
     if (now && now.getTime() >= autoClosesAt.getTime()) {
       autoCloseDue = true;
@@ -221,7 +230,7 @@ export function snagStatus<E extends SnagEventLike>(events: readonly E[], now?: 
     fixBy,
     assigneeId,
     fixedAt: fix ? fix.at : null,
-    fix: st === 'fixed' || st === 'closed' ? fix : null,
+    fix: (st as SnagState) === 'fixed' || st === 'closed' ? fix : null,
     autoClosesAt,
     closedAt,
     closedBy,

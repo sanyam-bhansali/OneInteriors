@@ -12,6 +12,7 @@ import {
   donutPalette,
   parseTerms,
   quoteFileName,
+  todayDmy,
   roomShares,
   safeAccent,
   specHasBrands,
@@ -104,6 +105,10 @@ describe('the quotation document', () => {
   it('names the file for the client and the studio, and fills the header grid', () => {
     expect(quoteFileName('Asha Rao', 'Akara Studio', '2026-014', new Date(2026, 9, 6))).toBe('Asha Rao Akara Studio Quotation 2026-014 06-10-2026');
     expect(quoteFileName('A/B', 'S', '1', new Date(2026, 0, 2), true)).toBe('A B S Final Quotation 1 02-01-2026');
+    // Owner, 8 Dec 2026: the pages name the PDF with today's date in India, whatever the quotation's own date.
+    expect(quoteFileName('Asha Rao', 'Akara Studio', '2026-014', '08-12-2026')).toBe('Asha Rao Akara Studio Quotation 2026-014 08-12-2026');
+    expect(todayDmy(new Date('2026-12-07T19:00:00Z'))).toBe('08-12-2026');
+    expect(todayDmy(new Date('2026-12-07T18:00:00Z'))).toBe('07-12-2026');
     expect(docDate(new Date(2026, 9, 13))).toBe('13 Oct 2026');
     const head = docHead({ clientName: 'Asha Rao', clientPhone: null, society: 'A-702, Blue Waters', locality: null, config: '3 BHK', number: '2026-014', quoteDate: new Date() }, 'Pune');
     expect(head).toMatchObject({ flatNo: 'A-702, Blue Waters', location: 'Pune', config: '3 BHK' });

@@ -181,8 +181,8 @@ describe('the team’s notes', () => {
   it('are not written by a supervisor, even on their own site, nor by anyone off the project', async () => {
     as('u-sup');
     expect((await saveTeamNotes('p1', 'x')).ok).toBe(false);
-    as('u-pm');
-    expect(await saveTeamNotes('p2', 'x')).toEqual({ ok: false, error: 'That project is not one of yours.' });
+    as('u-des');
+    expect((await saveTeamNotes('p2', 'x')).ok).toBe(false);
     expect(db.client.homeProject.update).not.toHaveBeenCalled();
   });
 });
@@ -226,6 +226,11 @@ describe('workspace rows and the attention strip', () => {
     ],
     decisions: [{ title: 'Shutter finish', dueOn: new Date('2026-10-16T18:29:00Z'), chosenIndex: null }],
   };
+
+  it('the Projects card leads with the full client name (owner, 3 Dec 2026)', () => {
+    expect(workspaceRow({ ...base, clientName: 'Asha Kulkarni' }, NOW).clientName).toBe('Asha Kulkarni');
+    expect(workspaceRow({ ...base, clientName: undefined }, NOW).clientName).toBe(base.customer);
+  });
 
   it('works out the row from the record', () => {
     const r = workspaceRow(base, NOW);

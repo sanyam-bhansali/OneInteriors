@@ -35,9 +35,13 @@ import { memberOnProject } from '@/modules/studio/access';
 import { PLAN_KINDS, type PlanKind } from '@/modules/portal/tracker';
 import { movesOf, type CustomerMove } from '@/modules/portal/tracker-view';
 import { recordEvent, type ProjectActor } from './events';
+import type { ClosureDue } from './closure-due';
+import { closureDueFor } from './statement';
+import { isProjectClosureStep } from './step-template';
 import {
   canMarkStageDone,
   currentStatus,
+  designMoveInstants,
   gateWords,
   handoverStage,
   isDelayReason,
@@ -54,7 +58,15 @@ import {
 } from './project-rules';
 import { bpToPct, checkGroup, checkLabel, checkRemove, checkScope, checkWeight, progressOf } from './step-rules';
 import { countedSteps, photosByStage, settleStageAfterTicks, shiftStepsWithStage, writeDone } from './stage-settle';
-import { calendarOf, dayFromDb, dayToDb, istDay } from './working-days';
+import { calendarOf, dayFromDb, dayToDb, EVERY_DAY, istDay } from './working-days';
+
+/** The project's studio calendar (owner, 13 Nov 2026: Monday off): a moved end moves later stages by working days. */
+async function studioCalendarOf(projectId: string) {
+  const p = await prisma.homeProject.findUnique({ where: { id: projectId }, select: { introduction: { select: { studio: { select: { workingDays: true, holidays: { select: { day: true } } } } } } } });
+  const studio = p?.introduction?.studio;
+  // Unreadable: every day counts, as before Monday off.
+  return studio ? calendarOf({ workingDays: studio.workingDays, holidays: studio.holidays }) : EVERY_DAY;
+}
 
 export { settleStageAfterTicks } from './stage-settle';
 
@@ -85,6 +97,9 @@ export interface MoveDateInput {
   /** Move the later stages by the same number of days. */
   shiftLater?: boolean;
 }
+
+/** Moving an execution or handover date during design (owner, 21 Nov 2026). */
+export const EXECUTION_UNDATED = 'Execution and the handover are dated when the project exits design. Until then only the design’s dates can be moved.';
 
 const toRule = (s: { id: string; kind: string; name: string; plannedStart: Date; plannedEnd: Date; actualEnd: Date | null }): RuleStage => ({
   id: s.id,
@@ -119,13 +134,19 @@ export async function moveDate(input: MoveDateInput, now = new Date()): Promise<
     select: { id: true, kind: true, name: true, plannedStart: true, plannedEnd: true, actualEnd: true },
   });
   if (rows.length === 0) return { ok: false, error: 'This project has no plan built from its quote yet.' };
+  /* Owner, 21 Nov 2026: execution and the handover have no dates until the project exits design. */
+  const moving = rows.find((r) => r.id === input.stageId);
+  if (moving && moving.kind !== 'DESIGN') {
+    const p = await prisma.homeProject.findUnique({ where: { id: input.projectId }, select: { executionPlannedAt: true } });
+    if (p && p.executionPlannedAt === null) return { ok: false, error: EXECUTION_UNDATED };
+  }
   if (decisionId) {
     const d = await prisma.homeDecision.findFirst({ where: { id: decisionId, projectId: input.projectId }, select: { id: true } });
     if (!d) return { ok: false, error: 'That decision is not on this project.' };
     reason = 'CUSTOMER_CHANGE'; // a late decision is the customer's delay, whatever was picked
   }
   const stages = rows.map(toRule);
-  const planned = planMove(stages, { stageId: input.stageId, field: input.field, to: input.to, reason, shiftLater: input.shiftLater === true });
+  const planned = planMove(stages, { stageId: input.stageId, field: input.field, to: input.to, reason, shiftLater: input.shiftLater === true }, await studioCalendarOf(input.projectId));
   if (!planned.ok) return planned;
   const { plan } = planned;
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
@@ -243,6 +264,9 @@ export async function untickStep(projectId: string, stepId: string, now = new Da
   const { step } = await stepOn(projectId, stepId);
   if (!step) return { ok: false, error: GONE };
   if (step.doneAt === null) return { ok: true, message: 'Already open.' };
+  // A design step's untick undoes its tick and asks why (owner, 12 Nov 2026): on the Design tab.
+  const kind = await prisma.homeProjectStage.findFirst({ where: { id: step.stageId }, select: { kind: true } });
+  if (kind?.kind === 'DESIGN') return { ok: false, error: 'Untick a design step on the Design tab: it asks why and puts back the dates the tick moved.' };
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
   const outcome = await prisma.$transaction(async (tx) => {
     await tx.homeChecklistItem.update({
@@ -383,6 +407,7 @@ export async function addStep(
         weightBp: input.weightBp,
         inScope: true,
         plannedOn: after?.plannedOn ?? stage.plannedEnd,
+        firstPlannedOn: after?.plannedOn ?? stage.plannedEnd,
       },
       select: { id: true },
     });
@@ -439,6 +464,8 @@ export interface PlanStepView {
 }
 
 export interface PlanStageView extends StageStatus {
+  /** The client is not shown its last move: one that started on the design stage (the client reads no design date; tracker-view.ts). */
+  moveHidden: boolean;
   photos: number;
   gate: DoneGate;
   /** Whole percent of the stage done (in-scope steps); null when nothing in it is in scope. */
@@ -461,11 +488,16 @@ export interface StudioPlan {
   projectId: string;
   today: string;
   stages: PlanStageView[];
+  /** On hold (owner, 12 Nov 2026): nothing counts as late. */
+  onHold: boolean;
   /** Whole percent of the project done. */
   progressPct: number;
   /** The in-scope weights as set, added up: the editor shows it against 100%. */
   weightTotalPct: number;
   overall: OverallDelay;
+  /** False while design is under way: execution dates are not planned yet, no handover is given. */
+  executionPlanned: boolean;
+  executionPlannedAt: string | null;
   current: ReturnType<typeof currentStatus>;
   moves: PlanMoveView[];
   /** The customer's decisions, for "waiting on their decision". */
@@ -477,6 +509,11 @@ export interface StudioPlan {
   /** For the Move a date preview, worked out in the browser with the same rules. */
   changes: RuleChange[];
   calendar: { workingDays: number[]; holidays: string[] };
+  /**
+   * The project closure step (owner, 13 Nov 2026): what is still due, shown when it is ticked so the team asks for
+   * it (the handover payment first). Null without a closure step, a signed plan, or the right to read payments.
+   */
+  closureDue: ClosureDue | null;
 }
 
 export type StudioPlanResult = { ok: true; plan: StudioPlan | null } | { ok: false; error: string };
@@ -510,6 +547,8 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
         select: { stageId: true, field: true, fromDate: true, toDate: true, reason: true, decisionId: true, note: true, at: true },
       },
       decisions: { orderBy: { dueOn: 'asc' }, select: { id: true, title: true, dueOn: true, chosenIndex: true } },
+      holds: { where: { status: 'ON' }, take: 1, select: { id: true } },
+      executionPlannedAt: true,
     },
   });
   if (!p) return { ok: false, error: 'That project is not one of yours.' };
@@ -530,17 +569,21 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
   }));
   const photos = await photosByStage(prisma, projectId, stored);
   const statuses = stageStatuses(stages, changes, today, cal);
+  const hiddenAt = designMoveInstants(stages, changes);
   const notes = new Map<number, string | null>();
   for (const c of p.dateChanges) if (!notes.has(c.at.getTime())) notes.set(c.at.getTime(), c.note);
   const names = new Map(stages.map((s) => [s.id, s.name]));
   const progress = progressOf(stored.flatMap((s) => s.items.map((it) => ({ id: it.id, stageId: s.id, weightBp: it.weightBp, inScope: it.inScope, done: it.doneAt !== null }))));
   const weightTotalBp = stored.reduce((a, s) => a + s.items.filter((i) => i.inScope).reduce((b, i) => b + i.weightBp, 0), 0);
+  const hasClosure = stored.some((s) => s.items.some((i) => isProjectClosureStep(i.label)));
+  const closureDue = hasClosure && check.access.may('payment.read') ? await closureDueFor(projectId).catch(() => null) : null;
 
   return {
     ok: true,
     plan: {
       projectId,
       today,
+      onHold: (p.holds?.length ?? 0) > 0,
       progressPct: progress.pct,
       weightTotalPct: bpToPct(weightTotalBp),
       stages: statuses.map((s, i) => {
@@ -573,6 +616,7 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
         const done = flags.filter((f) => f.done).length;
         return {
           ...s,
+          moveHidden: s.lastMove !== null && hiddenAt.has(s.lastMove.at.getTime()),
           photos: n,
           gate: canMarkStageDone({ items: flags, photos: n }),
           progressPct: sp?.pct ?? null,
@@ -582,7 +626,10 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
           milestones: items.filter((it) => it.inScope && it.customerMilestone).length,
         };
       }),
-      overall: overallDelay(stages, changes, today, cal),
+      overall: overallDelay(stages, changes, today, cal, p.executionPlannedAt),
+      /* Execution is planned, and the handover given, once design is complete (owner, 21 Nov 2026). */
+      executionPlanned: p.executionPlannedAt !== null,
+      executionPlannedAt: p.executionPlannedAt?.toISOString() ?? null,
       current: currentStatus(statuses),
       moves: movesOf(changes, names, handoverStage(stages)?.id ?? null).map((m) => ({ ...m, note: notes.get(Date.parse(m.at)) ?? null })),
       decisions: p.decisions.map((d) => ({ id: d.id, title: d.title, dueOn: istDay(d.dueOn), picked: d.chosenIndex !== null })),
@@ -591,6 +638,7 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
       canPost: check.access.may('update.post'),
       changes,
       calendar: { workingDays: [...cal.workingDays], holidays: [...cal.holidays] },
+      closureDue,
     },
   };
 }

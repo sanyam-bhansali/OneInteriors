@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, useTransition } from 'react';
+import { useMemo, useState, useTransition } from 'react';
+import { addDays, calendarOf, workingDaysBetween } from '@/modules/project/working-days';
 import type { DesignStepView, DesignTab, FinalView } from '@/modules/studio-design/store';
 import type { DocType } from '@/modules/studio-design/documents';
 import { UploadDocument } from './UploadDocument';
@@ -28,6 +29,8 @@ import {
   shareDrawingAction,
   shareMoodBoardAction,
   tickDesignStepAction,
+  untickDesignStepAction,
+  setDesignEndAction,
 } from './design-actions';
 import { RequirementCard } from './RequirementCard';
 import type { StudioRequirementForm } from '@/modules/project/requirement-form';
@@ -109,7 +112,9 @@ function Overview({ tab }: { tab: DesignTab }) {
           {tab.stage.done ? 'Design is done.' : `Planned ${dayWords(tab.stage.plannedStart)} to ${dayWords(tab.stage.plannedEnd)}`}
           {tab.bhk ? ` · ${tab.bhk} BHK` : ''}
         </p>
-      ) : (
+      ) : null}
+      {tab.stage && !tab.stage.done && tab.canSetEnd ? <DesignEndForm tab={tab} /> : null}
+      {tab.stage ? null : (
         <p className={`m-0 ${muted}`}>This project has no design stage in its plan.</p>
       )}
       {next ? (
@@ -191,7 +196,7 @@ const CATEGORY_WORD: Record<'ESSENTIAL' | 'PREMIUM' | 'LUXURY', string> = { ESSE
 const effortWords = (min: number | null): string | null => (min === null || min <= 0 ? null : min < 60 ? `${min} min` : `${Math.round((min / 60) * 10) / 10} h`);
 
 function Steps({ tab }: { tab: DesignTab }) {
-  const [open, setOpen] = useState<{ id: string; what: 'tick' | 'move' | 'edit' | 'below' } | null>(null);
+  const [open, setOpen] = useState<{ id: string; what: 'tick' | 'move' | 'edit' | 'below' | 'untick' } | null>(null);
   const { message, run, pending } = useRun();
   if (tab.steps.length === 0) return null;
   /* The client sees every design step, without dates (DESIGN-PROCESS-PLAN.md Decision 11), on every plan since 27 Oct 2026; no star to choose any (owner, 27 Oct 2026). */
@@ -219,6 +224,7 @@ function Steps({ tab }: { tab: DesignTab }) {
             <StepLine tab={tab} st={st} onOpen={(what) => setOpen(open?.id === st.id && open.what === what ? null : { id: st.id, what })} />
             {open?.id === st.id && open.what === 'tick' ? <TickForm tab={tab} st={st} onDone={() => setOpen(null)} /> : null}
             {open?.id === st.id && open.what === 'move' ? <MoveForm tab={tab} st={st} onDone={() => setOpen(null)} /> : null}
+            {open?.id === st.id && open.what === 'untick' ? <UntickForm tab={tab} st={st} onDone={() => setOpen(null)} /> : null}
             {open?.id === st.id && open.what === 'edit' ? (
               <EditForm
                 tab={tab}
@@ -252,13 +258,14 @@ function Steps({ tab }: { tab: DesignTab }) {
   );
 }
 
-function StepLine({ tab, st, onOpen }: { tab: DesignTab; st: DesignStepView; onOpen: (what: 'tick' | 'move' | 'edit') => void }) {
+function StepLine({ tab, st, onOpen }: { tab: DesignTab; st: DesignStepView; onOpen: (what: 'tick' | 'move' | 'edit' | 'untick') => void }) {
   const meta = !st.inScope
     ? `Not in scope · ${tab.customerFirst} does not see it`
     : st.done
-      ? `Done ${dayWords(st.doneOn)}`
+      ? `Done ${dayWords(st.doneOn)}${st.firstPlannedOn ? ` · planned ${dayWords(st.firstPlannedOn)}` : ''}`
       : st.plannedOn
-        ? `Planned ${dayWords(st.plannedOn)}${st.lateDays ? ` · ${st.lateDays} day${st.lateDays === 1 ? '' : 's'} late` : ''}`
+        ? /* Planned and current side by side, whoever's delay (owner, 13 Nov 2026). The client never sees dates. */
+          `${st.firstPlannedOn ? `Planned ${dayWords(st.firstPlannedOn)} · now ${dayWords(st.plannedOn)}` : `Planned ${dayWords(st.plannedOn)}`}${st.lateDays ? ` · ${st.lateDays} working day${st.lateDays === 1 ? '' : 's'} late` : ''}`
         : 'Open';
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -283,12 +290,28 @@ function StepLine({ tab, st, onOpen }: { tab: DesignTab; st: DesignStepView; onO
           {st.needsDocument ? ' · needs its file' : ''}
           {st.lockedBy ? ` · opens when the ${st.lockedBy} is recorded` : ''}
         </span>
-        {st.moves.length ? (
-          <span className={`block ${muted}`}>
-            Moved {st.moves.length === 1 ? 'once' : `${st.moves.length} times`}: last {dayWords(st.moves.at(-1)!.from)} → {dayWords(st.moves.at(-1)!.to)} ({st.moves.at(-1)!.side === 'CLIENT' ? 'client side' : 'studio side'}: {st.moves.at(-1)!.reason.toLowerCase()})
+        {/* Every move or late tick on the step, with whose delay, why and the team's note (owner, 12 Nov 2026: "it should show on that step"). Team only. */}
+        {st.moves.map((m, k) => (
+          <span key={`mv-${k}`} className={`block ${muted}`} data-testid="step-delay">
+            {st.done && k === st.moves.length - 1 && st.doneOn === m.to ? 'Ticked late' : 'Moved'} {dayWords(m.from)} → {dayWords(m.to)} ·{' '}
+            {m.counted ? (
+              <span className={m.side === 'CLIENT' ? 'text-[var(--warn)]' : 'text-[var(--bad)]'}>{m.side === 'CLIENT' ? "client's delay" : 'our delay'}</span>
+            ) : (
+              <span>nobody&rsquo;s delay</span>
+            )}
+            {m.reason && !/^(client delay|our delay)$/i.test(m.reason) ? ` · ${m.reason.toLowerCase()}` : ''}
+            {m.note ? ` · note: “${m.note}”` : ''}
           </span>
-        ) : null}
+        ))}
         {st.done && st.beforeJoining ? <span className={`block ${muted}`}>Done before joining One Interiors</span> : null}
+        {/* Unticked before (owner, 12 Nov 2026): what was ticked stays, with who unticked it and why. Team only. */}
+        {st.history.map((h, k) => (
+          <span key={k} className={`block ${muted}`} data-testid="untick-history">
+            Ticked {dayWords(h.tickedOn)} by {h.tickedBy}
+            {h.note ? ` (“${h.note}”)` : ''}
+            {h.file ? ` · file: ${h.file}` : ''} · unticked {dayWords(h.untickedOn)} by {h.untickedBy}: {h.reason}
+          </span>
+        ))}
         {st.done && (st.doneNote || st.doneFile) ? (
           <span className={`block ${muted}`}>
             {st.doneNote ? `Team note: ${st.doneNote}` : ''}
@@ -310,6 +333,11 @@ function StepLine({ tab, st, onOpen }: { tab: DesignTab; st: DesignStepView; onO
         {tab.canWork && st.inScope && !st.done ? (
           <button type="button" className="btn pri sm" disabled={Boolean(st.lockedBy)} onClick={() => onOpen('tick')} title={st.lockedBy ? `Opens when the ${st.lockedBy} is recorded` : undefined}>
             Tick
+          </button>
+        ) : null}
+        {tab.canUntick && st.done ? (
+          <button type="button" className="btn ghost sm" onClick={() => onOpen('untick')}>
+            Untick
           </button>
         ) : null}
         {tab.canWork && st.inScope && !st.done && st.plannedOn && !st.lockedBy ? (
@@ -434,6 +462,13 @@ function AddBelowForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView;
 
 function TickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onDone: () => void }) {
   const { pending, message, run } = useRun();
+  const [busy, setBusy] = useState<string | null>(null);
+  /* The day it was really done (owner, 13 Nov 2026): late or early is counted from it, in working days. */
+  const [doneOn, setDoneOn] = useState(tab.today);
+  const cal = useMemo(() => calendarOf(tab.calendar), [tab.calendar]);
+  const counted = !tab.onHold && st.plannedOn && /^\d{4}-\d{2}-\d{2}$/.test(doneOn) ? workingDaysBetween(st.plannedOn, doneOn, cal) : 0;
+  const late = Math.max(0, counted);
+  const early = Math.max(0, -counted);
   return (
     <form
       className="mt-2 flex flex-col gap-2 rounded-[14px] bg-[var(--soft)] p-3"
@@ -442,9 +477,41 @@ function TickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onD
         const data = new FormData(e.currentTarget);
         data.set('projectId', tab.projectId);
         data.set('stepId', st.id);
-        run(() => tickDesignStepAction(data), onDone);
+        const file = data.get('file');
+        run(async () => {
+          /* The file goes straight to storage (up to 50 MB), never through the page: a working drawing over 4 MB broke the tick (owner, 12 Nov 2026). */
+          if (file instanceof File && file.size > 0) {
+            if (file.size > 50 * 1024 * 1024) return { ok: false, error: 'Files can be up to 50 MB. Split a larger set into parts.' };
+            try {
+              setBusy('Getting a place for the file…');
+              const t = await fetch('/api/studio/docs/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: tab.projectId, name: file.name, bytes: file.size }) });
+              const ticket = (await t.json()) as { ok: boolean; path?: string; url?: string | null; error?: string };
+              if (!ticket.ok || !ticket.path) return { ok: false, error: ticket.error || 'We could not get a place to store that file.' };
+              if (ticket.url) {
+                setBusy(`Uploading ${Math.round(file.size / 1024 / 102.4) / 10} MB…`);
+                const put = await fetch(ticket.url, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream', 'x-upsert': 'false' }, body: file });
+                if (!put.ok) return { ok: false, error: 'The upload did not finish. Try again.' };
+              }
+              data.delete('file');
+              data.set('uploadedPath', ticket.path);
+              data.set('uploadedName', file.name);
+              data.set('uploadedBytes', String(file.size));
+              data.set('uploadedType', file.type || 'application/octet-stream');
+            } catch {
+              return { ok: false, error: 'The upload did not finish. Check the connection and try again.' };
+            } finally {
+              setBusy(null);
+            }
+          }
+          return tickDesignStepAction(data);
+        }, onDone);
       }}
     >
+      {busy ? <p className="m-0 text-[12.5px] text-[var(--muted)]" role="status">{busy}</p> : null}
+      <label className="flex flex-col gap-1 text-[13px]">
+        Done on
+        <input type="date" name="doneOn" value={doneOn} min={addDays(tab.today, -60)} max={tab.today} required onChange={(e) => setDoneOn(e.target.value)} className="fld w-auto" />
+      </label>
       <label className="flex flex-col gap-1 text-[13px]">
         {st.needsDocument ? 'The file (required): PDF or image' : 'A file, if there is one'}
         <input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required={st.needsDocument} className="text-[13px]" />
@@ -452,19 +519,22 @@ function TickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onD
       <label className="flex items-center gap-2 text-[13px]">
         <input type="checkbox" name="share" /> Show the file to {tab.customerFirst} too
       </label>
-      {st.lateDays > 0 ? (
+      {late > 0 ? (
         // A late step says why (DESIGN-PROCESS-PLAN.md Decision 6): it goes on the Delays list for the owner to check.
         <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--s-rule-soft)] bg-[var(--s-paper)] p-2">
           {/* Whose delay, nothing more (owner, 27 Oct 2026): the client's shows in their app as days waiting on them; ours never does. */}
           <fieldset className="m-0 flex flex-col gap-1 border-0 p-0 text-[13px]">
-            <legend className="mb-1">{st.lateDays === 1 ? '1 day late' : `${st.lateDays} days late`}: whose delay?</legend>
+            <legend className="mb-1">{late === 1 ? '1 working day late' : `${late} working days late`}: whose delay?</legend>
             <label className="flex items-center gap-2">
-              <input type="radio" name="reason" value="CLIENT_DELAY" required={st.responsible !== 'CLIENT'} defaultChecked={st.responsible === 'CLIENT'} /> The client&rsquo;s ({tab.customerFirst} sees the days)
+              <input type="radio" name="reason" value="CLIENT_DELAY" required={st.responsible !== 'CLIENT'} defaultChecked={st.responsible === 'CLIENT'} /> The client&rsquo;s ({tab.customerFirst} sees the days; not counted as ours)
             </label>
             <label className="flex items-center gap-2">
               <input type="radio" name="reason" value="STUDIO_DELAY" /> Ours (only the team sees it)
             </label>
           </fieldset>
+          <p className={`m-0 ${muted}`}>
+            Every step after it and the design&rsquo;s end move {late === 1 ? '1 working day' : `${late} working days`} later.
+          </p>
           <OnlyYourTeam>
             <label className="flex flex-col gap-1 text-[13px]">
               Why, for the team (optional)
@@ -472,6 +542,11 @@ function TickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onD
             </label>
           </OnlyYourTeam>
         </div>
+      ) : null}
+      {early > 0 ? (
+        <p className={`m-0 ${muted}`}>
+          {early === 1 ? '1 working day' : `${early} working days`} early: the steps after it and the design&rsquo;s end come forward (never before today).
+        </p>
       ) : null}
       <OnlyYourTeam>
         <label className="flex flex-col gap-1 text-[13px]">
@@ -482,6 +557,38 @@ function TickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onD
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className="btn pri sm" disabled={pending}>
           Tick {st.label}
+        </button>
+        <button type="button" className="btn ghost sm" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+      <Message m={message} />
+    </form>
+  );
+}
+
+/** Unticks a design step (owner, 12 Nov 2026): a reason, and what it undoes in plain words. */
+function UntickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onDone: () => void }) {
+  const { message, run, pending } = useRun();
+  const [reason, setReason] = useState('');
+  return (
+    <form
+      className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[var(--s-rule-soft)] bg-[var(--s-paper)] p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(() => untickDesignStepAction(tab.projectId, st.id, reason), onDone);
+      }}
+    >
+      <label className="flex flex-col gap-1 text-[13px]">
+        Why untick it? (the team sees this)
+        <input className="fld" required minLength={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ticked by mistake" />
+      </label>
+      <p className={`m-0 ${muted}`}>
+        It undoes the tick: any dates it moved go back, any delay it filed is removed, and {tab.customerFirst} sees the step as not done again. Its sentence and file stay in the history.
+      </p>
+      <div className="flex gap-2">
+        <button type="submit" className="btn pri sm" disabled={pending}>
+          Untick {st.label}
         </button>
         <button type="button" className="btn ghost sm" onClick={onDone}>
           Cancel
@@ -517,6 +624,10 @@ function MoveForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onD
           </label>
           <label className="flex items-center gap-2">
             <input type="radio" name="moveReason" value="STUDIO_DELAY" checked={reason === 'STUDIO_DELAY'} onChange={() => setReason('STUDIO_DELAY')} /> Ours
+          </label>
+          {/* Owner, 13 Nov 2026 (Diwali): "Holidays na, leaves kyun?" A holiday is nobody's delay. */}
+          <label className="flex items-center gap-2">
+            <input type="radio" name="moveReason" value="HOLIDAY" checked={reason === 'HOLIDAY'} onChange={() => setReason('HOLIDAY')} /> A holiday (nobody&rsquo;s delay)
           </label>
         </fieldset>
       </div>
@@ -931,7 +1042,7 @@ function DesignFinal({ tab }: { tab: DesignTab }) {
               <Link href={`/studio/quotations/${f.designFinal.id}`} className="acc-t">
                 {f.designFinal.number}
               </Link>{' '}
-              <span className={muted}>({f.designFinal.status === 'DRAFT' ? 'not final yet: mark it in the quotation' : f.designFinal.status === 'ISSUED' ? 'sent' : f.designFinal.status.toLowerCase()})</span> ·{' '}
+              <span className={muted}>({f.designFinal.status === 'DRAFT' ? 'not final yet: open it and press Generate PDF' : f.designFinal.status === 'ISSUED' ? 'sent' : f.designFinal.status.toLowerCase()})</span> ·{' '}
               <Link href={`/studio/quotations/${f.designFinal.id}/compare`} className="acc-t">
                 Compare with the sales final
               </Link>
@@ -953,7 +1064,9 @@ function DesignFinal({ tab }: { tab: DesignTab }) {
       ) : f.seesQuotes && (tab.canAssign || tab.canClose) && f.signed ? (
         <div className="flex flex-wrap items-center gap-2">
           {!f.designFinal ? (
-            tab.canAssign ? (
+            /* The designer on the project makes it too (owner, 3 Dec 2026: "Dhanashree is not able to edit quotation"): the
+               server allows `design.close` (makeDesignFinal), so the button follows it, not who may assign designers. */
+            tab.canClose ? (
               /* "Make design final" before anything was changed read as final (walkthrough, 27 Oct 2026): it makes the working copy. */
               <button type="button" className="btn pri sm" disabled={pending} onClick={() => run(() => makeDesignFinalAction(tab.projectId))}>
                 Revise from the sales final
@@ -974,16 +1087,57 @@ function DesignFinal({ tab }: { tab: DesignTab }) {
           )}
           <span className={muted}>
             {!f.designFinal
-              ? tab.canAssign
-                ? 'A working copy of the sales final for the design’s changes. Revise it as often as needed; it is the design final only once you mark it in the quotation.'
+              ? tab.canClose
+                ? 'A working copy of the sales final for the design’s changes. Revise it as often as needed; it is the design final only once you press Generate PDF on it; the payment stages then move to its total.'
                 : 'The owner, the project manager or the designer revises the sales final into the design final.'
               : f.designFinal.status === 'DRAFT'
-                ? 'Revise it in the quotation, then mark it as the design final there. Sign-off comes after.'
+                ? 'Revise it in the quotation, then press Generate PDF there: that makes it the design final and moves the payment stages to its total. Sign-off comes after.'
                 : 'Sign off when the design is done. The project then moves to execution.'}
           </span>
         </div>
       ) : null}
       <Message m={message} />
     </section>
+  );
+}
+
+/** The final design date (owner, 13 Nov 2026): optional; set, the open steps spread to end on it. Owner and design head. */
+function DesignEndForm({ tab }: { tab: DesignTab }) {
+  const { pending, message, run } = useRun();
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState(tab.stage?.plannedEnd ?? tab.today);
+  if (!open) {
+    return (
+      <p className="m-0">
+        <button type="button" className="btn ghost sm" onClick={() => setOpen(true)}>
+          Set final design date
+        </button>
+        <Message m={message} />
+      </p>
+    );
+  }
+  return (
+    <form
+      className="flex flex-col gap-2 rounded-[14px] bg-[var(--soft)] p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        run(() => setDesignEndAction(tab.projectId, to), () => setOpen(false));
+      }}
+    >
+      <label className="flex flex-col gap-1 text-[13px]">
+        Final design date
+        <input type="date" value={to} min={tab.today} required onChange={(e) => setTo(e.target.value)} className="fld w-auto" />
+      </label>
+      <p className={`m-0 ${muted}`}>The open steps spread to end on this day by their own days, skipping days off. The handover is dated when design is complete. Not counted as anyone&rsquo;s delay.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" className="btn pri sm" disabled={pending}>
+          Set the date
+        </button>
+        <button type="button" className="btn ghost sm" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+      <Message m={message} />
+    </form>
   );
 }

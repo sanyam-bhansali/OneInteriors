@@ -1,4 +1,5 @@
 import 'server-only';
+import { HOLD_REASONS } from '@/modules/studio-hold/rules';
 
 /**
  * The project lifecycle board (owner, 13 Oct 2026; docs/studio-os/PROJECT-LIFECYCLE.md):
@@ -17,6 +18,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { currentMember, memberOnProject, projectsVisibleTo } from './access';
 import { siteLabel } from './team-rules';
+import { newOnTop } from './board-view';
 import { readSignedStages } from '@/modules/portal/payments';
 import { GATE_SELECT, gateStagesOf } from '@/modules/studio-design/store';
 import { chainLocks, drawingsOf } from '@/modules/studio-design/rules';
@@ -25,8 +27,10 @@ import { readCrewSettings } from '@/modules/studio-crews/settings';
 import { effectivePhase, isPhase, PHASE_LABEL, type Phase } from '@/modules/project/lifecycle-rules';
 import { lifecycleCard, type CardBlocker, type CardStep } from '@/modules/project/lifecycle-card';
 import { eventsOrLegacy, snagStatus } from '@/modules/project/snag-status';
-import { dayFromDb, istDay } from '@/modules/project/working-days';
+import { calendarOf, dayFromDb, istDay } from '@/modules/project/working-days';
+import { executionSpan, type ExecutionSpan } from '@/modules/project/execution-span';
 import { fromDb } from '@/lib/money';
+import { progressOf } from '@/modules/project/step-rules';
 
 /** The category's words (BudgetTier LUXURY reads "Luxe"). */
 const CATEGORY_WORD: Record<string, string> = { ESSENTIAL: 'Essential', PREMIUM: 'Premium', LUXURY: 'Luxe' };
@@ -65,26 +69,72 @@ export interface BoardCard {
   finalDuePaise: number | null;
   /** Change orders (15 Oct 2026): extra work with the client, approved and not paid, paid and ready to release. */
   extras: { withClient: number; toPay: number; toRelease: number };
+  /** On-site carcass, shutters from the factory (owner, 13 Nov 2026; studio/expected-closing.ts). */
+  onSiteCarcass: boolean;
+  /* For sort and filter on the Design board (owner, 20 Nov 2026; studio/board-view.ts). */
+  /** On hold right now. */
+  onHold: boolean;
+  /** The design stage's planned end, YYYY-MM-DD. */
+  designEndsOn: string | null;
+  /** The project's start, YYYY-MM-DD. */
+  startedOn: string | null;
+  /** The project's % complete, by step weights, as on its Plan tab (owner, 20 Nov 2026: sort by % complete). */
+  pct: number;
+  /** The stage it is at: the open design step, the execution stage, else the phase (owner, 20 Nov 2026: "all stages filter"). */
+  stage: string;
+  /** Where that stage sits in the plan, to list the stages in order. */
+  stageOrder: number;
+  /** Execution start, handover and the working days between (owner, 22 Nov 2026); null until the execution is planned. */
+  execution: ExecutionSpan | null;
+  /** When the project was made (ISO), for newest-converted first. */
+  createdAt: string;
+  /**
+   * A new project still being set up (owner, 27 Nov 2026: "newly converted
+   * projects should show on top until assignment and priority setup and should
+   * flash that no designer assigned new project"): 'designer' while in design
+   * with nobody picked; 'priority' once picked but with no stars set by hand
+   * and no step ticked yet; else null. Pinned on top of the Design board.
+   */
+  setup: 'designer' | 'priority' | null;
+  /** How a closed project ended (owner, 2 Dec 2026): not successful, cancelled after booking, else null. */
+  outcome: 'NOT_SUCCESSFUL' | 'CANCELLED' | null;
 }
 
 export interface LifecycleBoard {
   /** A designer's own projects, or the studio's (owner) / the PM's. */
   scope: 'designer' | 'studio';
   design: BoardCard[];
+  /** Pre-execution (owner, 12 Nov 2026): shown in the Design tab, after the design projects, under its own heading. */
+  preExecution: BoardCard[];
   /** Execution and the closure (the closure sits in My Execution). */
   execution: BoardCard[];
-  /** Snags and the warranty. */
+  /** Handed over, snags being closed. */
   snags: BoardCard[];
+  /**
+   * Completed (owner, 3 Dec 2026: "one more tab named completed in projects"):
+   * in warranty, warranty over, or completed not successful.
+   */
+  completed: BoardCard[];
+  /** Cancelled after booking: listed under Completed, apart. */
+  cancelled: BoardCard[];
+  /** Every closed project (warranty over, not successful, cancelled). */
   closed: BoardCard[];
   /** Past provisional handover, not closed out yet. */
   closures: BoardCard[];
 }
 
 const SELECT = {
+  /* On hold (owner, 12 Nov 2026): not late, and the blocker says so. */
+  holds: { where: { status: 'ON' }, take: 1, select: { reason: true } },
   priority: true,
   category: true,
+  createdAt: true,
+  onSiteCarcass: true,
+  startOn: true,
+  executionPlannedAt: true,
   id: true,
   phase: true,
+  outcome: true,
   warrantyEndsOn: true,
   provisionalHandoverAt: true,
   designerId: true,
@@ -92,16 +142,19 @@ const SELECT = {
   ...GATE_SELECT,
   introduction: {
     select: {
-      studio: { select: { crewSettings: true } },
+      studio: { select: { crewSettings: true, workingDays: true, holidays: { select: { day: true } } } },
       brief: { select: { society: true, locality: true, propertyType: true, contactName: true, user: { select: { name: true } } } },
     },
   },
   stages: {
     orderBy: { sortOrder: 'asc' },
     select: {
+      id: true,
       kind: true,
       name: true,
-      items: { orderBy: { sortOrder: 'asc' }, select: { label: true, doneAt: true, inScope: true, plannedOn: true, responsible: true, gatePayment: true } },
+      plannedStart: true,
+      plannedEnd: true,
+      items: { orderBy: { sortOrder: 'asc' }, select: { id: true, weightBp: true, label: true, doneAt: true, inScope: true, plannedOn: true, responsible: true, gatePayment: true } },
     },
   },
   snags: {
@@ -187,6 +240,7 @@ function cardOf(p: Row, now: Date, seesMoney: boolean): BoardCard {
     phase,
     phaseLabel: PHASE_LABEL[phase],
     ...view,
+    ...(p.holds?.length ? { lateDays: 0, blocker: { side: 'client' as const, text: `On hold: ${(HOLD_REASONS as Record<string, string>)[p.holds[0]!.reason]?.toLowerCase() ?? 'client side'}` } } : {}),
     warrantyEndsOn,
     provisionalOn: p.provisionalHandoverAt ? istDay(p.provisionalHandoverAt) : null,
     snags: shown.map(({ s, st }) => ({ id: s.id, title: s.title, room: s.room, warranty: s.warranty, state: st.state, fixBy: s.fixBy ? istDay(s.fixBy) : null })),
@@ -196,7 +250,54 @@ function cardOf(p: Row, now: Date, seesMoney: boolean): BoardCard {
       toPay: p.changeOrders.filter((c) => c.status === 'APPROVED').length,
       toRelease: p.changeOrders.filter((c) => c.status === 'PAID').length,
     },
+    onSiteCarcass: p.onSiteCarcass,
+    onHold: (p.holds?.length ?? 0) > 0,
+    designEndsOn: designStage?.plannedEnd ? istDay(designStage.plannedEnd) : null,
+    startedOn: p.startOn ? istDay(p.startOn) : null,
+    pct: pctOf(phase, p.stages),
+    createdAt: p.createdAt.toISOString(),
+    outcome: p.outcome ?? null,
+    setup: setupOf(phase, p.designerId ?? null, p.priority ?? null, pctOf(phase, p.stages)),
+    ...stageOf(phase, p.stages),
+    /* The Execution tab's dates (owner, 22 Nov 2026): start, handover, working days. */
+    execution: executionSpan(
+      p.stages.map((s) => ({ kind: s.kind, plannedStart: istDay(s.plannedStart), plannedEnd: istDay(s.plannedEnd) })),
+      { planned: p.executionPlannedAt !== null, handedOverOn: p.provisionalHandoverAt ? istDay(p.provisionalHandoverAt) : null },
+      calendarOf(p.introduction.studio),
+    ),
   };
+}
+
+/** % complete (owner, 20 Nov 2026): the design's % in design and pre-execution (as on its Design tab; design weighs ~2% of the whole), the project's after. */
+/** See BoardCard `setup`: a project in design with no designer, or with no stars by hand and nothing ticked yet. */
+export function setupOf(phase: Phase, designerId: string | null, priority: number | null, pct: number): BoardCard['setup'] {
+  if (phase !== 'DESIGN') return null;
+  if (designerId === null) return 'designer';
+  return priority === null && pct === 0 ? 'priority' : null;
+}
+
+function pctOf(phase: Phase, stages: Row['stages']): number {
+  const progress = progressOf(stages.flatMap((s) => s.items.map((i) => ({ id: i.id, stageId: s.id, weightBp: i.weightBp, inScope: i.inScope, done: i.doneAt !== null }))));
+  if (phase === 'DESIGN' || phase === 'PRE_EXECUTION') {
+    const d = stages.find((s) => s.kind === 'DESIGN');
+    const st = d ? progress.stages.get(d.id) : undefined;
+    if (st?.pct !== null && st?.pct !== undefined) return st.pct;
+  }
+  return progress.pct;
+}
+
+/** The stage a project is at (owner, 20 Nov 2026): its first open design step in design and pre-execution, its execution stage on site, else the phase. */
+function stageOf(phase: Phase, stages: Row['stages']): { stage: string; stageOrder: number } {
+  if (phase === 'DESIGN' || phase === 'PRE_EXECUTION') {
+    const items = stages.find((s) => s.kind === 'DESIGN')?.items ?? [];
+    const k = items.findIndex((i) => i.inScope && !i.doneAt);
+    if (k >= 0) return { stage: items[k]!.label, stageOrder: k };
+  }
+  if (phase === 'EXECUTION') {
+    const k = stages.findIndex((s) => s.kind !== 'DESIGN' && s.items.some((i) => i.inScope && !i.doneAt));
+    if (k >= 0) return { stage: stages[k]!.name, stageOrder: 100 + k };
+  }
+  return { stage: PHASE_LABEL[phase], stageOrder: 1000 };
 }
 
 /**
@@ -215,16 +316,7 @@ export async function lifecycleBoard(now = new Date()): Promise<LifecycleBoard |
   const rows = await prisma.homeProject.findMany({ where, orderBy: { startOn: 'desc' }, take: 300, select: SELECT });
   // Money on the board: the owner, and the PM or designer on the project (all of these rows are theirs).
   const cards = rows.map((r) => cardOf(r, now, true));
-  /* Stars first (the design meeting, 24 Oct 2026; DESIGN-PROCESS-PLAN.md §2.4), then the latest. */
-  const byLate = (a: BoardCard, b: BoardCard) => (b.priority ?? 0) - (a.priority ?? 0) || b.lateDays - a.lateDays || a.client.localeCompare(b.client);
-  return {
-    scope: member.role === 'DESIGNER' && !member.designHead ? 'designer' : 'studio',
-    design: cards.filter((c) => c.phase === 'DESIGN').sort(byLate),
-    execution: cards.filter((c) => c.phase === 'PRE_EXECUTION' || c.phase === 'EXECUTION' || c.phase === 'CLOSURE').sort((a, b) => Number(b.phase === 'CLOSURE') - Number(a.phase === 'CLOSURE') || byLate(a, b)),
-    snags: cards.filter((c) => c.phase === 'SNAGS' || c.phase === 'WARRANTY').sort((a, b) => b.snags.length - a.snags.length),
-    closed: cards.filter((c) => c.phase === 'CLOSED'),
-    closures: cards.filter((c) => c.phase === 'CLOSURE'),
-  };
+  return { scope: member.role === 'DESIGNER' && !member.designHead ? 'designer' : 'studio', ...boardColumns(cards) };
 }
 
 /** The studio-wide "closures remaining" for the owner's Today / home (the PM: their projects). Null for other roles. */
@@ -266,5 +358,29 @@ export async function projectPhaseFor(projectId: string, now = new Date()): Prom
     provisionalOn: p.provisionalHandoverAt ? istDay(p.provisionalHandoverAt) : null,
     closedOutOn: p.closedOutAt ? istDay(p.closedOutAt) : null,
     signedOffOn: p.handoverSignedAt ? istDay(p.handoverSignedAt) : null,
+  };
+}
+
+/**
+ * The board's columns from its cards: design, then pre-execution (shown in
+ * the Design tab under its own heading, owner 12 Nov 2026), execution with
+ * the closure, snags, completed (warranty, closed) and cancelled. Stars first, then most late.
+ */
+export function boardColumns<C extends Pick<BoardCard, 'phase' | 'priority' | 'lateDays' | 'client' | 'snags'> & Partial<Pick<BoardCard, 'setup' | 'createdAt' | 'outcome' | 'provisionalOn'>>>(cards: readonly C[]) {
+  /* Stars first (the design meeting, 24 Oct 2026; DESIGN-PROCESS-PLAN.md §2.4), then the latest. */
+  const byLate = (a: C, b: C) => (b.priority ?? 0) - (a.priority ?? 0) || b.lateDays - a.lateDays || a.client.localeCompare(b.client);
+  return {
+    /* New projects still being set up first, newest first (owner, 27 Nov 2026). */
+    design: newOnTop(cards.filter((c) => c.phase === 'DESIGN').sort(byLate)),
+    preExecution: cards.filter((c) => c.phase === 'PRE_EXECUTION').sort(byLate),
+    execution: cards.filter((c) => c.phase === 'EXECUTION' || c.phase === 'CLOSURE').sort((a, b) => Number(b.phase === 'CLOSURE') - Number(a.phase === 'CLOSURE') || byLate(a, b)),
+    snags: cards.filter((c) => c.phase === 'SNAGS').sort((a, b) => b.snags.length - a.snags.length),
+    /* Completed: open warranty snags first, then the latest handover (owner, 3 Dec 2026). */
+    completed: cards
+      .filter((c) => c.phase === 'WARRANTY' || (c.phase === 'CLOSED' && c.outcome !== 'CANCELLED'))
+      .sort((a, b) => b.snags.length - a.snags.length || (b.provisionalOn ?? '').localeCompare(a.provisionalOn ?? '') || a.client.localeCompare(b.client)),
+    cancelled: cards.filter((c) => c.phase === 'CLOSED' && c.outcome === 'CANCELLED').sort((a, b) => a.client.localeCompare(b.client)),
+    closed: cards.filter((c) => c.phase === 'CLOSED'),
+    closures: cards.filter((c) => c.phase === 'CLOSURE'),
   };
 }

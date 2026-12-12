@@ -31,12 +31,18 @@ import { docPathBelongsTo, projectDocExists, projectDocTicket, storeProjectDoc }
 import { checkUpload, finalsOf, handoverMissing, isDocType, isHandoverDocsStep, markFinalWarning, type DocType } from './documents';
 import { currentMember, memberOnProject } from '@/modules/studio/access';
 import { can, needsAssignment } from '@/modules/studio/roles';
-import { recordEvent, type ProjectActor } from '@/modules/project/events';
+import { dedupeKey, recordEvent, recordEventOnce, type EventPayload, type ProjectActor } from '@/modules/project/events';
+import { shiftStepsWithStage } from '@/modules/project/stage-settle';
+import { planMove, type RuleStage, type StageKind } from '@/modules/project/project-rules';
+import { mayApproveHold } from '@/modules/studio-hold/rules';
 import { canSupersede } from '@/modules/project/locker-rules';
 import { settleStageAfterTicks } from '@/modules/project/stage-settle';
 import { applyPhaseEvent } from '@/modules/project/lifecycle';
-import { addDays, dayFromDb, dayToDb, istDay, istTime } from '@/modules/project/working-days';
+import { calendarOf, dayFromDb, dayToDb, daysBetween, isDay, istDay, istTime, onWorkingDay, shiftWorkingDays, workingDaysBetween, type StudioCalendar } from '@/modules/project/working-days';
 import { readSignedStages } from '@/modules/portal/payments';
+import { formatINR } from '@/lib/money';
+import { restageOnTotal } from './restage';
+import { restageKeepingGst } from '@/modules/project/project-gst';
 import { designStepsFor, type PlanItem } from '@/modules/portal/quote-to-plan';
 import { ROOM_KEYS, type RoomKey } from '@/modules/prepare/rooms';
 import { elementBySlug } from '@/modules/prepare/catalogue';
@@ -49,6 +55,7 @@ import {
   asksApproval,
   checkAnswer,
   checkDesignTick,
+  checkDoneOn,
   checkMeasurements,
   checkVisit,
   DELAY_NOTE_MAX,
@@ -60,7 +67,12 @@ import {
   checkTask,
   designWeights,
   isDesignKind,
+  linkedDays,
   rechainDays,
+  checkUntickReason,
+  lateTickPlanUndo,
+  readTickUndo,
+  untickStepMoves,
   lateTickCheck,
   planStepMove,
   ROOM_MAX,
@@ -70,7 +82,7 @@ import {
 } from './rules';
 import { bhkOf, checkDesignTemplate, isResponsible, PRE_EXECUTION_GROUP, readDesignTemplate } from './template';
 import { GATE_SELECT, gateStagesOf } from './store';
-import { settleDesignPhase, tickApprovalStep } from './step-settle';
+import { projectCalendar, projectOnHold, settleDesignPhase, shiftAfterLateTick, tickApprovalStep, type TickShift } from './step-settle';
 
 export type DesignResult = { ok: true; message: string; id?: string } | { ok: false; error: string };
 
@@ -149,6 +161,7 @@ export function designItemData(stageId: string, st: PlanItem): Prisma.HomeCheckl
     weightBp: st.weightBp,
     inScope: st.inScope,
     plannedOn: st.plannedOn,
+    firstPlannedOn: st.plannedOn,
     responsible: st.responsible ?? null,
     needsDocument: st.needsDocument === true,
     gatePayment: st.gatePayment ?? null,
@@ -181,9 +194,12 @@ const STEP_SELECT = {
 export async function tickDesignStep(
   projectId: string,
   stepId: string,
-  input: { note?: unknown; share?: unknown; reason?: unknown; reasonNote?: unknown },
+  /* `doneOn`: the day it was really done, when not today (owner, 13 Nov 2026: "2D layout was done on 5th … it will take today's date"). */
+  input: { note?: unknown; share?: unknown; reason?: unknown; reasonNote?: unknown; doneOn?: unknown },
   file: File | null,
   now = new Date(),
+  /* A drawing uploaded straight to storage (up to 50 MB; owner, 12 Nov 2026: a working drawing over 4 MB broke the tick): its path, checked here. */
+  uploaded: { path: string; name: string; bytes: number; type: string } | null = null,
 ): Promise<DesignResult> {
   const check = await memberOnProject(projectId, 'design.work');
   if (!check.ok) return check;
@@ -197,8 +213,14 @@ export async function tickDesignStep(
   });
   const step = p?.stages[0]?.items[0];
   if (!p || !step) return { ok: false, error: GONE };
+  const today = istDay(now);
+  const doneDay = checkDoneOn(input.doneOn, today);
+  if (!doneDay.ok) return doneDay;
+  const doneOn = doneDay.day;
+  // Today's tick keeps its moment; an earlier day is filed at noon that day.
+  const doneAt = doneOn === today ? now : istTime(doneOn, '12:00');
   const note = typeof input.note === 'string' ? input.note.replace(/\r\n/g, '\n').trim() : '';
-  const hasFile = Boolean(file && file.size > 0);
+  const hasFile = Boolean(file && file.size > 0) || uploaded !== null;
   // The step waits on its own payment, or on an earlier step's (DESIGN-PROCESS-PLAN.md Decision 5).
   const gateStages = gateStagesOf(p);
   const all = await prisma.homeChecklistItem.findMany({ where: { stageId: step.stageId }, orderBy: { sortOrder: 'asc' }, select: { id: true, gatePayment: true, doneAt: true, inScope: true } });
@@ -226,31 +248,44 @@ export async function tickDesignStep(
   }
   // A late step says why (DESIGN-PROCESS-PLAN.md Decision 6); filed on the Delays list.
   const plannedDay = step.plannedOn ? dayFromDb(step.plannedOn) : null;
-  const late = lateTickCheck({ plannedOn: plannedDay, responsible: step.responsible }, istDay(now), input.reason);
+  // On hold (owner, 12 Nov 2026): nothing is late; the hold moves the dates when it is taken off.
+  // A re-tick after an untick asks again: the untick undid what the first tick did (owner, 12 Nov 2026).
+  const held = await projectOnHold(prisma, projectId);
+  const cal = await projectCalendar(prisma, projectId);
+  const late = held ? ({ ok: true, delay: null } as const) : lateTickCheck({ plannedOn: plannedDay, responsible: step.responsible }, doneOn, input.reason, cal);
   if (!late.ok) return late;
   const reasonNote = typeof input.reasonNote === 'string' ? input.reasonNote.trim() : '';
   if (reasonNote.length > DELAY_NOTE_MAX) return { ok: false, error: `Keep the note under ${DELAY_NOTE_MAX} characters.` };
   let stored: { path: string } | null = null;
-  if (hasFile) {
-    const s = await storeProjectDoc(projectId, file!);
+  let meta: { name: string; type: string; bytes: number } | null = null;
+  if (uploaded) {
+    if (!docPathBelongsTo(uploaded.path, projectId)) return { ok: false, error: 'That upload is not for this project. Try again.' };
+    if (!(await projectDocExists(uploaded.path))) return { ok: false, error: 'The file did not finish uploading. Try again.' };
+    stored = { path: uploaded.path };
+    meta = { name: uploaded.name, type: uploaded.type, bytes: uploaded.bytes };
+  } else if (file && file.size > 0) {
+    const s = await storeProjectDoc(projectId, file);
     if (!s.ok) return s;
     stored = s;
+    meta = { name: file.name, type: file.type, bytes: file.size };
   }
   const share = input.share === true || input.share === 'true' || input.share === 'on';
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
+  let shift = null as TickShift | null;
   try {
     const outcome = await prisma.$transaction(async (tx) => {
       let docId: string | null = null;
-      if (stored && file) {
+      let undo: Record<string, unknown> = {};
+      if (stored && meta) {
         const doc = await tx.homeDocument.create({
           data: {
             projectId,
             kind: 'DRAWINGS',
             title: step.label.slice(0, TITLE_MAX),
             storageKey: stored.path,
-            originalName: file.name.slice(0, 200),
-            contentType: file.type,
-            bytes: file.size,
+            originalName: meta.name.slice(0, 200),
+            contentType: meta.type,
+            bytes: meta.bytes,
             uploadedById: check.member.userId,
             byStudio: true,
             sharedAt: share ? now : null,
@@ -264,25 +299,119 @@ export async function tickDesignStep(
       }
       const { count } = await tx.homeChecklistItem.updateMany({
         where: { id: step.id, doneAt: null, inScope: true },
-        data: { doneAt: now, doneById: check.member.userId, doneSource: 'TICK', doneNote: note || null, doneDocumentId: docId },
+        data: { doneAt, doneById: check.member.userId, doneSource: 'TICK', doneNote: note || null, doneDocumentId: docId },
       });
       if (count !== 1) throw new Refused('Already ticked.');
       if (late.delay && plannedDay) {
-        await tx.homeStepDelay.create({
-          data: { projectId, stepId: step.id, fromDate: dayToDb(plannedDay), toDate: dayToDb(istDay(now)), side: late.delay.side, reason: late.delay.reason, note: reasonNote || null, byId: check.member.userId },
+        const delay = await tx.homeStepDelay.create({
+          data: { projectId, stepId: step.id, fromDate: dayToDb(plannedDay), toDate: dayToDb(doneOn), side: late.delay.side, reason: late.delay.reason, note: reasonNote || null, byId: check.member.userId },
+          select: { id: true },
         });
+        shift = await shiftAfterLateTick(tx, { projectId, stepId: step.id, label: step.label, side: late.delay.side, today, doneDay: doneOn, byId: check.member.userId, actor, now });
+        // What it moved, so an untick can put it back (owner, 12 Nov 2026).
+        undo = { lateDays: late.delay.days, side: late.delay.side, delayId: delay.id, shift: { ...shift } };
+      } else if (!held && plannedDay && plannedDay > doneOn) {
+        // Done before its day (owner, 12 Nov 2026): the later steps, the design's end and handover come forward.
+        shift = await shiftAfterLateTick(tx, { projectId, stepId: step.id, label: step.label, side: 'EARLY', today, doneDay: doneOn, byId: check.member.userId, actor, now });
+        if (shift.days !== 0) undo = { side: 'EARLY', shift: { ...shift } };
       }
-      await recordEvent(tx, { projectId, type: 'design.ticked', actor, refId: step.id, payload: { file: docId !== null, ...(late.delay ? { lateDays: late.delay.days, side: late.delay.side } : {}) } });
+      await recordEvent(tx, { projectId, type: 'design.ticked', actor, refId: step.id, at: now, payload: { file: docId !== null, ...(doneOn !== today ? { doneOn } : {}), ...undo } as EventPayload });
       const settled = await settleStageAfterTicks(tx, projectId, step.stageId, actor, now);
       await settleDesignPhase(tx, projectId, actor, now);
       return settled;
     });
+    const movedWords = !late.delay && shift && shift.days < 0
+      ? ` Done early: the steps after it, the design's end and handover came forward ${-shift.days} day${shift.days === -1 ? '' : 's'}.`
+      : late.delay
+      ? ` ${shift?.movedSteps.length ? 'The steps after it, the' : 'The'} design's end and handover moved ${late.delay.days} day${late.delay.days === 1 ? '' : 's'} later${late.delay.side === 'CLIENT' ? ": the client's delay, not counted as ours" : ''}.`
+      : '';
     if (share && stored) tell(p.introduction.brief.userId, p.introduction.studio.tradeName, step.label);
-    return { ok: true, message: `Ticked: ${step.label}.${outcome === 'mark-done' ? ' Every design step is done: design shows finished.' : ''}` };
+    const onWords = doneOn !== today ? ` Done on ${doneOn.slice(8)}/${doneOn.slice(5, 7)}.` : '';
+    return { ok: true, message: `Ticked: ${step.label}.${onWords}${movedWords}${outcome === 'mark-done' ? ' Every design step is done: design shows finished.' : ''}` };
   } catch (e) {
     if (e instanceof Refused) return { ok: false, error: e.message };
     throw e;
   }
+}
+
+/**
+ * Unticks a design step (owner, 12 Nov 2026: "add an option to untick ticked
+ * steps in design"): the owner, a PM or the design head, with a reason. It
+ * undoes what the tick did: the later steps it moved go back, the design's
+ * end and handover go back (filed with the same side, so the two moves
+ * cancel), the delay it filed is voided (an event: delays are append-only),
+ * and the client sees the step as not done. The tick's sentence and file stay
+ * in the history with "unticked by" (the `design.unticked` event).
+ */
+export async function untickDesignStep(projectId: string, stepId: string, rawReason: unknown, now = new Date()): Promise<DesignResult> {
+  const check = await memberOnProject(projectId);
+  if (!check.ok) return check;
+  const { member, access } = check;
+  if (member.viewOnly || !(access.may('plan.edit') || mayApproveHold(member))) return { ok: false, error: 'Only the owner, a project manager or the design head unticks a step.' };
+  const why = checkUntickReason(rawReason);
+  if (!why.ok) return why;
+  const stage = await prisma.homeProjectStage.findFirst({
+    where: { projectId, kind: 'DESIGN' },
+    select: { id: true, items: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }], select: { id: true, label: true, plannedOn: true, doneAt: true, doneById: true, doneNote: true, doneDocumentId: true, donePhotoId: true } } },
+  });
+  const step = stage?.items.find((i) => i.id === stepId);
+  if (!stage || !step) return { ok: false, error: GONE };
+  if (!step.doneAt) return { ok: false, error: 'This step is not ticked.' };
+  const tick = await prisma.homeProjectEvent.findFirst({ where: { projectId, type: 'design.ticked', refId: step.id }, orderBy: { at: 'desc' }, select: { payload: true } });
+  const undo = readTickUndo(tick?.payload);
+  const actor: ProjectActor = { type: 'STUDIO', id: member.userId };
+  const refused = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.homeChecklistItem.updateMany({
+      where: { id: step.id, doneAt: { not: null } },
+      data: { doneAt: null, doneById: null, doneSource: null, doneSiteLogId: null, donePhotoId: null, doneNote: null, doneDocumentId: null },
+    });
+    if (count !== 1) throw new Refused('Someone unticked it already. Reload the page.');
+    if (undo && undo.days !== 0) {
+      const steps = stage.items.map((i) => ({ id: i.id, plannedOn: i.plannedOn ? dayFromDb(i.plannedOn) : null, done: i.doneAt !== null && i.id !== step.id }));
+      const cal = await projectCalendar(tx, projectId);
+      for (const m of untickStepMoves(steps, undo, cal)) await tx.homeChecklistItem.update({ where: { id: m.id }, data: { plannedOn: dayToDb(m.to) } });
+      if (undo.planMoved) {
+        const rows = await tx.homeProjectStage.findMany({ where: { projectId }, orderBy: { sortOrder: 'asc' }, select: { id: true, kind: true, name: true, plannedStart: true, plannedEnd: true, actualEnd: true } });
+        const stages: RuleStage[] = rows.map((r) => ({ id: r.id, kind: r.kind as StageKind, name: r.name, plannedStart: istDay(r.plannedStart), plannedEnd: istDay(r.plannedEnd), actualEnd: r.actualEnd ? istDay(r.actualEnd) : null }));
+        const plan = lateTickPlanUndo(stages, undo.days, undo.side, cal);
+        if (plan) {
+          for (const sMove of plan.stages) {
+            await tx.homeProjectStage.update({ where: { id: sMove.stageId }, data: { plannedStart: dayToDb(sMove.plannedStart), plannedEnd: dayToDb(sMove.plannedEnd) } });
+            const was = stages.find((x) => x.id === sMove.stageId)!;
+            if (was.kind !== 'DESIGN') await shiftStepsWithStage(tx, sMove.stageId, { start: was.plannedStart, end: was.plannedEnd }, { start: sMove.plannedStart, end: sMove.plannedEnd });
+          }
+          const reason = undo.side === 'CLIENT' ? 'CUSTOMER_CHANGE' : undo.side === 'STUDIO' ? 'STUDIO' : 'OTHER';
+          const note = `“${step.label}” unticked: its ${undo.side === 'EARLY' ? 'early' : 'late'} tick's ${Math.abs(undo.days)} day${Math.abs(undo.days) === 1 ? '' : 's'} put back.`;
+          let leadId: string | null = null;
+          for (const r of plan.rows) {
+            const row = await tx.homeProjectDateChange.create({
+              data: { projectId, stageId: r.stageId, field: r.field, fromDate: dayToDb(r.from), toDate: dayToDb(r.to), reason, note, byId: member.userId, at: now },
+              select: { id: true },
+            });
+            leadId ??= row.id;
+          }
+          await recordEvent(tx, { projectId, type: 'date.moved', actor, refId: leadId, payload: { stageId: plan.rows[0]!.stageId, field: plan.rows[0]!.field, days: plan.days, rows: plan.rows.length, reason, customer: undo.side === 'CLIENT', stepId: step.id, untick: true }, at: now });
+        }
+      }
+    }
+    if (undo?.delayId) await recordEventOnce(tx, { projectId, type: 'design.delay_voided', actor, refId: undo.delayId, payload: { stepId: step.id }, at: now, dedupeKey: dedupeKey('delay-voided', undo.delayId) });
+    const kept = await tx.homeStepUntick.create({
+      data: { projectId, stepId: step.id, reason: why.reason, tickedAt: step.doneAt!, tickedById: step.doneById, doneNote: step.doneNote, doneDocumentId: step.doneDocumentId, donePhotoId: step.donePhotoId, undoneDays: undo?.days ?? 0, byId: member.userId, at: now },
+      select: { id: true },
+    });
+    await recordEvent(tx, { projectId, type: 'design.unticked', actor, refId: step.id, at: now, payload: { untickId: kept.id, undoneDays: undo?.days ?? 0 } });
+    await settleStageAfterTicks(tx, projectId, stage.id, actor, now);
+  }).then(
+    () => null,
+    (e: unknown) => {
+      if (e instanceof Refused) return e.message;
+      throw e;
+    },
+  );
+  if (refused) return { ok: false, error: refused };
+  const n = Math.abs(undo?.days ?? 0);
+  const back = undo && undo.days !== 0 ? ` The dates it moved went back ${n} day${n === 1 ? '' : 's'}${undo.side === 'EARLY' ? '' : `, and its ${undo.side === 'CLIENT' ? "client's" : 'our'} delay is removed`}.` : '';
+  return { ok: true, message: `Unticked: ${step.label}.${back} The client sees it as not done; its sentence and file stay in the history.` };
 }
 
 /**
@@ -304,7 +433,7 @@ export async function moveDesignStep(projectId: string, stepId: string, input: {
   });
   if (!stage) return { ok: false, error: GONE };
   const steps = stage.items.filter((i) => i.inScope || i.id === stepId).map((i) => ({ id: i.id, plannedOn: i.plannedOn ? dayFromDb(i.plannedOn) : null, done: i.doneAt !== null }));
-  const plan = planStepMove(steps, stepId, typeof input.to === 'string' ? input.to : '');
+  const plan = planStepMove(steps, stepId, typeof input.to === 'string' ? input.to : '', await projectCalendar(prisma, projectId));
   if (!plan.ok) return plan;
   const moved = plan.moves[0]!;
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
@@ -318,6 +447,76 @@ export async function moveDesignStep(projectId: string, stepId: string, input: {
   const label = stage.items.find((i) => i.id === stepId)?.label ?? 'The step';
   const later = plan.moves.length - 1;
   return { ok: true, message: `${label} moved ${Math.abs(plan.days)} day${Math.abs(plan.days) === 1 ? '' : 's'} ${plan.days > 0 ? 'later' : 'earlier'}${later ? `, with the ${later} open step${later === 1 ? '' : 's'} after it` : ''}. The client sees the new day and the reason, never your note.` };
+}
+
+/**
+ * Sets the design's final date (owner, 13 Nov 2026: "ek upar sirf final
+ * design date … if we put a date there, it should just take the date and
+ * calibrate everything as per that date"; the owner or the design head
+ * only). The open design steps spread from today (or the last step done,
+ * if later) to that day by their own days, in working days; the design's
+ * end is that day and every later stage, handover included, moves with it.
+ * Filed as rescheduled (never anyone's delay); each moved step keeps its
+ * first planned day, so the team sees planned and now side by side.
+ */
+export async function setDesignEnd(projectId: string, rawTo: unknown, now = new Date()): Promise<DesignResult> {
+  const check = await memberOnProject(projectId);
+  if (!check.ok) return check;
+  const { member } = check;
+  if (member.viewOnly || !mayApproveHold(member)) return { ok: false, error: 'Only the owner or the design head sets the final design date.' };
+  const today = istDay(now);
+  if (typeof rawTo !== 'string' || !isDay(rawTo)) return { ok: false, error: 'Pick the final design date.' };
+  if (rawTo < today) return { ok: false, error: 'The final design date cannot be before today.' };
+  if (await projectOnHold(prisma, projectId)) return { ok: false, error: 'This project is on hold. Take it off hold first.' };
+  const cal = await projectCalendar(prisma, projectId);
+  const to = onWorkingDay(rawTo, cal);
+  const rows = await prisma.homeProjectStage.findMany({
+    where: { projectId },
+    orderBy: { sortOrder: 'asc' },
+    select: { id: true, kind: true, name: true, plannedStart: true, plannedEnd: true, actualEnd: true, items: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }], select: { id: true, plannedOn: true, doneAt: true, inScope: true, gapDays: true } } },
+  });
+  const designRow = rows.find((r) => r.kind === 'DESIGN');
+  if (!designRow) return { ok: false, error: 'This project has no design stage.' };
+  if (designRow.actualEnd) return { ok: false, error: 'Design is done already.' };
+  const open = designRow.items.filter((i) => i.inScope && !i.doneAt);
+  if (open.length === 0) return { ok: false, error: 'Every design step is done already.' };
+  const lastDone = designRow.items.filter((i) => i.inScope && i.doneAt).map((i) => istDay(i.doneAt!)).sort().at(-1) ?? null;
+  const from = lastDone && lastDone > today ? lastDone : today;
+  if (to < from) return { ok: false, error: 'Pick a day after the last step done.' };
+  // Each open step's share of the time by its own days (a step with none shares the day before it).
+  const gaps = open.map((i, k) => (k === 0 ? Math.max(1, i.gapDays ?? 1) : Math.max(0, i.gapDays ?? 1)));
+  const days = linkedDays(gaps, from, workingDaysBetween(from, to, cal), cal).map((d) => (d > to ? to : d));
+  const stages: RuleStage[] = rows.map((s) => ({ id: s.id, kind: s.kind as StageKind, name: s.name, plannedStart: istDay(s.plannedStart), plannedEnd: istDay(s.plannedEnd), actualEnd: s.actualEnd ? istDay(s.actualEnd) : null }));
+  const design = stages.find((s) => s.id === designRow.id)!;
+  const moved = design.plannedEnd === to ? null : planMove(stages, { stageId: design.id, field: 'PLANNED_END', to, reason: 'OTHER', shiftLater: true }, cal);
+  if (moved && !moved.ok) return moved;
+  const plan = moved?.ok ? moved.plan : null;
+  const actor: ProjectActor = { type: 'STUDIO', id: member.userId };
+  const note = `Final design date set to ${to}.`;
+  await prisma.$transaction(async (tx) => {
+    for (const [k, i] of open.entries()) {
+      const day = days[k]!;
+      if (!i.plannedOn || dayFromDb(i.plannedOn) !== day) await tx.homeChecklistItem.update({ where: { id: i.id }, data: { plannedOn: dayToDb(day) } });
+    }
+    if (!plan) return;
+    for (const sMove of plan.stages) {
+      await tx.homeProjectStage.update({ where: { id: sMove.stageId }, data: { plannedStart: dayToDb(sMove.plannedStart), plannedEnd: dayToDb(sMove.plannedEnd) } });
+      const was = stages.find((x) => x.id === sMove.stageId)!;
+      if (was.kind !== 'DESIGN') await shiftStepsWithStage(tx, sMove.stageId, { start: was.plannedStart, end: was.plannedEnd }, { start: sMove.plannedStart, end: sMove.plannedEnd });
+    }
+    let leadId: string | null = null;
+    for (const r of plan.rows) {
+      const row = await tx.homeProjectDateChange.create({
+        data: { projectId, stageId: r.stageId, field: r.field, fromDate: dayToDb(r.from), toDate: dayToDb(r.to), reason: 'OTHER', note, byId: member.userId, at: now },
+        select: { id: true },
+      });
+      leadId ??= row.id;
+    }
+    await recordEvent(tx, { projectId, type: 'date.moved', actor, refId: leadId, payload: { stageId: plan.rows[0]!.stageId, field: plan.rows[0]!.field, days: plan.days, rows: plan.rows.length, reason: 'OTHER', customer: false, designEnd: true }, at: now });
+  });
+  const shift = plan ? daysBetween(design.plannedEnd, to) : 0;
+  const words = shift === 0 ? '' : ` Handover and the stages after design moved ${Math.abs(shift)} day${Math.abs(shift) === 1 ? '' : 's'} ${shift > 0 ? 'later' : 'earlier'}.`;
+  return { ok: true, message: `Design now ends ${to.slice(8)}/${to.slice(5, 7)}: the ${open.length} open step${open.length === 1 ? '' : 's'} are spread to fit.${words}` };
 }
 
 /** A step's who, file-needed and payment gate (owner, PM). */
@@ -354,10 +553,11 @@ async function designItems(projectId: string) {
 }
 
 /** The days, re-linked from a step on; inside the caller's transaction. */
-async function writeRechain(tx: Prisma.TransactionClient, items: readonly { id: string; plannedOn: Date | null; doneAt: Date | null; gapDays: number | null }[], from: number) {
+async function writeRechain(tx: Prisma.TransactionClient, items: readonly { id: string; plannedOn: Date | null; doneAt: Date | null; gapDays: number | null }[], from: number, cal: StudioCalendar) {
   const moves = rechainDays(
     items.map((i) => ({ id: i.id, plannedOn: i.plannedOn ? dayFromDb(i.plannedOn) : null, done: i.doneAt !== null, gapDays: i.gapDays })),
     from,
+    cal,
   );
   for (const m of moves) await tx.homeChecklistItem.update({ where: { id: m.id }, data: { plannedOn: dayToDb(m.to) } });
   return moves.length;
@@ -417,7 +617,7 @@ export async function moveDesignStepOrder(projectId: string, stepId: string, dir
   [order[at], order[to]] = [order[to]!, order[at]!];
   await prisma.$transaction(async (tx) => {
     for (const [k, i] of order.entries()) if (i.sortOrder !== k) await tx.homeChecklistItem.update({ where: { id: i.id }, data: { sortOrder: k } });
-    await writeRechain(tx, order, Math.min(at, to));
+    await writeRechain(tx, order, Math.min(at, to), await projectCalendar(tx, projectId));
     await recordEvent(tx, { projectId, type: 'design.step_reordered', actor: { type: 'STUDIO', id: check.member.userId }, refId: stepId, payload: { dir } });
   });
   return { ok: true, message: `${items[at]!.label} moved ${dir}.` };
@@ -440,6 +640,7 @@ export async function addDesignStepBelow(projectId: string, afterId: string, inp
   if (!stage || at < 0) return { ok: false, error: GONE };
   const after = items[at]!;
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
+  const cal = await projectCalendar(prisma, projectId);
   await prisma.$transaction(async (tx) => {
     for (const i of items.slice(at + 1)) await tx.homeChecklistItem.update({ where: { id: i.id }, data: { sortOrder: i.sortOrder + 1 } });
     const made = await tx.homeChecklistItem.create({
@@ -450,7 +651,8 @@ export async function addDesignStepBelow(projectId: string, afterId: string, inp
         sortOrder: after.sortOrder + 1,
         weightBp: 0,
         inScope: true,
-        plannedOn: after.plannedOn ? dayToDb(addDays(dayFromDb(after.plannedOn), days)) : null,
+        plannedOn: after.plannedOn ? dayToDb(onWorkingDay(shiftWorkingDays(dayFromDb(after.plannedOn), days, cal), cal)) : null,
+        firstPlannedOn: after.plannedOn ? dayToDb(onWorkingDay(shiftWorkingDays(dayFromDb(after.plannedOn), days, cal), cal)) : null,
         responsible: input.responsible as string,
         gapDays: days,
         effortMin: Math.round(hours * 60),
@@ -458,7 +660,7 @@ export async function addDesignStepBelow(projectId: string, afterId: string, inp
       select: { id: true, plannedOn: true, doneAt: true, gapDays: true },
     });
     const order = [...items.slice(0, at + 1), made, ...items.slice(at + 1)];
-    await writeRechain(tx, order, at + 2);
+    await writeRechain(tx, order, at + 2, cal);
     await writeEffortWeights(tx, stage.id);
     await recordEvent(tx, { projectId, type: 'step.added', actor, refId: made.id, payload: { after: after.id, days } });
   });
@@ -478,7 +680,8 @@ export async function applyDesignSteps(projectId: string, now = new Date()): Pro
     where: { id: projectId },
     select: {
       paymentPhases: true,
-      introduction: { select: { studio: { select: { designTemplate: true } }, brief: { select: { propertyType: true } } } },
+      category: true,
+      introduction: { select: { studio: { select: { designTemplate: true, workingDays: true, holidays: { select: { day: true } } } }, brief: { select: { propertyType: true } } } },
       stages: { where: { kind: 'DESIGN' }, take: 1, select: { id: true, plannedStart: true, plannedEnd: true, items: { select: { id: true, doneAt: true, responsible: true } } } },
     },
   });
@@ -486,7 +689,8 @@ export async function applyDesignSteps(projectId: string, now = new Date()): Pro
   if (!p || !stage) return { ok: false, error: 'This project has no design stage.' };
   const refusal = applyRefusal(stage.items);
   if (refusal) return { ok: false, error: refusal };
-  const steps = designStepsFor(stage.plannedStart, readDesignTemplate(p.introduction.studio.designTemplate), readSignedStages(p.paymentPhases) ?? [], bhkOf(p.introduction.brief.propertyType));
+  const cal = calendarOf({ workingDays: p.introduction.studio.workingDays, holidays: p.introduction.studio.holidays });
+  const steps = designStepsFor(stage.plannedStart, readDesignTemplate(p.introduction.studio.designTemplate), readSignedStages(p.paymentPhases) ?? [], bhkOf(p.introduction.brief.propertyType), null, cal, p.category);
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
   try {
     await prisma.$transaction(async (tx) => {
@@ -933,7 +1137,7 @@ export async function closeDesign(projectId: string, now = new Date()): Promise<
   if (!p) return { ok: false, error: 'That project is not one of yours.' };
   if (p.designClosedAt) return { ok: true, message: 'Design is closed already.' };
   if (!df) return { ok: false, error: 'Make the Design Final first.' };
-  if (df.status === 'DRAFT') return { ok: false, error: `Send ${df.number} to the client first (mark it sent), then close the design.` };
+  if (df.status === 'DRAFT') return { ok: false, error: `Press Generate PDF on ${df.number} first, then close the design.` };
   // design.close was checked on this project above; read the two quotations in the studio (a designer writes none).
   const cmp = await quotesToCompareInStudio(df.id, check.member.studioId);
   if (!cmp) return { ok: false, error: 'We could not read the two quotations to compare. Open the Design Final and try again.' };
@@ -951,19 +1155,31 @@ export async function closeDesign(projectId: string, now = new Date()): Promise<
   };
   const facts = await projectFacts(projectId);
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
+  /* The payment stages move to the Design Final's total (owner, 14 Nov 2026). */
+  const money = await prisma.homeProject.findUnique({ where: { id: projectId }, select: { paymentPhases: true, gstPctOfValue: true, gstPaise: true } });
+  const stages = readSignedStages(money?.paymentPhases);
+  /* GST on part of the project (owner, 21 Nov 2026) comes off, and goes back on the Design Final's value. */
+  const restaged = stages && money ? restageKeepingGst(stages, Number(money.gstPaise), money.gstPctOfValue, (base) => restageOnTotal(base, summary.designTotalPaise, summary.salesTotalPaise)) : null;
+  const newStages = restaged?.ok && restaged.changed ? restaged.stages : null;
   await prisma.$transaction(async (tx) => {
     await tx.homeProject.update({
       where: { id: projectId },
-      data: { designClosedAt: now, designFinalQuoteId: df.id, designChanges: summary as unknown as Prisma.InputJsonValue },
+      data: {
+        designClosedAt: now,
+        designFinalQuoteId: df.id,
+        designChanges: summary as unknown as Prisma.InputJsonValue,
+        ...(newStages && restaged?.ok ? { paymentPhases: newStages as unknown as Prisma.InputJsonValue, contractPaise: BigInt(restaged.totalPaise), gstPaise: BigInt(restaged.gstPaise) } : {}),
+      },
     });
-    await recordEvent(tx, { projectId, type: 'design.closed', actor, refId: df.id, payload: { lines: summary.lines.length } });
+    await recordEvent(tx, { projectId, type: 'design.closed', actor, refId: df.id, payload: { lines: summary.lines.length, ...(newStages ? { fromPaise: summary.salesTotalPaise, toPaise: summary.designTotalPaise } : {}) } });
     // The project lifecycle: design sign-off moves an older plan (no pre-execution steps) to execution. A plan with the
     // design process moves on its own ticks instead: design done, then pre-execution done (DESIGN-PROCESS-PLAN.md Decision 10).
     const pre = await tx.homeChecklistItem.count({ where: { stage: { projectId, kind: 'DESIGN' }, room: PRE_EXECUTION_GROUP } });
     if (pre === 0) await applyPhaseEvent(tx, projectId, { kind: 'design.signed_off' }, actor, now);
   });
   if (facts) tell(facts.introduction.brief.userId, facts.introduction.studio.tradeName, 'Your design is final. See what changed against your first quotation.');
-  return { ok: true, message: `Design signed off on ${df.number}. The client sees what changed against the sales final.` };
+  const moneyWords = newStages ? ` The payment stages now add up to the Design Final's ${formatINR(summary.designTotalPaise)}.` : restaged && !restaged.ok ? ` The payment stages were left as they were: ${restaged.error}` : '';
+  return { ok: true, message: `Design signed off on ${df.number}. The client sees what changed against the sales final.${moneyWords}` };
 }
 
 // ── The studio's design steps (Settings) ──────────────────────

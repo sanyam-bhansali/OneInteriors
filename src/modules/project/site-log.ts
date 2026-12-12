@@ -33,7 +33,7 @@ import { prisma } from '@/lib/prisma';
 import { notify } from '@/modules/notify/service';
 import { ACCESS_ERRORS, can, currentMember, memberOnProject, projectsVisibleTo, type StudioMemberRef } from '@/modules/studio/access';
 import { usesOffice } from '@/modules/studio/surfaces';
-import { firstName, homeLabel } from '@/modules/studio/workspace-view';
+import { clientName, firstName, homeLabel, placeLabel } from '@/modules/studio/workspace-view';
 import { langOfLocale } from '@/modules/i18n/studio';
 import { asSpeechLang, listen, type Heard, type SpeechLang, type TickItem } from '@/modules/speech';
 import { recordEvent } from './events';
@@ -288,6 +288,8 @@ async function writePost(
         date,
         kind,
         reason: input.kind === 'NOBODY' ? input.reason : null,
+        note: input.kind === 'NOBODY' ? input.note : null,
+        trades: input.trades.length ? (input.trades as unknown as Prisma.InputJsonValue) : undefined,
         voicePath: ctx.voice?.voicePath ?? null,
         transcript: ctx.voice?.transcript ?? null,
         transcriptLang: ctx.voice?.transcriptLang ?? null,
@@ -372,7 +374,10 @@ export interface SiteToday {
 
 export interface SiteCard {
   id: string;
+  /** The client's full name (the home's label when there is none). */
   home: string;
+  /** The home's label under the name; null when the title already is it or nothing is known. */
+  place: string | null;
   customerFirst: string;
   stage: string | null;
   /** Day n of the project, of m planned. */
@@ -384,15 +389,19 @@ export interface SiteCard {
   openSnags: number;
 }
 
+/** A test project's client name: the word "test" on its own ("Ankita (Test)", "Test client"), not inside a word ("Contest"). */
+export const isTestName = (name: string): boolean => /\btest\b/i.test(name);
+
 /** The signed-in member's sites, for "My sites today". Only the ones they may post to. */
-export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[]; studio: string | null } | null> {
+export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean } = {}): Promise<{ cards: SiteCard[]; studio: string | null } | null> {
   const member = await currentMember();
   if (!member) return null;
   const today = istDay(now);
   const [studio, projects] = await Promise.all([
     prisma.studio.findUnique({ where: { id: member.studioId }, select: { tradeName: true, workingDays: true, holidays: { where: { day: dayToDb(today) }, select: { day: true } } } }),
     prisma.homeProject.findMany({
-      where: { ...projectsVisibleTo(member), cancelledAt: null },
+      /* Site mode, and a site supervisor anywhere, sees only projects in execution or snags (owner, 5 Dec 2026). */
+      where: { ...projectsVisibleTo(member), cancelledAt: null, ...(opts.siteMode || member.role === 'SUPERVISOR' ? { phase: { in: ['EXECUTION', 'SNAGS'] as ('EXECUTION' | 'SNAGS')[] } } : {}) },
       orderBy: { startOn: 'desc' },
       select: {
         id: true,
@@ -418,7 +427,8 @@ export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[
     const day = Math.max(1, Math.floor((now.getTime() - p.startOn.getTime()) / 86_400_000) + 1);
     return {
       id: p.id,
-      home: homeLabel(p.introduction.brief),
+      home: clientName(p.introduction.brief) ?? homeLabel(p.introduction.brief),
+      place: clientName(p.introduction.brief) ? placeLabel(p.introduction.brief) : null,
       customerFirst: customerFirst(p.introduction.brief),
       stage: current?.name ?? null,
       day,
@@ -436,7 +446,8 @@ export async function mySitesToday(now = new Date()): Promise<{ cards: SiteCard[
       openSnags: p.snags.length,
     };
   });
-  return { cards, studio: studio?.tradeName ?? null };
+  /* Test projects (a client named "… (Test)") stay out of site mode (owner, 5 Dec 2026). */
+  return { cards: opts.siteMode ? cards.filter((c) => !isTestName(c.home)) : cards, studio: studio?.tradeName ?? null };
 }
 
 export interface PostStep {
@@ -506,7 +517,7 @@ export async function postContext(projectId: string, now = new Date()): Promise<
     ok: true,
     context: {
       projectId,
-      home: homeLabel(p.introduction.brief),
+      home: clientName(p.introduction.brief) ?? homeLabel(p.introduction.brief),
       customerFirst: customerFirst(p.introduction.brief),
       customerLang: customerLang(p.introduction.brief),
       stage: stage ? { name: stage.name } : null,

@@ -72,6 +72,9 @@ export interface ProjectsOverview {
 }
 
 /** The Projects page: every customer project this member may read, and what needs them today. Null when not a studio member. */
+/** A project on hold shows as on hold, never late (owner, 12 Nov 2026). */
+const withHold = (onHold: boolean, row: WorkspaceRow): WorkspaceRow => (onHold ? { ...row, onHold: true, lateDays: 0, customerLateDays: 0 } : row);
+
 export async function studioProjects(now = new Date()): Promise<ProjectsOverview | null> {
   const member = await currentMember();
   if (!member) return null;
@@ -91,21 +94,25 @@ export async function studioProjects(now = new Date()): Promise<ProjectsOverview
       introduction: { select: { source: true, brief: BRIEF_SELECT, studio: CALENDAR_SELECT } },
       stages: STAGE_SELECT,
       dateChanges: DATE_CHANGES_SELECT,
+      executionPlannedAt: true,
       updates: { orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true } },
       /* Phase 2: the latest post from site mode counts as today's update too. */
       siteLogs: { orderBy: { postedAt: 'desc' }, take: 1, select: { postedAt: true } },
       snags: { where: { status: 'OPEN' }, select: { title: true, room: true, status: true, fixBy: true } },
       decisions: { where: { chosenIndex: null }, orderBy: { dueOn: 'asc' }, select: { title: true, dueOn: true, chosenIndex: true } },
+      /* On hold (owner, 12 Nov 2026): not late while it is on. */
+      holds: { where: { status: 'ON' }, take: 1, select: { id: true } },
     },
   });
   const rows = sortRows(
     projects.map((p) => {
       const b = p.introduction.brief;
-      return workspaceRow(
+      return withHold((p.holds?.length ?? 0) > 0, workspaceRow(
         {
           id: p.id,
           home: homeLabel(b),
           customer: firstName(customerName(b)),
+          clientName: customerName(b),
           startOn: p.startOn,
           totalDays: p.totalDays,
           doneStages: p.doneStages,
@@ -119,10 +126,11 @@ export async function studioProjects(now = new Date()): Promise<ProjectsOverview
           decisions: p.decisions,
           planStages: p.stages,
           dateChanges: p.dateChanges,
+          executionPlannedAt: p.executionPlannedAt,
           calendar: p.introduction.studio,
         },
         now,
-      );
+      ));
     }),
   );
   return {
@@ -205,6 +213,7 @@ export async function projectWorkspace(projectId: string, now = new Date()): Pro
       teamNotes: true,
       introduction: { select: { source: true, brief: BRIEF_SELECT, studio: CALENDAR_SELECT } },
       dateChanges: DATE_CHANGES_SELECT,
+      executionPlannedAt: true,
       stages: {
         orderBy: { sortOrder: 'asc' },
         select: {
@@ -242,6 +251,7 @@ export async function projectWorkspace(projectId: string, now = new Date()): Pro
       id: p.id,
       home: homeLabel(b),
       customer: firstName(name),
+      clientName: name,
       startOn: p.startOn,
       totalDays: p.totalDays,
       doneStages: p.doneStages,
@@ -255,6 +265,7 @@ export async function projectWorkspace(projectId: string, now = new Date()): Pro
       decisions: p.decisions,
       planStages: p.stages,
       dateChanges: p.dateChanges,
+          executionPlannedAt: p.executionPlannedAt,
       calendar: p.introduction.studio,
     },
     now,

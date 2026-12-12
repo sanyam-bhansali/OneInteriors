@@ -17,10 +17,10 @@ import { prisma } from '@/lib/prisma';
 import { fromDb, toDb } from '@/lib/money';
 import { clientById, type ClientRow } from '@/modules/studio-practice/clients';
 import { record } from '@/modules/studio-practice/events';
-import { normalisePhone } from '@/modules/studio-practice/csv';
+import { leadPhone } from '@/modules/studio-practice/capture-fields';
 import { SOURCE_LABELS, type ClientSourceName } from '@/modules/studio-practice/vocabulary';
 import { actingMember, leadInScope, mayOnLead, myLeadScope, type LeadScope } from '@/modules/studio/lead-scope';
-import { can, hasSalesRole } from '@/modules/studio/roles';
+import { can, hasSalesRole, refusalFor } from '@/modules/studio/roles';
 import { assignableTo, reachOf } from '@/modules/studio/sales-access';
 import { applyConfiguration, createQuote } from '@/modules/studio-quote/quotes';
 import { openQuoteRequest } from '@/modules/studio-quote/quote-request-store';
@@ -31,6 +31,8 @@ import { leadFileExists, leadUploadTicket, removeLeadFiles, signedLeadFileLinks 
 import {
   budgetText,
   checkLeadFile,
+  clipLine,
+  planNote,
   cleanFileName,
   editSummary,
   meetingLabel,
@@ -42,6 +44,7 @@ import {
 } from './lead-rules';
 import { revisionLabel } from './revision-rules';
 import { bookingForLead, type LeadBooking } from './booking';
+import { storageRoom } from '@/modules/studio/plan-usage';
 
 export type LeadResult = { ok: true } | { ok: false; error: string };
 
@@ -54,7 +57,7 @@ async function leadFor(clientId: string, action: 'lead.read' | 'lead.edit' | 'qu
   if (!scope) return { error: 'Sign in as your studio first.' };
   const lead = await leadInScope(scope, String(clientId ?? ''));
   if (!lead) return { error: NOT_YOURS };
-  if (!mayOnLead(scope, action, lead)) return { error: NOT_ROLE };
+  if (!mayOnLead(scope, action, lead)) return { error: refusalFor(scope, NOT_ROLE) };
   return { scope, lead };
 }
 
@@ -71,6 +74,8 @@ export interface LeadFileView {
   createdAt: Date;
   /** "Read rooms" was pressed and found this many rooms. */
   roomsRead: number | null;
+  /** The specific requirement typed with a floor plan. */
+  note: string | null;
 }
 
 export interface LeadQuoteView {
@@ -124,7 +129,7 @@ export async function leadPage(clientId: string): Promise<LeadPage | null> {
       where: { studioId, clientId: client.id },
       orderBy: { createdAt: 'desc' },
       take: 50,
-      select: { id: true, kind: true, name: true, bytes: true, contentType: true, storagePath: true, uploadedByName: true, createdAt: true, reading: true },
+      select: { id: true, kind: true, name: true, bytes: true, contentType: true, storagePath: true, uploadedByName: true, createdAt: true, reading: true, note: true },
     }),
     prisma.studioQuote.findMany({
       where: { ...scope.quotes, studioId, clientId: client.id },
@@ -165,6 +170,7 @@ export async function leadPage(clientId: string): Promise<LeadPage | null> {
       uploadedByName: f.uploadedByName,
       createdAt: f.createdAt,
       roomsRead: reading && Array.isArray(reading.rooms) ? reading.rooms.length : null,
+      note: f.note,
     };
   });
 
@@ -247,6 +253,7 @@ export interface EditLeadInput {
   phone: unknown;
   email: unknown;
   society: unknown;
+  address?: unknown;
   config: unknown;
   budget: unknown;
   /** One of ours ("FACEBOOK"), or "own:<id>" for the studio's own name. */
@@ -268,8 +275,8 @@ export async function editLeadDetails(input: EditLeadInput): Promise<EditResult>
   const name = text(input.name, 120);
   if (!name || name.length < 2) return { ok: false, error: 'Who is it? A name, please.' };
   const rawPhone = text(input.phone, 30);
-  const phone = rawPhone ? normalisePhone(rawPhone) : null;
-  if (rawPhone && !phone) return { ok: false, error: 'That phone number does not look right. Ten digits, please.' };
+  const phone = rawPhone ? leadPhone(rawPhone) : null;
+  if (rawPhone && !phone) return { ok: false, error: 'That phone number does not look right. Ten digits, or + and the country code for a number abroad.' };
   const email = text(input.email, 160)?.toLowerCase() ?? null;
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { ok: false, error: 'That email address does not look right.' };
   const budget = parseBudget(input.budget);
@@ -288,7 +295,7 @@ export async function editLeadDetails(input: EditLeadInput): Promise<EditResult>
 
   const before = await prisma.studioClient.findFirst({
     where: { ...scope.leads, id: found.lead.id, studioId, deletedAt: null },
-    select: { name: true, phone: true, email: true, society: true, config: true, budgetPaise: true, source: true, leadSourceId: true },
+    select: { name: true, phone: true, email: true, society: true, address: true, config: true, budgetPaise: true, source: true, leadSourceId: true },
   });
   if (!before) return { ok: false, error: NOT_YOURS };
   // A lead One Interiors introduced keeps that source; nobody can mark their own as ours.
@@ -313,6 +320,8 @@ export async function editLeadDetails(input: EditLeadInput): Promise<EditResult>
     phone: phoneDigits,
     email,
     society: text(input.society, 120),
+    /* Left as it is when the form did not send it. */
+    address: input.address === undefined ? before.address : text(input.address, 300),
     config: text(input.config, 20),
     budgetPaise: budget.paise === null ? null : toDb(budget.paise),
     source,
@@ -373,6 +382,9 @@ export async function leadFileTicket(clientId: string, contentType: unknown, byt
   if ('error' in found) return { ok: false, error: found.error };
   const check = checkLeadFile(contentType, bytes);
   if (!check.ok) return check;
+  /* Free's file storage (owner, 24 Nov 2026; studio/plan-usage.ts): checked before the upload, so nothing is sent for nothing. */
+  const room = await storageRoom(found.scope.studioId, Number(bytes));
+  if (!room.ok) return room;
   return leadUploadTicket(found.scope.studioId, found.lead.id, check.ext);
 }
 
@@ -386,6 +398,8 @@ export async function attachLeadFile(input: {
   kind: unknown;
   /** Quotation requests: false from the First quote page, where the person adding the plan is building the quotation now. */
   quoteRequest?: boolean;
+  /** A specific requirement typed with a floor plan (owner, 19 Nov 2026). Optional. */
+  note?: unknown;
 }): Promise<LeadResult> {
   const found = await leadFor(input.clientId, 'lead.edit');
   if ('error' in found) return { ok: false, error: found.error };
@@ -396,6 +410,7 @@ export async function attachLeadFile(input: {
   if (!(await leadFileExists(input.path))) return { ok: false, error: 'The file did not finish uploading. Try again.' };
   const kind = input.kind === 'FLOOR_PLAN' ? 'FLOOR_PLAN' : 'OTHER';
   const name = cleanFileName(input.name);
+  const note = kind === 'FLOOR_PLAN' ? planNote(input.note) : null;
   const by = await actingMember();
   const created = await prisma.studioClientFile.create({
     select: { id: true },
@@ -409,18 +424,19 @@ export async function attachLeadFile(input: {
       bytes: input.bytes as number,
       uploadedById: by?.id ?? null,
       uploadedByName: by?.name ?? null,
+      note,
     },
   });
-  await record({ studioId, clientId: found.lead.id, kind: 'FILE', summary: kind === 'FLOOR_PLAN' ? `Floor plan attached: ${name}` : `File attached: ${name}` });
+  await record({ studioId, clientId: found.lead.id, kind: 'FILE', summary: kind === 'FLOOR_PLAN' ? `Floor plan attached: ${name}${note ? `. Note: ${clipLine(note)}` : ''}` : `File attached: ${name}` });
   /* Quotation requests (owner, 22 Oct 2026; docs/studio-os/QUOTE-REQUESTS.md):
      a floor plan makes the lead's request (or joins the open one), handed to
      whoever builds quotations next in turn. Never fails the attach. */
-  if (kind === 'FLOOR_PLAN' && input.quoteRequest !== false) await requestForPlan(studioId, found.lead.id, created.id, by);
+  if (kind === 'FLOOR_PLAN' && input.quoteRequest !== false) await requestForPlan(studioId, found.lead.id, created.id, by, note);
   return { ok: true };
 }
 
 /** A floor plan's quotation request, unless this lead should not get one by itself (quote-request-rules.ts `autoRequestSkip`). */
-async function requestForPlan(studioId: string, clientId: string, fileId: string, by: { id: string; name: string } | null): Promise<void> {
+async function requestForPlan(studioId: string, clientId: string, fileId: string, by: { id: string; name: string } | null, note: string | null): Promise<void> {
   try {
     const lead = await prisma.studioClient.findFirst({
       where: { id: clientId, studioId },
@@ -429,7 +445,7 @@ async function requestForPlan(studioId: string, clientId: string, fileId: string
     if (!lead) return;
     const skip = autoRequestSkip({ fromOneInteriors: lead.introductionId !== null || lead.source === 'ONE_INTERIORS', booked: lead.bookedAt !== null, sentQuotes: lead._count.quotes });
     if (skip) return;
-    await openQuoteRequest({ studioId, clientId, reason: 'FLOOR_PLAN', by, fileId });
+    await openQuoteRequest({ studioId, clientId, reason: 'FLOOR_PLAN', by, fileId, note });
   } catch (error) {
     console.error('[leads] quotation request failed', error instanceof Error ? error.name : 'unknown');
   }
@@ -445,7 +461,7 @@ export async function removeLeadFile(fileId: string): Promise<LeadResult> {
     select: { id: true, name: true, storagePath: true, clientId: true, client: { select: { assignedToId: true } } },
   });
   if (!file) return { ok: false, error: 'That file is not on one of your leads.' };
-  if (!mayOnLead(scope, 'lead.edit', file.client)) return { ok: false, error: NOT_ROLE };
+  if (!mayOnLead(scope, 'lead.edit', file.client)) return { ok: false, error: refusalFor(scope, NOT_ROLE) };
   await removeLeadFiles([file.storagePath]);
   await prisma.studioClientFile.deleteMany({ where: { id: file.id, studioId } });
   await record({ studioId, clientId: file.clientId, kind: 'FILE', summary: `File removed: ${file.name}` });

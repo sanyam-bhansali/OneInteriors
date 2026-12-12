@@ -37,6 +37,47 @@ export const NOBODY_REASONS: readonly NobodyReasonName[] = [
   'OTHER',
 ];
 
+/**
+ * The trades a supervisor counts under "Who is on site?" (owner, 5 Dec 2026:
+ * "carpenter, painter etc and a checkbox and number ... present", with an
+ * alert when one is short). Stored on the day's log as `trades`.
+ */
+export const TRADES = ['CARPENTER', 'PAINTER', 'ELECTRICIAN', 'PLUMBER', 'POP', 'TILER', 'MASON', 'FABRICATOR', 'HELPER'] as const;
+export type TradeName = (typeof TRADES)[number];
+export const isTrade = (v: unknown): v is TradeName => typeof v === 'string' && (TRADES as readonly string[]).includes(v);
+export const TRADE_WORDS: Record<TradeName, { en: string; hi: string; mr: string }> = {
+  CARPENTER: { en: 'Carpenter', hi: 'कारपेंटर', mr: 'सुतार' },
+  PAINTER: { en: 'Painter', hi: 'पेंटर', mr: 'पेंटर' },
+  ELECTRICIAN: { en: 'Electrician', hi: 'इलेक्ट्रीशियन', mr: 'इलेक्ट्रिशियन' },
+  PLUMBER: { en: 'Plumber', hi: 'प्लंबर', mr: 'प्लंबर' },
+  POP: { en: 'POP / false ceiling', hi: 'पीओपी / फॉल्स सीलिंग', mr: 'पीओपी / फॉल्स सीलिंग' },
+  TILER: { en: 'Tiler', hi: 'टाइल वाला', mr: 'टाइल कारागीर' },
+  MASON: { en: 'Mason (civil)', hi: 'मिस्त्री (सिविल)', mr: 'गवंडी (सिव्हिल)' },
+  FABRICATOR: { en: 'Fabricator', hi: 'फैब्रिकेटर', mr: 'फॅब्रिकेटर' },
+  HELPER: { en: 'Helper', hi: 'हेल्पर', mr: 'मदतनीस' },
+};
+/** Most of one trade a post may say were on site. */
+export const TRADE_MAX = 50;
+export interface TradeCount {
+  trade: TradeName;
+  count: number;
+}
+/** The trades on a post, checked: known trades, once each, 0 to 50 people (0 = none came today, owner 6 Dec 2026). */
+export function readTrades(raw: unknown): TradeCount[] {
+  const out: TradeCount[] = [];
+  for (const t of Array.isArray(raw) ? raw.slice(0, TRADES.length) : []) {
+    const r = t && typeof t === 'object' ? (t as Record<string, unknown>) : null;
+    if (!r || !isTrade(r.trade) || out.some((x) => x.trade === r.trade)) continue;
+    const n = typeof r.count === 'number' && Number.isInteger(r.count) ? r.count : -1;
+    if (n < 0 || n > TRADE_MAX) continue;
+    out.push({ trade: r.trade, count: n });
+  }
+  return out;
+}
+
+/** Longest note on a nobody-on-site day ("Other"). */
+export const NOBODY_NOTE_MAX = 500;
+
 /** Whether a nobody-on-site day with this reason counts in the studio's delay. */
 export function countsAgainstStudio(reason: NobodyReasonName): boolean {
   return reason !== 'WAITING_CUSTOMER_DECISION' && reason !== 'CUSTOMER_ASKED';
@@ -114,6 +155,10 @@ export interface PostInput {
   kind: 'UPDATE' | 'NOBODY';
   postedAt: Date;
   reason: NobodyReasonName | null;
+  /** Nobody on site for "Other": what happened (owner, 5 Dec 2026). */
+  note: string | null;
+  /** Who was on site, by trade. */
+  trades: TradeCount[];
   photos: PhotoInput[];
   /** "Say something else": the note not about any one photo. */
   voice: SpokenInput | null;
@@ -121,7 +166,7 @@ export interface PostInput {
   ticks: TickInput[];
 }
 
-export type ParseError = 'invalid' | 'too_old' | 'in_future' | 'empty' | 'bad_path' | 'no_reason' | 'tick_photo';
+export type ParseError = 'invalid' | 'too_old' | 'in_future' | 'empty' | 'bad_path' | 'no_reason' | 'no_note' | 'tick_photo';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const REF_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -186,7 +231,9 @@ export function parsePost(raw: unknown, now: Date, opts: { unstored?: boolean } 
 
   if (kind === 'NOBODY') {
     if (!isNobodyReason(o.reason)) return { ok: false, error: 'no_reason' };
-    return { ok: true, input: { projectId, clientRef, kind, postedAt, reason: o.reason, photos: [], voice: null, crew: [], ticks: [] } };
+    const note = typeof o.note === 'string' ? o.note.replace(/\s+/g, ' ').trim().slice(0, NOBODY_NOTE_MAX) || null : null;
+    if (o.reason === 'OTHER' && !note) return { ok: false, error: 'no_note' };
+    return { ok: true, input: { projectId, clientRef, kind, postedAt, reason: o.reason, note, trades: [], photos: [], voice: null, crew: [], ticks: [] } };
   }
 
   const photos: PhotoInput[] = [];
@@ -249,7 +296,7 @@ export function parsePost(raw: unknown, now: Date, opts: { unstored?: boolean } 
   }
 
   if (photos.length === 0 && !voice && ticks.length === 0) return { ok: false, error: 'empty' };
-  return { ok: true, input: { projectId, clientRef, kind, postedAt, reason: null, photos, voice, crew, ticks } };
+  return { ok: true, input: { projectId, clientRef, kind, postedAt, reason: null, note: null, trades: readTrades(o.trades), photos, voice, crew, ticks } };
 }
 
 /** The IST day a post is for. */

@@ -3,7 +3,7 @@ import { parseRange, rangeBounds, rangeLabel, rangeToString, istDayStart } from 
 import { cursorOf, describeFilters, leadFiltersToQuery, leadsHref, parseCursor, parseLeadFilters, parseSort } from '@/modules/studio-sales/lead-filters';
 import { keysetWhere, leadWhere, orderByFor, scopedLeadWhere, type ScopeLike } from '@/modules/studio-sales/lead-where';
 import { bulkActionsFor, bulkFence, chunks, mayBulk, readLimit, splitEvenly, splitSentence } from '@/modules/studio-sales/bulk-rules';
-import { mayAssignTaskTo, mayChangeTask, readTask, seesAllTasks, tasksVisibleTo } from '@/modules/studio-sales/task-rules';
+import { defaultTaskAssignee, mayAssignTaskTo, mayChangeTask, readTask, seesAllTasks, tasksVisibleTo } from '@/modules/studio-sales/task-rules';
 import { buildCalendarItems, calendarWindow, followupAt, itemsByDay, shiftDay, timeLabel, windowTitle } from '@/modules/studio-sales/calendar-rules';
 import { conversion, newLeadKpis, nowKpis, personColumns, rangeKpis } from '@/modules/studio-sales/dashboard-rules';
 import { buildToday, type TodayLead } from '@/modules/studio-sales/today-rules';
@@ -93,7 +93,17 @@ describe('lead filters in the URL', () => {
     const w = leadWhere({ q: '98765' }, NOW) as { AND: { OR: unknown[] }[] };
     expect(w.AND[0]!.OR).toContainEqual({ phone: { contains: '98765' } });
     const n = leadWhere({ q: 'ab' }, NOW) as { AND: { OR: unknown[] }[] };
-    expect(n.AND[0]!.OR).toHaveLength(3);
+    expect(n.AND[0]!.OR).toContainEqual({ name: { contains: 'ab', mode: 'insensitive' } });
+    expect(n.AND[0]!.OR).toContainEqual({ societyRecord: { name: { contains: 'ab', mode: 'insensitive' } } });
+  });
+
+  it('search: every word somewhere, a spaced or +91 number as one phone (owner, 3 Dec 2026)', () => {
+    const two = leadWhere({ q: 'Asha  Baner,' }, NOW) as { AND: { OR: unknown[] }[] };
+    expect(two.AND).toHaveLength(2);
+    expect(two.AND[1]!.OR).toContainEqual({ locality: { contains: 'Baner', mode: 'insensitive' } });
+    const ph = leadWhere({ q: '+91 98765-43210' }, NOW) as { AND: { OR: unknown[] }[] };
+    expect(ph.AND).toHaveLength(1);
+    expect(ph.AND[0]!.OR).toContainEqual({ phone: { contains: '9876543210' } });
   });
 
   it('quotation, sales final and booking ranges reach through the quotes', () => {
@@ -166,7 +176,7 @@ describe('pages by keyset', () => {
 
   it('describes filters as chips', () => {
     const chips = describeFilters({ source: ['FACEBOOK'], due: ['missed'], owner: 'm1', added: 'today' }, { member: () => 'Asha' }).map((c) => c.label);
-    expect(chips).toEqual(['Facebook', "Asha's", 'Missed follow-up', 'Added: Today']);
+    expect(chips).toEqual(['Meta (Facebook)', "Asha's", 'Missed follow-up', 'Added: Today']);
   });
 });
 
@@ -239,7 +249,8 @@ describe('tasks', () => {
   });
 
   it('a task needs words and a day; no time means 10 am India', () => {
-    expect(readTask({ title: ' Send   kitchen ', day: '2026-10-13', time: '' })).toEqual({ ok: true, title: 'Send kitchen', dueAt: new Date('2026-10-13T04:30:00.000Z') });
+    /* No time: the end of that day, 23:59 IST (owner, 19 Nov 2026; was 10 am, so it was late at once). */
+    expect(readTask({ title: ' Send   kitchen ', day: '2026-10-13', time: '' })).toEqual({ ok: true, title: 'Send kitchen', dueAt: new Date('2026-10-13T18:29:00.000Z') });
     expect(readTask({ title: 'Call', day: '2026-10-13', time: '17:30' })).toMatchObject({ ok: true, dueAt: new Date('2026-10-13T12:00:00.000Z') });
     expect(readTask({ title: 'x', day: '2026-10-13', time: '' }).ok).toBe(false);
     expect(readTask({ title: 'Call', day: '13/10/2026', time: '' }).ok).toBe(false);
@@ -402,7 +413,7 @@ describe('screens a salesperson opens (leads at scale)', () => {
     for (const p of ['/studio/dashboard', '/studio/calendar', '/studio/clients/pool']) expect(mayOpen(s, p), p).toBe(true);
     expect(mayOpen(s, '/studio/calendar/appointments')).toBe(false);
     expect(mayOpen({ role: 'SUPERVISOR', status: 'ACTIVE' }, '/studio/dashboard')).toBe(false);
-    expect(mayOpen({ role: 'PM', status: 'ACTIVE' }, '/studio/dashboard')).toBe(true);
+    expect(mayOpen({ role: 'PM', status: 'ACTIVE' }, '/studio/dashboard')).toBe(false); // projects, documents, calendar (8 Dec 2026)
   });
 });
 
@@ -442,5 +453,13 @@ describe('a big import goes in pieces', () => {
     expect(pieces.length).toBeGreaterThan(1);
     expect(pieces.every((p) => p.length <= 3000)).toBe(true);
     expect(pieces.flatMap((p) => parseCsv(p).slice(1))).toEqual(rows.slice(1));
+  });
+});
+
+describe('who a new task goes to (owner, 19 Nov 2026)', () => {
+  it('the person picked first', () => expect(defaultTaskAssignee({ asked: 'asha', meId: 'head', leadOwnerId: 'rep' })).toBe('asha'));
+  it('else the lead owner: a head’s task on a rep’s lead goes to the rep', () => expect(defaultTaskAssignee({ asked: null, meId: 'head', leadOwnerId: 'rep' })).toBe('rep'));
+  it('else the writer (no lead, or nobody has the lead)', () => {
+    expect(defaultTaskAssignee({ asked: null, meId: 'head', leadOwnerId: null })).toBe('head');
   });
 });

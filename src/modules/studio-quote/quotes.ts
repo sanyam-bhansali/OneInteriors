@@ -36,15 +36,20 @@ import { planUseFrom } from '@/modules/brief/mapping';
 import type { PlanRoomSize } from '@/modules/brief/types';
 import { readPhases, type PaymentPhase } from '@/modules/studio/payment-phases';
 import type { ComparableLine } from './revision';
-import { actingMember, leadForQuote, mayOnLead, myLeadScope, type LeadScope } from '@/modules/studio/lead-scope';
+import { actingMember, leadForQuote, mayOnLead, myLeadScope, refusalForMe, type LeadScope } from '@/modules/studio/lead-scope';
 import { completeRequestForQuote, linkDraftToRequest } from './quote-request-store';
-import { can } from '@/modules/studio/roles';
+import { can, DIRECTOR_CHANGE_REFUSED, isDirector, quoteReadOnly, refusalFor } from '@/modules/studio/roles';
 import { record as recordLeadEvent } from '@/modules/studio-practice/events';
-import { issueRevision } from '@/modules/studio-sales/revisions';
+import { issueRevision, sendRefusalFor } from '@/modules/studio-sales/revisions';
 import { quoteWriteRefusal } from './write-rules';
 import { cleanNote } from './line-note';
 import { readRevisionLines, readRevisionTerms, type RevisionLine, type RevisionTerms } from '@/modules/studio-sales/revision-rules';
 import { currentMember } from '@/modules/studio/access';
+import { asQuoteCategory, categoryRefusal, CATEGORY_ERRORS } from './category-rules';
+import { readSignedStages } from '@/modules/portal/payments';
+import { restageOnTotal } from '@/modules/studio-design/restage';
+import { restageKeepingGst } from '@/modules/project/project-gst';
+import { phoneSearchDigits } from '@/modules/studio/phone-search';
 
 export type QuoteStatusName = 'DRAFT' | 'ISSUED' | 'ACCEPTED' | 'DECLINED';
 export type QuoteStageName = 'SALES' | 'DESIGN';
@@ -76,6 +81,8 @@ export interface QuoteLineRow {
   amountPaise: Paise;
   /** A note for the client, printed under the line's details (15 Oct 2026). */
   note: string | null;
+  /** A decor element, tagged by hand in the design quotation (owner, 12 Dec 2026). */
+  decor: boolean;
   sortOrder: number;
 }
 
@@ -111,12 +118,16 @@ export interface QuoteRow {
   phases: PaymentPhase[] | null;
   /** The Sales Final this Design Final was made from. */
   basedOnId: string | null;
+  /** Additional scope (owner, 12 Nov 2026): the project it adds to; sent from that project, never marked as a design final. */
+  scopeForProjectId: string | null;
   /** Essential, Premium or Luxe (DESIGN-PROCESS-PLAN.md §4.3); null when not set. */
   category: 'ESSENTIAL' | 'PREMIUM' | 'LUXURY' | null;
   /** The client's floor plan rooms, when their brief came with a read plan. */
   planRooms: PlanRoomSize[];
   welcomeNote: string | null;
   terms: string | null;
+  /** General notes for the customer, printed below the payment stages (owner, 12 Dec 2026). */
+  customerNotes: string | null;
   issuedOn: Date | null;
   updatedAt: Date;
   /** "hauspire:<row id>" when brought in from the Hauspire quotation app (22 Oct 2026), else null. */
@@ -151,7 +162,7 @@ export async function myQuotes(search?: string): Promise<QuoteSummary[]> {
   if (!studioId) return [];
 
   const q = search?.trim().slice(0, 80);
-  const digits = q?.replace(/\D/g, '') ?? '';
+  const digits = q ? phoneSearchDigits(q) : null;
   try {
     const rows = await prisma.studioQuote.findMany({
       where: {
@@ -163,13 +174,14 @@ export async function myQuotes(search?: string): Promise<QuoteSummary[]> {
                 { clientName: { contains: q, mode: 'insensitive' as const } },
                 { number: { contains: q, mode: 'insensitive' as const } },
                 { society: { contains: q, mode: 'insensitive' as const } },
-                ...(digits.length >= 4 ? [{ clientPhone: { contains: digits } }] : []),
+                ...(digits ? [{ clientPhone: { contains: digits } }] : []),
               ],
             }
           : {}),
       },
       orderBy: { updatedAt: 'desc' },
-      include: { lines: true },
+      /* Only what the total needs (`toLineInput`), not whole lines (speed, owner 24 Nov 2026): up to 500 quotations of dozens of lines each. */
+      include: { lines: { select: { code: true, unit: true, ratePaise: true, widthMm: true, heightMm: true, qtyMilli: true, amountPaise: true } } },
       take: 500,
     });
 
@@ -282,11 +294,13 @@ async function loadQuote(id: string, studioId: string, scope: Prisma.StudioQuote
       quoteDate: row.quoteDate ?? row.createdAt,
       phases: quotePhases(row.phases, row.studio.paymentPhases),
       basedOnId: row.basedOnId,
+      scopeForProjectId: row.scopeForProjectId,
       category: row.category,
       clientId: row.clientId,
       planRooms,
       welcomeNote: row.welcomeNote,
       terms: row.terms,
+      customerNotes: row.customerNotes,
       issuedOn: row.issuedOn,
       updatedAt: row.updatedAt,
       importedFrom: row.importedFrom,
@@ -303,6 +317,7 @@ async function loadQuote(id: string, studioId: string, scope: Prisma.StudioQuote
         ratePaise: fromDb(l.ratePaise),
         amountPaise: fromDb(l.amountPaise),
         note: l.note,
+        decor: l.decor,
         sortOrder: l.sortOrder,
       })),
     };
@@ -410,6 +425,17 @@ export interface NewQuoteInput {
    * a quotation with no lead is not theirs to see.
    */
   clientId?: string;
+  /**
+   * Essential, Premium or Luxe (owner, 13 Nov 2026: "If it is not there, you
+   * cannot make a quotation"). New quotation asks for it and refuses without
+   * it; drafts made for the team (from a floor plan, a quotation request)
+   * may start without one and cannot be sent until it is picked.
+   */
+  category?: unknown;
+  /** Refuse when `category` is missing (New quotation, filled in by a person). */
+  categoryRequired?: boolean;
+  /** The floor plan's automatic draft (from-plan.ts), the one quotation a sales rep's lead gets without them making it. Never from a form. */
+  fromPlan?: boolean;
 }
 
 /**
@@ -417,14 +443,25 @@ export interface NewQuoteInput {
  * owner and PM, the studio's; a salesperson, only those of leads assigned
  * to them. `where` goes into every quotation query here, beside `studioId`.
  */
-async function quoteScope(): Promise<{ studioId: string; where: Prisma.StudioQuoteWhereInput; write: Prisma.StudioQuoteWhereInput; lead: LeadScope | null } | null> {
+export async function quoteScope(): Promise<{ studioId: string; where: Prisma.StudioQuoteWhereInput; write: Prisma.StudioQuoteWhereInput; lead: LeadScope | null; readOnly?: boolean } | null> {
   const lead = await myLeadScope();
+  /* A director (owner, 24 Nov 2026): every quotation of the studio, read only. */
+  if (lead && isDirector(lead.member)) return { studioId: lead.studioId, where: lead.quotes, write: NO_QUOTE, lead, readOnly: true };
   if (!lead || !can(lead.member, 'quote.write', { assigned: true })) return designerQuoteScope();
+  /* A sales rep (owner, 22 Nov 2026): reads their leads' quotations, writes none — `write` matches nothing, so every
+     write below refuses. The floor plan's automatic draft goes through `fromPlan` (createQuote, applyConfiguration). */
+  if (quoteReadOnly(lead.member)) return { studioId: lead.studioId, where: lead.quotes, write: NO_QUOTE, lead, readOnly: true };
   /* Sales roles (owner, 22 Oct 2026): `where` is what they may read, `write`
      what they may change (their `quote.write` reach); every write below
      uses `write`. */
   return { studioId: lead.studioId, where: lead.quotes, write: lead.quotesWritable, lead };
 }
+
+/** A `where` no quotation matches. */
+const NO_QUOTE: Prisma.StudioQuoteWhereInput = { id: { in: [] } };
+export const READ_ONLY_QUOTE = 'Sales reps do not make or change quotations: attach the floor plan on the lead and the quotation is built from it.';
+/** What a director is told when a quotation write is refused (owner, 24 Nov 2026; roles.ts `DIRECTOR_CHANGE_REFUSED`). */
+export const DIRECTOR_READ_ONLY = DIRECTOR_CHANGE_REFUSED;
 
 /**
  * A designer's quotations (the design meeting, 24 Oct 2026;
@@ -437,14 +474,18 @@ async function quoteScope(): Promise<{ studioId: string; where: Prisma.StudioQuo
 async function designerQuoteScope(): Promise<{ studioId: string; where: Prisma.StudioQuoteWhereInput; write: Prisma.StudioQuoteWhereInput; lead: null } | null> {
   const member = await currentMember();
   if (!member || member.role !== 'DESIGNER' || member.status !== 'ACTIVE' || member.viewOnly) return null;
+  /* A member on the project (owner, 13 Nov 2026: the designer could not open the additional scope, "she needs
+     quotation access"): THE designer, a designer on the project's team, or the design head (every project). A
+     project brought in without a signed quotation still has its design final and additional scope. */
   const projects = await prisma.homeProject.findMany({
-    where: { introduction: { studioId: member.studioId }, cancelledAt: null, signedQuoteId: { not: null }, ...(member.designHead ? {} : { designerId: member.id }) },
-    select: { signedQuoteId: true, designFinalQuoteId: true },
+    where: { introduction: { studioId: member.studioId }, cancelledAt: null, ...(member.designHead ? {} : { OR: [{ designerId: member.id }, { team: { some: { memberId: member.id } } }] }) },
+    select: { id: true, signedQuoteId: true, designFinalQuoteId: true },
     take: 500,
   });
-  const signed = projects.map((p) => p.signedQuoteId!).filter(Boolean);
+  const signed = projects.map((p) => p.signedQuoteId).filter((x): x is string => Boolean(x));
   const finals = projects.map((p) => p.designFinalQuoteId).filter((x): x is string => Boolean(x));
-  const designFinals: Prisma.StudioQuoteWhereInput = { stage: 'DESIGN', OR: [{ basedOnId: { in: signed } }, { id: { in: finals } }] };
+  /* And each project's additional scope (owner, 12 Nov 2026): a new quotation for what is added after the design final. */
+  const designFinals: Prisma.StudioQuoteWhereInput = { stage: 'DESIGN', OR: [{ basedOnId: { in: signed } }, { id: { in: finals } }, { scopeForProjectId: { in: projects.map((p) => p.id) } }] };
   return {
     studioId: member.studioId,
     where: { studioId: member.studioId, OR: [{ id: { in: signed } }, designFinals] },
@@ -453,10 +494,29 @@ async function designerQuoteScope(): Promise<{ studioId: string; where: Prisma.S
   };
 }
 
+/**
+ * The project a quotation belongs to, for "Back to project" in the builder (owner, 13 Nov 2026): its additional
+ * scope's project, the project signed on it or made final with it, or the project signed on the quotation it was
+ * made from. Studio-scoped; null when none.
+ */
+export async function projectIdOfQuote(q: { id: string; basedOnId: string | null; scopeForProjectId: string | null }, studioId: string): Promise<string | null> {
+  const ids = [q.id, q.basedOnId].filter((x): x is string => Boolean(x));
+  const p = await prisma.homeProject.findFirst({
+    where: {
+      introduction: { studioId },
+      cancelledAt: null,
+      OR: [...(q.scopeForProjectId ? [{ id: q.scopeForProjectId }] : []), { signedQuoteId: { in: ids } }, { designFinalQuoteId: q.id }],
+    },
+    orderBy: { startOn: 'desc' },
+    select: { id: true },
+  });
+  return p?.id ?? null;
+}
+
 /** Whether the signed-in person may write quotations at all (for the pages). */
-export async function mayQuote(): Promise<{ seesAll: boolean } | null> {
+export async function mayQuote(): Promise<{ seesAll: boolean; readOnly: boolean } | null> {
   const qs = await quoteScope();
-  return qs ? { seesAll: qs.lead?.seesAll ?? false } : null;
+  return qs ? { seesAll: qs.lead?.seesAll ?? false, readOnly: qs.readOnly === true } : null;
 }
 
 export async function createQuote(input: NewQuoteInput): Promise<QuoteResult> {
@@ -464,6 +524,8 @@ export async function createQuote(input: NewQuoteInput): Promise<QuoteResult> {
   const studioId = qs?.studioId ?? null;
   if (!qs || !studioId) return { ok: false, error: 'No studio on this account.' };
   if (!qs.lead) return { ok: false, error: 'New quotations are made by sales. Open the Design Final from the project.' };
+  if (isDirector(qs.lead.member)) return { ok: false, error: DIRECTOR_READ_ONLY };
+  if (qs.readOnly && input.fromPlan !== true) return { ok: false, error: READ_ONLY_QUOTE };
 
   /* The lead, checked: a salesperson's own, or any of the studio's for owner and PM. */
   const leadId = input.link?.clientId ?? input.clientId ?? null;
@@ -471,7 +533,7 @@ export async function createQuote(input: NewQuoteInput): Promise<QuoteResult> {
   const lead = leadId ? await leadForQuote(qs.lead, leadId) : null;
   if (leadId && !lead) return { ok: false, error: 'That lead is not one of yours.' };
   /* Sales roles: seeing the lead is not enough; writing its quotation is `quote.write` on it. */
-  if (lead && !mayOnLead(qs.lead, 'quote.write', lead)) return { ok: false, error: 'Your role does not include quotations for that lead.' };
+  if (lead && !mayOnLead(qs.lead, 'quote.write', lead)) return { ok: false, error: refusalFor(qs.lead, 'Your role does not include quotations for that lead.') };
   if (!lead && !qs.lead.seesAll) return { ok: false, error: 'Pick the lead this quotation is for.' };
 
   /* Shut until the studio has confirmed the rates filled from its own
@@ -490,6 +552,8 @@ export async function createQuote(input: NewQuoteInput): Promise<QuoteResult> {
 
   const clientName = input.clientName.trim();
   if (clientName.length < 2) return { ok: false, error: 'Who is it for?' };
+  const category = asQuoteCategory(input.category);
+  if (input.categoryRequired && !category) return { ok: false, error: CATEGORY_ERRORS.pick };
 
   /**
    * Branding is required, not optional.
@@ -524,6 +588,7 @@ export async function createQuote(input: NewQuoteInput): Promise<QuoteResult> {
         society: input.society?.trim() || null,
         config: input.config?.trim() || null,
         carpetSqft: input.carpetSqft ?? null,
+        category,
         ...(input.link
           ? { clientId: input.link.clientId, introductionId: input.link.introductionId, briefId: input.link.briefId }
           : lead
@@ -632,6 +697,40 @@ export async function saveQuoteTerms(quoteId: string, input: QuoteTermsInput): P
   }
 }
 
+/** The longest customer notes we keep: a page of the PDF, not a document. */
+export const CUSTOMER_NOTES_MAX = 3000;
+
+/** Customer notes as typed → what we keep: trimmed, runs of blank lines folded, capped; empty is null. */
+export function cleanCustomerNotes(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const text = v
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/[ \t]+/g, ' ').trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, CUSTOMER_NOTES_MAX);
+  return text || null;
+}
+
+/**
+ * General notes for the customer on this quotation (owner, 12 Dec 2026):
+ * printed below the payment stages, above the terms. Locked like the lines
+ * and terms once a project runs on the quotation.
+ */
+export async function saveQuoteNotes(quoteId: string, notes: unknown): Promise<ActionResult> {
+  const writable = await writableQuote(quoteId);
+  if (!writable.ok) return writable;
+  try {
+    await prisma.studioQuote.update({ where: { id: quoteId }, data: { customerNotes: cleanCustomerNotes(notes) } });
+    return { ok: true };
+  } catch (error) {
+    console.error('[studio-quote] saveQuoteNotes failed', error);
+    return { ok: false, error: 'That did not save.' };
+  }
+}
+
 export interface QuoteClientInput {
   clientName: string;
   clientPhone: string;
@@ -647,7 +746,7 @@ export interface QuoteClientInput {
  * name, the flat number, the society. What prints on the document.
  */
 export async function saveQuoteClient(quoteId: string, input: QuoteClientInput): Promise<ActionResult> {
-  if (!(await ownedQuote(quoteId))) return { ok: false, error: 'That quotation is not yours.' };
+  if (!(await ownedQuote(quoteId))) return { ok: false, error: await refusalForMe('That quotation is not yours.') };
   const name = input.clientName.trim().slice(0, 120);
   if (name.length < 2) return { ok: false, error: 'Who is it for?' };
   const email = input.clientEmail.trim().slice(0, 200);
@@ -693,9 +792,12 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
   const qs = await quoteScope();
   const studioId = qs?.studioId ?? null;
   if (!studioId) return { ok: false, error: 'No studio on this account.' };
-  /* A Design Final reads its source (the sales final) and writes only the copy: a designer may read their projects' sales finals, not change them. */
+  /* Read only (a sales rep, a director): no copies of any kind (audit, 24 Nov 2026). */
+  if (qs?.readOnly) return { ok: false, error: qs.lead && isDirector(qs.lead.member) ? DIRECTOR_READ_ONLY : READ_ONLY_QUOTE };
+  /* A Design Final reads its source (the sales final) and writes only the copy: a designer may read their projects' sales finals, not change them.
+     Only a designer (no lead scope) copies from what they read; everyone else copies only what they may write. */
   const source = await prisma.studioQuote.findFirst({
-    where: { ...(copy.kind === 'design-final' ? qs?.where : qs?.write), id: quoteId, studioId },
+    where: { ...(copy.kind === 'design-final' && qs?.lead === null ? qs?.where : qs?.write), id: quoteId, studioId },
     include: { lines: { orderBy: { sortOrder: 'asc' } } },
   });
   if (!source) return { ok: false, error: 'That quotation is not yours.' };
@@ -709,6 +811,20 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
   const clientName = template ? copy.clientName.trim().slice(0, 120) : source.clientName;
   if (clientName.length < 2) return { ok: false, error: 'Who is the new quotation for?' };
   if (!template && source.stage === 'DESIGN') return { ok: false, error: 'This is already the Design Final.' };
+  /* A copy carries the category, so it needs one (owner, 13 Nov 2026: mandatory on every quotation). */
+  const noCategory = categoryRefusal(source);
+  if (noCategory) return { ok: false, error: noCategory };
+
+  /* Idempotent (owner, 13 Nov 2026: saving twice made an extra copy): a Design Final of this quotation that is still a
+     draft and was never sent is the one to open, not a second (-D2) copy. A sent one stays, and a new copy is made. */
+  if (!template) {
+    const open = await prisma.studioQuote.findFirst({
+      where: { studioId, basedOnId: source.id, stage: 'DESIGN', status: 'DRAFT', issuedOn: null, scopeForProjectId: null, revisions: { none: {} } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
+    if (open) return { ok: true, id: open.id };
+  }
 
   let number = template ? await nextNumber(studioId) : `${source.number}-D`;
   if (!template) {
@@ -766,6 +882,7 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
         phases: (source.phases ?? undefined) as Prisma.InputJsonValue | undefined,
         welcomeNote: source.welcomeNote,
         terms: source.terms,
+        customerNotes: source.customerNotes,
         lines: {
           create: fromSnap
             ? fromSnap.lines.map((l) => ({
@@ -780,6 +897,7 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
                 ratePaise: toDb(l.ratePaise),
                 amountPaise: toDb(l.amountPaise),
                 note: l.note ?? null,
+                decor: l.decor === true,
                 sortOrder: l.sortOrder,
               }))
             : source.lines.map((l) => ({
@@ -794,6 +912,7 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
                 ratePaise: l.ratePaise,
                 amountPaise: l.amountPaise,
                 note: l.note,
+                decor: l.decor,
                 sortOrder: l.sortOrder,
               })),
         },
@@ -802,6 +921,11 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
     });
     return { ok: true, id: created.id };
   } catch (error) {
+    /* Two presses at once both took the same number: the first one's copy is the one to open. */
+    if (!template && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const made = await prisma.studioQuote.findFirst({ where: { studioId, number, basedOnId: source.id }, select: { id: true } });
+      if (made) return { ok: true, id: made.id };
+    }
     console.error('[studio-quote] copyQuote failed', error);
     return { ok: false, error: 'That did not save.' };
   }
@@ -820,7 +944,7 @@ export async function deleteQuote(quoteId: string): Promise<ActionResult> {
     where: { ...qs?.write, id: quoteId, studioId },
     select: { status: true, issuedOn: true, introductionId: true },
   });
-  if (!q) return { ok: false, error: 'That quotation is not yours.' };
+  if (!q) return { ok: false, error: refusalFor(qs?.lead, 'That quotation is not yours.') };
   if (q.status !== 'DRAFT' || q.issuedOn) return { ok: false, error: 'Only a draft that was never sent can be deleted.' };
   if (q.introductionId) return { ok: false, error: 'This is a One Interiors client\'s final quote — mark it lost instead.' };
   try {
@@ -861,7 +985,7 @@ export async function asSalesFinal(q: QuoteRow): Promise<QuoteRow> {
   if (!snap) return q;
   return {
     ...q,
-    lines: snap.lines.map((l, i) => ({ ...l, id: `sf-${i}`, sortOrder: i, note: l.note ?? null })),
+    lines: snap.lines.map((l, i) => ({ ...l, id: `sf-${i}`, sortOrder: i, note: l.note ?? null, decor: l.decor === true })),
     feeBps: snap.terms.feeBps,
     discountBps: snap.terms.discountBps,
     onSpotPaise: snap.terms.onSpotPaise,
@@ -940,15 +1064,17 @@ async function ownedQuote(quoteId: string): Promise<string | null> {
  * (non-cancelled) project runs on it (`write-rules.ts`). Every write to
  * lines, terms or the standard build goes through this.
  */
-async function writableQuote(quoteId: string): Promise<{ ok: true; id: string; feeBps: number; status: string } | { ok: false; error: string }> {
+async function writableQuote(quoteId: string, fromPlan = false): Promise<{ ok: true; id: string; feeBps: number; status: string } | { ok: false; error: string }> {
   const qs = await quoteScope();
   const studioId = qs?.studioId ?? null;
   if (!studioId) return { ok: false, error: 'That quotation is not yours.' };
+  /* A sales rep's floor-plan draft (owner, 22 Nov 2026): the empty draft just made for their lead, built once. */
+  const planDraft = fromPlan && qs?.readOnly === true && !(qs.lead && isDirector(qs.lead.member));
   const row = await prisma.studioQuote.findFirst({
-    where: { ...qs?.write, id: quoteId, studioId },
+    where: planDraft ? { ...qs?.where, id: quoteId, studioId, status: 'DRAFT', issuedOn: null, lines: { none: {} } } : { ...qs?.write, id: quoteId, studioId },
     select: { id: true, feeBps: true, status: true },
   });
-  if (!row) return { ok: false, error: 'That quotation is not yours.' };
+  if (!row) return { ok: false, error: qs?.lead && isDirector(qs.lead.member) ? DIRECTOR_READ_ONLY : qs?.readOnly ? READ_ONLY_QUOTE : 'That quotation is not yours.' };
   const live = await prisma.homeProject.findFirst({ where: { signedQuoteId: row.id, cancelledAt: null }, select: { id: true } });
   const refusal = quoteWriteRefusal({ liveProject: live !== null });
   if (refusal) return { ok: false, error: refusal };
@@ -966,8 +1092,15 @@ export async function setQuoteCategory(quoteId: string, raw: unknown): Promise<A
   if (!qs || !studioId) return { ok: false, error: 'No studio on this account.' };
   const category = raw === 'ESSENTIAL' || raw === 'PREMIUM' || raw === 'LUXURY' ? raw : null;
   if (raw !== null && raw !== '' && raw !== undefined && !category) return { ok: false, error: 'Pick Essential, Premium or Luxe.' };
-  const q = await prisma.studioQuote.findFirst({ where: { ...qs.write, id: quoteId, studioId }, select: { id: true, basedOnId: true } });
-  if (!q) return { ok: false, error: 'That quotation is not yours.' };
+  /* Mandatory (owner, 13 Nov 2026; category-rules.ts): it can be changed, not removed. */
+  if (!category) return { ok: false, error: CATEGORY_ERRORS.clear };
+  /* A designer on the project may set a missing category on its sales final (owner, 14 Nov 2026: projects brought in
+     from the Hauspire app had none, so no Design Final could be made, and the designer got "That quotation is not
+     yours"). Set once only; changing one stays with sales and the owner. */
+  const q =
+    (await prisma.studioQuote.findFirst({ where: { ...qs.write, id: quoteId, studioId }, select: { id: true, basedOnId: true } })) ??
+    (qs.lead === null ? await prisma.studioQuote.findFirst({ where: { ...qs.where, id: quoteId, studioId, category: null }, select: { id: true, basedOnId: true } }) : null);
+  if (!q) return { ok: false, error: refusalFor(qs.lead, 'That quotation is not yours.') };
   try {
     await prisma.$transaction([
       prisma.studioQuote.update({ where: { id: q.id }, data: { category } }),
@@ -982,11 +1115,54 @@ export async function setQuoteCategory(quoteId: string, raw: unknown): Promise<A
   }
 }
 
+/**
+ * A Design Final marked final (owner, 14 Nov 2026: "after marking the design quotation as final it still doesn't
+ * change the payment stages total"): the project signed on its sales final gets its payment stages re-split on the
+ * Design Final's total (studio-design/restage.ts: the booking advance keeps its amount, the percentage stages share
+ * the rest), and its total with them. Additional scope is not a Design Final and never does this. Never fails the
+ * mark: a failure is logged and the stages stay as they were.
+ */
+/** A quotation's total in its studio, for scripts (scripts/restage-design-finals.ts). Null when it is not there. */
+export async function quoteTotalInStudio(quoteId: string, studioId: string): Promise<number | null> {
+  const q = await loadQuote(quoteId, studioId, {});
+  return q ? totalsFor(q).totalPaise : null;
+}
+
+/** A sales final's total as booked (its marked sales-final revision, else as it stands): the booking and design advance follow it. */
+export async function salesFinalTotalInStudio(quoteId: string, studioId: string): Promise<number | null> {
+  const q = await loadQuote(quoteId, studioId, {});
+  return q ? totalsFor(await asSalesFinal(q)).totalPaise : null;
+}
+
+async function restageProjectOnDesignFinal(quoteId: string, studioId: string): Promise<void> {
+  try {
+    const q = await loadQuote(quoteId, studioId, {});
+    if (!q || q.stage !== 'DESIGN' || !q.basedOnId || q.scopeForProjectId) return;
+    const project = await prisma.homeProject.findFirst({
+      where: { introduction: { studioId }, cancelledAt: null, signedQuoteId: q.basedOnId },
+      select: { id: true, paymentPhases: true, gstPctOfValue: true, gstPaise: true },
+    });
+    const stages = project ? readSignedStages(project.paymentPhases) : null;
+    if (!project || !stages) return;
+    /* Booking and design advance as on the sales final; the later stages on the Design Final (owner, 19 Nov 2026).
+       GST on part of the project (owner, 21 Nov 2026) comes off and goes back on the Design Final's value. */
+    const sales = await salesFinalTotalInStudio(q.basedOnId, studioId);
+    const r = restageKeepingGst(stages, Number(project.gstPaise), project.gstPctOfValue, (base) => restageOnTotal(base, totalsFor(q).totalPaise, sales));
+    if (!r.ok || !r.changed) return;
+    await prisma.homeProject.update({
+      where: { id: project.id },
+      data: { paymentPhases: r.stages as unknown as Prisma.InputJsonValue, contractPaise: BigInt(r.totalPaise), gstPaise: BigInt(r.gstPaise) },
+    });
+  } catch (error) {
+    console.error('[studio-quote] restageProjectOnDesignFinal failed', error);
+  }
+}
+
 export async function setQuoteStatus(
   quoteId: string,
   status: QuoteStatusName,
 ): Promise<ActionResult> {
-  if (!(await ownedQuote(quoteId))) return { ok: false, error: 'That quotation is not yours.' };
+  if (!(await ownedQuote(quoteId))) return { ok: false, error: await refusalForMe('That quotation is not yours.') };
 
   /* A project runs on this quotation (signed in the app, or started for the
      studio's own client): its plan and payment stages were built from it, so
@@ -998,10 +1174,19 @@ export async function setQuoteStatus(
   /* Every line needs a photo before the client sees it (owner, 10 Nov 2026;
      modules/items/rules.ts). Checked on the way to Sent only: Won, Lost and
      Reopen never send anything. */
+  /* Essential, Premium or Luxe before it goes to the client or is won (owner, 13 Nov 2026; category-rules.ts). */
+  if (status === 'ISSUED' || status === 'ACCEPTED') {
+    const row = await prisma.studioQuote.findUnique({ where: { id: quoteId }, select: { category: true, scopeForProjectId: true } });
+    const noCategory = row ? categoryRefusal(row) : null;
+    if (noCategory) return { ok: false, error: noCategory };
+  }
   if (status === 'ISSUED') {
     const studioId = (await quoteScope())?.studioId ?? null;
     const refusal = studioId ? await photoGate({ studioId, quoteId }, 'send') : null;
     if (refusal) return { ok: false, error: refusal };
+    /* Not at ₹0 (sales walkthrough, 19 Nov 2026): the sales final could never be marked on it. */
+    const empty = studioId ? await sendRefusalFor(quoteId, studioId) : null;
+    if (empty) return { ok: false, error: empty };
   }
 
   try {
@@ -1063,6 +1248,8 @@ export async function setQuoteStatus(
            Sending exactly what was sent last time does not make a new one,
            so Reopen on a won quotation does not add an R. */
         await issueRevision({ quoteId, studioId });
+        /* Marked as design final: the project's payment stages move to its total (owner, 14 Nov 2026). */
+        await restageProjectOnDesignFinal(quoteId, studioId);
         /* Sent: the lead's quotation request is done (docs/studio-os/QUOTE-REQUESTS.md). */
         await completeRequestForQuote(studioId, quoteId, await actingMember());
         void tellCustomer(quoteId, studioId);
@@ -1133,6 +1320,8 @@ export interface SaveLineInput {
   agreedPaise?: Paise | null;
   /** A note for the client, printed under the line on the PDFs. Blank clears it. */
   note?: string | null;
+  /** A decor element (owner, 12 Dec 2026). */
+  decor?: boolean;
 }
 
 /** A line that survives the trip back from a browser. */
@@ -1173,6 +1362,7 @@ function cleanLine(raw: SaveLineInput): SaveLineInput | null {
     ratePaise: money(raw.ratePaise),
     agreedPaise: raw.agreedPaise == null ? null : money(raw.agreedPaise),
     note: cleanNote(raw.note),
+    decor: raw.decor === true,
   };
 }
 
@@ -1202,7 +1392,7 @@ function cleanLine(raw: SaveLineInput): SaveLineInput | null {
 export async function saveQuoteLines(
   quoteId: string,
   rawLines: SaveLineInput[],
-): Promise<ActionResult> {
+): Promise<{ ok: true; ids: (string | null)[] } | { ok: false; error: string }> {
   const writable = await writableQuote(quoteId);
   if (!writable.ok) return writable;
 
@@ -1210,7 +1400,10 @@ export async function saveQuoteLines(
     return { ok: false, error: 'That is more lines than a quotation can hold.' };
   }
 
-  const lines = rawLines.map(cleanLine).filter((l): l is SaveLineInput => l !== null);
+  /* Where each line sent landed, so the builder can give a new line its id
+     and an autosave while someone is still typing never adds it twice. */
+  const cleaned = rawLines.map(cleanLine);
+  const lines = cleaned.filter((l): l is SaveLineInput => l !== null);
 
   try {
     const existing = await prisma.studioQuoteLine.findMany({
@@ -1250,6 +1443,7 @@ export async function saveQuoteLines(
         ratePaise: toDb(line.ratePaise),
         amountPaise,
         note: line.note ?? null,
+        decor: line.decor === true,
         /* Position in the array IS the order. The builder lets lines be moved,
            and a sort key derived from anything else would fight it. */
         sortOrder: (index + 1) * 10,
@@ -1264,15 +1458,16 @@ export async function saveQuoteLines(
 
     const gone = [...existingIds].filter((id) => !kept.has(id));
 
-    await prisma.$transaction([
-      ...(gone.length > 0
-        ? [prisma.studioQuoteLine.deleteMany({ where: { id: { in: gone }, quoteId } })]
-        : []),
+    const deletes = gone.length > 0 ? [prisma.studioQuoteLine.deleteMany({ where: { id: { in: gone }, quoteId } })] : [];
+    const done = await prisma.$transaction([
+      ...deletes,
       ...writes,
       prisma.studioQuote.update({ where: { id: quoteId }, data: { updatedAt: new Date() } }),
     ]);
 
-    return { ok: true };
+    const written = (done.slice(deletes.length, deletes.length + writes.length) as { id: string }[]).map((r) => r.id);
+    let at = 0;
+    return { ok: true, ids: cleaned.map((l) => (l === null ? null : written[at++]!)) };
   } catch (error) {
     console.error('[studio-quote] saveQuoteLines failed', error);
     return { ok: false, error: 'That did not save. Nothing was changed.' };
@@ -1282,6 +1477,8 @@ export async function saveQuoteLines(
 export interface ApplyConfigInput {
   quoteId: string;
   home: HomeConfig;
+  /** The floor plan's automatic draft (from-plan.ts), just made: built even for a sales rep, who cannot write quotations. */
+  fromPlan?: boolean;
 }
 
 export type ApplyResult =
@@ -1309,7 +1506,7 @@ export async function applyConfiguration(input: ApplyConfigInput): Promise<Apply
   const qs = await quoteScope();
   const studioId = qs?.studioId ?? null;
   if (!studioId) return { ok: false, error: 'No studio on this account.' };
-  const writable = await writableQuote(input.quoteId);
+  const writable = await writableQuote(input.quoteId, input.fromPlan === true);
   if (!writable.ok) return writable;
 
   /* The plan comes from the client's brief, never from the browser. */

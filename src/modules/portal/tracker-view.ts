@@ -32,6 +32,7 @@ import {
   isCustomerDelay,
   isDelayReason,
   moveSentence,
+  designMoveInstants,
   overallDelay,
   stageCompletion,
   stageStatuses,
@@ -152,6 +153,8 @@ export interface TrackerInputRow {
     at?: Date;
   }[] | null;
   studio?: { workingDays?: unknown; holidays?: readonly { day: Date }[] | null } | null;
+  /** Null while in design: no handover yet (owner, 21 Nov 2026). Left out: as before. */
+  executionPlannedAt?: Date | null;
 }
 
 export interface TrackerOut {
@@ -217,8 +220,18 @@ export function customerTracker(row: TrackerInputRow, views: readonly StageView[
     steps.flatMap((list, i) => list.map((it) => ({ id: it.key, stageId: rules[i]!.id, weightBp: it.weightBp ?? 0, inScope: true, done: it.doneAt !== null }))),
   );
 
+  /*
+   * The client reads no design date (DESIGN-PROCESS-PLAN.md Decision 11): a
+   * move that starts on the design stage (a late design tick moving the
+   * design's end and handover, owner 12 Nov 2026, or a PM moving the design's
+   * dates) is not listed for them. Its days still count where they count
+   * (their own delays in `customerDays`), and the design card says how long
+   * the design waited on them.
+   */
+  const designMoveAt = designMoveInstants(rules, changes);
+  const shownChanges = changes.filter((c) => !designMoveAt.has(c.at.getTime()));
   const statuses = stageStatuses(rules, changes, today, cal);
-  const overall = overallDelay(rules, changes, today, cal);
+  const overall = overallDelay(rules, changes, today, cal, row.executionPlannedAt);
   const cur = currentStatus(statuses);
   const names = new Map(rules.map((r) => [r.id, r.name]));
   const handover = handoverStage(rules);
@@ -235,7 +248,7 @@ export function customerTracker(row: TrackerInputRow, views: readonly StageView[
     const items = milestones[i]!;
     const c = stageCompletion(items.map((it) => ({ done: it.doneAt !== null })));
     const sp = progress.stages.get(s.id);
-    const m = s.lastMove;
+    const m = s.lastMove && !designMoveAt.has(s.lastMove.at.getTime()) ? s.lastMove : null;
     return {
       key: KIND_KEY[s.kind],
       kind: s.kind,
@@ -247,8 +260,8 @@ export function customerTracker(row: TrackerInputRow, views: readonly StageView[
       forecastEnd: s.forecastEnd,
       state: s.state,
       /* The client never reads the design as late (owner and Hauspire's design team, 27 Oct 2026): it has no timeline for them. */
-      status: s.kind === 'DESIGN' && s.status === 'late' ? 'on-track' : s.status,
-      lateDays: s.kind === 'DESIGN' ? 0 : s.lateDays,
+      status: (s.kind === 'DESIGN' || row.executionPlannedAt === null) && s.status === 'late' ? 'on-track' : s.status,
+      lateDays: s.kind === 'DESIGN' || row.executionPlannedAt === null ? 0 : s.lateDays,
       earlyDays: s.earlyDays,
       checklist: { done: c.done, total: c.total },
       // A stage with no step in scope is as done as the stage itself.
@@ -259,7 +272,8 @@ export function customerTracker(row: TrackerInputRow, views: readonly StageView[
         pct: bpToPct(progress.weights.get(it.key) ?? 0),
         done: it.doneAt !== null,
         doneOn: it.doneAt && !processDesign(i) ? day(it.doneAt) : null,
-        plannedOn: it.plannedOn && !processDesign(i) ? dayFromDb(it.plannedOn) : null,
+        // Execution steps have no day until design is complete (owner, 21 Nov 2026).
+        plannedOn: it.plannedOn && !processDesign(i) && row.executionPlannedAt !== null ? dayFromDb(it.plannedOn) : null,
       })),
       moved: m
         ? {
@@ -284,7 +298,7 @@ export function customerTracker(row: TrackerInputRow, views: readonly StageView[
       : null;
 
   return {
-    tracker: { progressPct: steps.some((l) => l.length) ? progress.pct : stages.every((s) => s.actualEnd) ? 100 : 0, stages, current, moves: movesOf(changes, names, handover?.id ?? null), overall: {
+    tracker: { progressPct: steps.some((l) => l.length) ? progress.pct : stages.every((s) => s.actualEnd) ? 100 : 0, stages, current, moves: movesOf(shownChanges, names, handover?.id ?? null), overall: {
 
       plannedHandover: overall.plannedHandover,
       forecastHandover: overall.forecastHandover,

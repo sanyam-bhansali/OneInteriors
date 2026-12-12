@@ -1,5 +1,5 @@
 import 'server-only';
-import { opensFullSoftware, planOf } from './software-plan';
+import { opensFullSoftware, planOf, worksAlone } from './software-plan';
 
 /**
  * The studio workspace's permission check against the database: who this
@@ -47,6 +47,7 @@ const MEMBER_SELECT = {
   status: true,
   reportsToId: true,
   designHead: true,
+  director: true,
   salesRole: { select: { id: true, name: true, permissions: true } },
   studio: { select: { fullSoftware: true, softwarePlan: true } },
 } as const;
@@ -64,22 +65,25 @@ const studioTree = cache(async (studioId: string): Promise<TreeMember[]> =>
  * The membership of this user, or null when they belong to no studio. `userId` is unique: one person, one studio.
  * Carries the studio's pilot switch (`fullSoftware`), so `can()` and `mayOpen` narrow a studio without the full software (studio/pilot.ts).
  */
-export async function memberFor(userId: string): Promise<StudioMemberRef | null> {
-  return refFor(await prisma.studioMember.findUnique({ where: { userId }, select: MEMBER_SELECT }));
-}
+/* Read once per page render (React `cache`, speed, 14 Nov 2026), like
+   `getCurrentUser`: the layout, the page and the modules each asked again.
+   Server actions are not memoised, so a write always sees a fresh read. */
+export const memberFor = cache(async (userId: string): Promise<StudioMemberRef | null> =>
+  refFor(await prisma.studioMember.findUnique({ where: { userId }, select: MEMBER_SELECT })),
+);
 
 /** The same membership, found by its own id: the member a staff view is looking as (VIEW-AS.md). */
-export async function memberById(memberId: string): Promise<StudioMemberRef | null> {
-  return refFor(await prisma.studioMember.findUnique({ where: { id: memberId }, select: MEMBER_SELECT }));
-}
+export const memberById = cache(async (memberId: string): Promise<StudioMemberRef | null> =>
+  refFor(await prisma.studioMember.findUnique({ where: { id: memberId }, select: MEMBER_SELECT })),
+);
 
 type MemberRow = Prisma.StudioMemberGetPayload<{ select: typeof MEMBER_SELECT }>;
 
 async function refFor(row: MemberRow | null): Promise<StudioMemberRef | null> {
   if (!row) return null;
-  const { studio, salesRole, reportsToId, designHead, ...rest } = row;
-  /* Design head: only ever read on a designer. */
-  const member = rest.role === 'DESIGNER' && designHead ? { ...rest, designHead: true } : rest;
+  const { studio, salesRole, reportsToId, designHead, director, ...rest } = row;
+  /* Design head: only ever read on a designer. Director (owner, 24 Nov 2026): only ever read on an owner. */
+  const member = rest.role === 'DESIGNER' && designHead ? { ...rest, designHead: true } : rest.role === 'OWNER' && director ? { ...rest, director: true } : rest;
   /* Sales roles (owner, 22 Oct 2026): a SALES member with a sales role is
      governed by it (roles.ts `can`), reaching their subtree of the reporting
      tree. No role keeps the Phase 1 rule. Never read for any other role. A
@@ -91,7 +95,7 @@ async function refFor(row: MemberRow | null): Promise<StudioMemberRef | null> {
       : null;
   const base = sales ? { ...member, sales } : member;
   /* The relation is required; a test double without it narrows nothing. */
-  return studio ? { ...base, fullSoftware: opensFullSoftware(planOf(studio)), solo: planOf(studio) === 'SOLO' } : base;
+  return studio ? { ...base, fullSoftware: opensFullSoftware(planOf(studio)), solo: worksAlone(planOf(studio)) } : base;
 }
 
 /**
@@ -99,7 +103,9 @@ async function refFor(row: MemberRow | null): Promise<StudioMemberRef | null> {
  * STUDIO role. Null otherwise, including when the database is not there —
  * same render-path rule as `myStudioId()`: never throws.
  */
-export async function currentMember(): Promise<StudioMemberRef | null> {
+export const currentMember = cache(readCurrentMember);
+
+async function readCurrentMember(): Promise<StudioMemberRef | null> {
   const user = await getCurrentUser();
   if (!user || !hasRole(user, 'STUDIO') || !hasDatabase()) return null;
   try {
@@ -147,19 +153,33 @@ export interface ProjectAccess {
  * need it, so an owner costs one query.
  */
 export async function accessTo(member: StudioMemberRef, homeProjectId: string): Promise<ProjectAccess | null> {
+  const facts = await projectFacts(member.studioId, member.id, needsAssignment(member.role), homeProjectId);
+  if (!facts) return null;
+  const { assigned } = facts;
+  return { assigned, may: (action) => can(member, action, { assigned }) };
+}
+
+/**
+ * Whether the project is this studio's and this member is on it, read once per
+ * page render (React `cache`; speed, owner 24 Nov 2026). The project page asked
+ * it about twelve times, one panel after another. Keyed on plain values, so the
+ * same answer is never reused for another member or studio; server actions are
+ * not memoised, so a write always reads fresh.
+ */
+const projectFacts = cache(async (studioId: string, memberId: string, needsAssign: boolean, homeProjectId: string): Promise<{ assigned: boolean } | null> => {
   const project = await prisma.homeProject.findUnique({
     where: { id: homeProjectId },
     select: { introduction: { select: { studioId: true } } },
   });
-  if (!project || project.introduction.studioId !== member.studioId) return null;
-  const assigned = needsAssignment(member.role)
+  if (!project || project.introduction.studioId !== studioId) return null;
+  const assigned = needsAssign
     ? (await prisma.studioProjectMember.findUnique({
-        where: { homeProjectId_memberId: { homeProjectId, memberId: member.id } },
+        where: { homeProjectId_memberId: { homeProjectId, memberId } },
         select: { id: true },
       })) !== null
     : false;
-  return { assigned, may: (action) => can(member, action, { assigned }) };
-}
+  return { assigned };
+});
 
 export const ACCESS_ERRORS = {
   signIn: 'Sign in as your studio first.',

@@ -11,14 +11,14 @@
  * reads (money stays hidden from designers and project managers there).
  */
 
-import { asSeenBy, can, type MemberRole, type StudioRoleName } from './roles';
-import { CREWS_HOME, DESIGN_HOME, DOCUMENTS_HOME, LEAD_SETTINGS_PATHS, PAYMENTS_HOME, SITE_HOME, STUDIO_HOME, TEAM_PATH, TODAY_HOME, mayOpen } from './surfaces';
+import { asSeenBy, can, isDirector, type MemberRole, type StudioRoleName } from './roles';
+import { ASK_PATH, CREWS_HOME, DESIGN_HOME, DOCUMENTS_HOME, LEAD_SETTINGS_PATHS, PAYMENTS_HOME, SERVICE_VISITS_PATH, SITE_HOME, STUDIO_HOME, TEAM_PATH, TODAY_HOME, mayOpen } from './surfaces';
 
 export { STUDIO_HOME };
 
 export type AppKey =
   | 'today' | 'clients' | 'quotes' | 'projects' | 'documents' | 'site' | 'money'
-  | 'vendors' | 'calendar' | 'chats' | 'intros' | 'rates' | 'team';
+  | 'vendors' | 'calendar' | 'chats' | 'intros' | 'rates' | 'team' | 'ask';
 
 export type AppIconName =
   | 'home' | 'users' | 'file' | 'layers' | 'camera' | 'rupee'
@@ -30,6 +30,8 @@ export interface AppTab {
   /** Owner-only and the like: the tab shows only when `mayOpen` lets them in. */
   /** A number on the tab (To build: the quotation requests waiting for them). Set by the layout. */
   count?: number;
+  /** Other paths that light this tab up (Analytics: its Sources and Calling sections). */
+  also?: readonly string[];
 }
 
 /**
@@ -56,7 +58,12 @@ export interface StudioApp {
   tabs: AppTab[];
   /** Path prefixes that belong to this app (the header shows its name and tabs). */
   owns: string[];
+  /** Shown under More on the home and the apps menu, not with the main tiles (a director's Leads and Quotations). */
+  more?: boolean;
 }
+
+/** A director's More (owner, 24 Nov 2026): "only the quotation and leads tab would be under more". */
+const DIRECTOR_MORE: ReadonlySet<AppKey> = new Set<AppKey>(['clients', 'quotes']);
 
 const T = (label: string, href: string): AppTab => ({ label, href });
 
@@ -73,9 +80,11 @@ export const APPS: readonly StudioApp[] = [
       T('All leads', '/studio/clients'),
       T('Pool', '/studio/clients/pool'),
       T('Societies', '/studio/clients/societies'),
-      T('Numbers', '/studio/dashboard'),
+      /* One Analytics tab (owner, 11 Nov 2026): the dashboard that was
+         "Numbers", with the old Analytics (sources, pipeline) and Calling as
+         sections inside it. */
+      { label: 'Analytics', href: '/studio/dashboard', also: ['/studio/clients/analytics'] },
       T('Import', '/studio/clients/import'),
-      T('Analytics', '/studio/clients/analytics'),
       T('Bin', '/studio/clients/bin'),
     ],
     owns: ['/studio/clients', '/studio/dashboard'],
@@ -86,9 +95,10 @@ export const APPS: readonly StudioApp[] = [
        Quotations, Products, Terms (Electrical and Elec Rates left out by the
        owner). Products is the product master, so the header stays on
        Quotations there; the Product master tile still opens it. */
+    /* One builder tab (owner, 19 Nov 2026: "first quote and full builder
+       shouldn't be different tabs"): Build on it opens the full builder. */
     tabs: [
-      T('First Quote', '/studio/quotations/first'),
-      T('Full Builder', '/studio/quotations/builder'),
+      { label: 'Quotation builder', href: '/studio/quotations/first', also: ['/studio/quotations/builder'] },
       T('My Quotations', '/studio/quotations'),
       T('To build', TO_BUILD_PATH),
       T('Products', '/studio/products'),
@@ -98,8 +108,8 @@ export const APPS: readonly StudioApp[] = [
   },
   {
     key: 'projects', name: 'Projects', href: '/studio/projects', icon: 'layers', bg: 'var(--good-bg)', fg: 'var(--good)',
-    tabs: [T('All projects', '/studio/projects'), T('Design', DESIGN_HOME), T('Start a project', '/studio/projects/start')],
-    owns: ['/studio/projects', DESIGN_HOME, '/studio/updates'],
+    tabs: [T('All projects', '/studio/projects'), T('Design', DESIGN_HOME), T('Start a project', '/studio/projects/start'), T('Service visits', SERVICE_VISITS_PATH)],
+    owns: ['/studio/projects', DESIGN_HOME, '/studio/updates', SERVICE_VISITS_PATH],
   },
   {
     /* Project documents (owner and Hauspire's design team, 24 Oct 2026; DESIGN-PROCESS-PLAN.md §3.4): a folder per project. */
@@ -113,7 +123,7 @@ export const APPS: readonly StudioApp[] = [
     owns: [SITE_HOME],
   },
   {
-    key: 'money', name: 'Money', href: PAYMENTS_HOME, icon: 'rupee', bg: 'var(--good-bg)', fg: 'var(--good)',
+    key: 'money', name: 'Accounts & Finance', href: PAYMENTS_HOME, icon: 'rupee', bg: 'var(--good-bg)', fg: 'var(--good)',
     tabs: [T('Payments desk', PAYMENTS_HOME)],
     owns: [PAYMENTS_HOME],
   },
@@ -156,6 +166,12 @@ export const APPS: readonly StudioApp[] = [
     owns: ['/studio/rates'],
   },
   {
+    /* Ask (owner, 12 Dec 2026): questions about the studio's numbers, answered by Claude. Owner only (surfaces.ts). */
+    key: 'ask', name: 'Ask', href: ASK_PATH, icon: 'chat', bg: 'var(--acc-soft)', fg: 'var(--acc-ink)',
+    tabs: [],
+    owns: [ASK_PATH],
+  },
+  {
     key: 'team', name: 'Team', href: TEAM_PATH, icon: 'gear', bg: 'var(--fill)', fg: 'var(--text2)',
     tabs: [T('Team', TEAM_PATH), T('Settings', '/studio/settings')],
     owns: ['/studio/settings'],
@@ -167,7 +183,7 @@ export const APPS: readonly StudioApp[] = [
  * project manager keeps the office they had). Shown in the `APPS` order.
  */
 const ROLE_APPS: Record<StudioRoleName, readonly AppKey[]> = {
-  OWNER: ['today', 'clients', 'quotes', 'projects', 'chats', 'documents', 'site', 'money', 'vendors', 'calendar', 'intros', 'rates', 'team'],
+  OWNER: ['today', 'clients', 'quotes', 'projects', 'chats', 'documents', 'site', 'money', 'vendors', 'calendar', 'intros', 'rates', 'ask', 'team'],
   /* Sales roles (owner, 22 Oct 2026): Team / Settings shows only when their sales role opens it (`mayOpen`). */
   SALES: ['clients', 'quotes', 'calendar', 'team'],
   /* The design meeting (24 Oct 2026): a designer reaches the design final from the project, not a Quotations tile. */
@@ -207,6 +223,16 @@ export function appsFor(viewer: MemberRole): StudioApp[] {
     const tabs = app.tabs.filter((t) => mayOpen(member, t.href) && tabFor(member, t.href));
     out.push({ ...app, href, tabs, name: app.key === 'team' && href !== TEAM_PATH ? 'Settings' : app.name });
   }
+  /* A director (owner, 24 Nov 2026): projects first; Leads and Quotations last, under More. */
+  if (isDirector(member)) {
+    const order: readonly AppKey[] = ['projects', 'money', 'documents', 'site', 'vendors', 'chats', 'calendar', 'today', 'intros', 'rates', 'team'];
+    const rank = (k: AppKey) => (DIRECTOR_MORE.has(k) ? 100 + APPS.findIndex((a) => a.key === k) : order.indexOf(k) === -1 ? 50 : order.indexOf(k));
+    /* No Team or Product master for a director (owner, 24 Nov 2026: "Remove team and product master option"). */
+    return out
+      .filter((a) => a.key !== 'team' && a.key !== 'rates')
+      .map((a) => (DIRECTOR_MORE.has(a.key) ? { ...a, more: true } : a))
+      .sort((a, b) => rank(a.key) - rank(b.key));
+  }
   return out;
 }
 
@@ -245,8 +271,14 @@ export function appForPath(path: string, apps: readonly StudioApp[] = APPS): Stu
 /** The tab a path is on: the longest tab href it sits under. */
 export function tabForPath(path: string, tabs: readonly AppTab[]): AppTab | null {
   let best: AppTab | null = null;
+  let bestLen = 0;
   for (const t of tabs) {
-    if (under(path, t.href) && (!best || t.href.length > best.href.length)) best = t;
+    for (const p of [t.href, ...(t.also ?? [])]) {
+      if (under(path, p) && p.length > bestLen) {
+        best = t;
+        bestLen = p.length;
+      }
+    }
   }
   return best;
 }

@@ -58,6 +58,10 @@ export interface QueuedPost {
   home: string;
   kind: 'UPDATE' | 'NOBODY';
   reason: string | null;
+  /** Nobody on site, "Other": what happened. Absent on older saved posts. */
+  note?: string | null;
+  /** Who was on site by trade. Absent on older saved posts. */
+  trades?: { trade: string; count: number }[];
   postedAt: string;
   photos: QueuedPhoto[];
   voice: QueuedVoice | null;
@@ -236,6 +240,8 @@ async function sendOne(post: QueuedPost): Promise<void> {
       clientRef: p.clientRef,
       kind: p.kind,
       reason: p.reason,
+      note: p.note ?? null,
+      trades: p.trades ?? [],
       postedAt: p.postedAt,
       photos: p.photos.map((ph) => ({ path: ph.path, takenAt: ph.takenAt, fromGallery: ph.fromGallery, lat: ph.lat, lng: ph.lng, ...spoken(ph.voice), text: ph.text ?? null })),
 

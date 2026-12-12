@@ -1,6 +1,7 @@
 import { getLang } from '@/modules/i18n/server';
 import { SiteBar } from './SiteBar';
 import { PilotGate } from '../PilotGate';
+import { AskLocation } from './AskLocation';
 import './site.css';
 
 /**
@@ -13,6 +14,7 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
   const lang = await getLang();
   return (
     <PilotGate area="site">
+      <AskLocation />
       {children}
       <SiteBar lang={lang} />
     </PilotGate>

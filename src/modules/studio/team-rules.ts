@@ -74,6 +74,7 @@ const ACTION_LABELS: Record<StudioAction, string> = {
   'payments.template': 'Set the payment stages',
   'design.work': 'Design steps, drawings and site visits',
   'design.assign': 'Pick the designer',
+  'site.assign': 'Put site supervisors on a project',
   'design.template': 'Set the design steps',
   'design.workload': "See designers' workload",
   'crew.list': 'See the crews, to pick one',
@@ -103,6 +104,15 @@ const ACTION_LABELS: Record<StudioAction, string> = {
  */
 export function roleCan(role: StudioRoleName): string[] {
   return STUDIO_ACTIONS.filter((a) => can({ role, status: 'ACTIVE' }, a, { assigned: true })).map((a) => ACTION_LABELS[a]);
+}
+
+/** Director (owner, 24 Nov 2026: Anshu Ashis, Chandraveer Kumar): an owner with projects first and leads and quotations read only. */
+export const DIRECTOR_NAME = 'Director';
+export const DIRECTOR_LINE = 'Everything the owner has, with projects first on their home. Leads and Quotations sit under More and are read only: they see every lead and quotation and change none.';
+
+/** What a director may do, read off `can` like every other card. */
+export function directorCan(): string[] {
+  return STUDIO_ACTIONS.filter((a) => can({ role: 'OWNER', status: 'ACTIVE', director: true }, a, { assigned: true })).map((a) => ACTION_LABELS[a]);
 }
 
 /** Roles that see only the sites picked for them, so the invite asks which. */

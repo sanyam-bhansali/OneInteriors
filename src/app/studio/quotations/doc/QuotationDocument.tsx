@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { ItemRef } from '@/modules/items/rules';
 import { ItemName } from '@/components/items/ItemName';
 import { formatINR } from '@/lib/money';
-import { DEFAULT_DISCOUNT_NAME, type QuoteTotals } from '@/modules/studio-quote/pricing';
+import { DEFAULT_DISCOUNT_NAME, gstInsideSplit, type QuoteTotals } from '@/modules/studio-quote/pricing';
 import type { PaymentStage } from '@/modules/studio-sales/payment-template';
 import {
   STAGES_NOTE,
@@ -45,7 +45,8 @@ export type { DocHead, DocStudio };
  * (the column header repeats on a new page, the band does not), every
  * figure printed as `Math.round(n).toLocaleString("en-IN")` (0 prints "0"),
  * MO-01 amounts struck through with the discounted figure in green, Units
- * only on a per-unit line, the Discount on Modular row always shown, the
+ * only on a per-unit line, the Discount on Modular row (left out at 0%, "No
+ * discount on modular", owner 19 Nov 2026), the
  * flat discount as "<name> (₹)", the summary by room with its donut, the
  * totals box, the stages with their End Deliverables, the material
  * specification with its Brand column, then the terms on their own pages.
@@ -67,6 +68,8 @@ export interface QuotationDocProps {
   onSpotLabel: string | null;
   /** The studio's payment stages with their end deliverables; null uses `totals.stages`. */
   schedule: PaymentStage[] | null;
+  /** A design quotation's sales final total: its stages follow the Design Final rule. */
+  salesTotalPaise?: number | null;
   spec: DocSpecRow[];
   terms: string | null;
   welcomeNote?: string | null;
@@ -83,6 +86,29 @@ export interface QuotationDocProps {
    * page in a new tab. Absent (the PDF, the print page): the plain name.
    */
   itemRefs?: Record<string, ItemRef | null>;
+  /** The accounts copy (owner, 12 Dec 2026; gst-inside.ts): the totals end on value + GST + round off. */
+  gstInside?: boolean;
+  /** General notes for the customer (owner, 12 Dec 2026): below the payment stages, above the terms. */
+  customerNotes?: string | null;
+}
+
+/** "3,813.48": rupees with paise, for the accounts copy's GST split. */
+const np = (paise: number) => `${paise < 0 ? '− ' : ''}${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** The accounts copy's last rows: the total with GST inside it (gstInsideSplit). */
+function GstInsideRows({ totalPaise }: { totalPaise: number }) {
+  const s = gstInsideSplit(totalPaise);
+  return (
+    <>
+      <Row k="Total Project Value" v={np(s.valuePaise)} bold />
+      <Row k="GST (18%)" v={np(s.gstPaise)} />
+      <Row k="Round off" v={np(s.roundOffPaise)} />
+      <tr className="qd-grand">
+        <td>Grand Total (incl. GST)</td>
+        <td className="r">₹{np(totalPaise)}</td>
+      </tr>
+    </>
+  );
 }
 
 /** A figure as the old PDF prints it: `Math.round(rupees).toLocaleString("en-IN")`. */
@@ -252,6 +278,12 @@ export function QuotationDocument(props: QuotationDocProps) {
                       ) : (
                         <b>{row.product}</b>
                       )}
+                      {row.decor ? (
+                        <>
+                          <br />
+                          <span className="qd-tag qd-tag-decor">Decor</span>
+                        </>
+                      ) : null}
                     </td>
                     <td>{row.code}</td>
                     <td className="qd-details">
@@ -275,7 +307,7 @@ export function QuotationDocument(props: QuotationDocProps) {
           </div>
         ))}
 
-        <DocSummary rooms={rooms} studio={studio} totals={totals} feeBps={props.feeBps} discountBps={props.discountBps} gstBps={props.gstBps} onSpotLabel={props.onSpotLabel} schedule={props.schedule} spec={props.spec} />
+        <DocSummary rooms={rooms} studio={studio} totals={totals} feeBps={props.feeBps} discountBps={props.discountBps} gstBps={props.gstBps} onSpotLabel={props.onSpotLabel} schedule={props.schedule} salesTotalPaise={props.salesTotalPaise ?? null} spec={props.spec} gstInside={props.gstInside ?? false} customerNotes={props.customerNotes ?? null} />
 
         {props.extra}
 
@@ -315,7 +347,12 @@ export function DocSummary({
   gstBps,
   onSpotLabel,
   schedule,
+  salesTotalPaise = null,
   spec,
+  compare = null,
+  gstInside = false,
+  customerNotes = null,
+  beside = null,
 }: {
   rooms: DocRoom[];
   studio: DocStudio | null;
@@ -325,13 +362,21 @@ export function DocSummary({
   gstBps: number;
   onSpotLabel: string | null;
   schedule: PaymentStage[] | null;
+  salesTotalPaise?: number | null;
   spec: DocSpecRow[];
+  /** The Final (Original vs Revised): the initial and final value under the totals (owner, 14 Nov 2026). */
+  compare?: { initialLabel: string; initialPaise: number; finalLabel: string; finalPaise: number; initialPricePaise: number; finalPricePaise: number } | null;
+  /** The accounts copy (gst-inside.ts): the total split with GST inside it. */
+  gstInside?: boolean;
+  /** General notes for the customer, after the payment stages. */
+  customerNotes?: string | null;
+  /** Shown to the right of the totals box (owner, 12 Dec 2026: the design final make-up chart "in the empty space"). */
+  beside?: ReactNode;
 }) {
   const shares = roomShares(rooms);
   const palette = donutPalette(studio?.accentHex ?? null, shares.length);
-  const stages = docStages(schedule, totals);
+  const stages = docStages(schedule, totals, salesTotalPaise);
   const gstOn = totals.gstPaise > 0;
-  const workTotal = rooms.reduce((a, x) => a + x.subPaise, 0);
   return (
     <>
       {rooms.length > 0 ? (
@@ -354,10 +399,7 @@ export function DocSummary({
                     <td className="r">{n(s.paise)}</td>
                   </tr>
                 ))}
-                <tr className="qd-sub">
-                  <td colSpan={2}>Total</td>
-                  <td className="r">{n(workTotal)}</td>
-                </tr>
+                {/* No Total row here (owner, 14 Nov 2026): the totals box below ends on Total Project Value. */}
               </tbody>
             </table>
             <Donut shares={shares} palette={palette} />
@@ -365,16 +407,18 @@ export function DocSummary({
         </div>
       ) : null}
 
-      <div className="qd-keep qd-totalsbox">
+      <div className={`qd-keep qd-totalsbox${beside ? ' qd-totalsbeside' : ''}`}>
         <table className="qd-tbl qd-totals">
           <tbody>
             <Row k="Sum-Total (MO-01)  ·  Modular" v={n(totals.modularPaise)} />
             <Row k="Sum-Total (NM-01)  ·  Non-Modular" v={n(totals.onsitePaise)} />
             {totals.feePaise > 0 || feeBps > 0 ? <Row k={`Professional fees (${Math.round(feeBps / 100)}%)`} v={n(totals.feePaise)} /> : null}
             <Row k="Sub-Total" v={n(totals.subTotalPaise)} bold />
-            <Row k={`Discount on Modular (${Math.round(discountBps / 100)}%)`} v={n(totals.discountPaise)} />
+            {discountBps > 0 ? <Row k={`Discount on Modular (${Math.round(discountBps / 100)}%)`} v={n(totals.discountPaise)} /> : null}
             {totals.onSpotPaise ? <Row k={`${onSpotLabel || DEFAULT_DISCOUNT_NAME} (₹)`} v={n(totals.onSpotPaise)} /> : null}
-            {gstOn ? (
+            {gstInside ? (
+              <GstInsideRows totalPaise={totals.totalPaise} />
+            ) : gstOn ? (
               <>
                 <Row k="Total Project Value (before GST)" v={n(totals.beforeTaxPaise)} bold />
                 <Row k={`GST (${Math.round(gstBps / 100)}%)`} v={n(totals.gstPaise)} />
@@ -391,7 +435,41 @@ export function DocSummary({
             )}
           </tbody>
         </table>
+        {beside}
       </div>
+
+      {/* Both quotations side by side at the end (owner, 14 Nov 2026: "at the end, not at the start"; 24 Nov 2026:
+          "it should show price and discounted price both for both the quotation and then show the difference"). */}
+      {compare ? (
+        <div className="qd-keep qd-section" data-testid="compare-prices">
+          <table className="qd-tbl">
+            <thead>
+              <tr className="qd-cols">
+                <th></th>
+                <th className="r">{compare.initialLabel}</th>
+                <th className="r">{compare.finalLabel}</th>
+                <th className="r">Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(
+                [
+                  ['Price', compare.initialPricePaise, compare.finalPricePaise],
+                  ['Discount', compare.initialPricePaise - compare.initialPaise, compare.finalPricePaise - compare.finalPaise],
+                  ['Discounted price', compare.initialPaise, compare.finalPaise],
+                ] as const
+              ).map(([k, a, b]) => (
+                <tr key={k} className={k === 'Discounted price' ? 'qd-sub' : undefined}>
+                  <td>{k}</td>
+                  <td className="r">{k === 'Discount' && a > 0 ? `− ${r(a)}` : r(a)}</td>
+                  <td className="r">{k === 'Discount' && b > 0 ? `− ${r(b)}` : r(b)}</td>
+                  <td className="r">{b === a ? '—' : `${(k === 'Discount' ? a > b : b > a) ? '+' : '−'} ${r(Math.abs(b - a))}`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
 
       {stages.length > 0 ? (
         <div className="qd-section">
@@ -416,9 +494,24 @@ export function DocSummary({
                   <td className="r">{n(s.amountPaise)}</td>
                 </tr>
               ))}
+              {/* The stages' total at the end (owner, 14 Nov 2026). */}
+              <tr className="qd-sub">
+                <td colSpan={2}>Total</td>
+                <td className="r">{n(stages.reduce((a, s) => a + s.amountPaise, 0))}</td>
+              </tr>
             </tbody>
           </table>
           <p className="qd-note">{STAGES_NOTE}</p>
+        </div>
+      ) : null}
+
+      {/* General notes for the customer (owner, 12 Dec 2026): below the payment stages, above the terms. */}
+      {customerNotes?.trim() ? (
+        <div className="qd-keep qd-section" data-testid="customer-notes">
+          <div className="qd-roomhdr">Notes</div>
+          <p className="qd-customer-notes" style={{ whiteSpace: 'pre-line', margin: '8px 0 0', fontSize: 12.5, lineHeight: 1.5 }}>
+            {customerNotes.trim()}
+          </p>
         </div>
       ) : null}
 

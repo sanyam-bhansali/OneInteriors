@@ -37,8 +37,8 @@
  * `update.post`; filing a decision's options with the studio's cost is
  * `decision.create`. Two studio-wide settings are new: `crew.manage` and
  * `calendar.edit` (owner and PM, no assignment — they belong to the studio,
- * not a project). The customer confirming or disputing a payment is the
- * customer's own action, not a studio one, so it is not here.
+ * not a project). Customers no longer confirm or dispute payments (owner,
+ * 22 Nov 2026), so there is nothing for them here.
  *
  * ## Leads, quotations and bookings (Studio OS Phase 1)
  *
@@ -173,6 +173,8 @@ export type StudioAction =
   | 'design.work'
   /** Pick or change a project's designer, close the design (Phase 2). */
   | 'design.assign'
+  /** Put site supervisors on a project (owner, 6 Dec 2026: "Project manager assigns projects to site supervisors"). */
+  | 'site.assign'
   /** Set the studio's design steps (Settings, Design steps). */
   | 'design.template'
   /** See every designer's design projects and load (Phase 2). */
@@ -247,6 +249,7 @@ export const STUDIO_ACTIONS: readonly StudioAction[] = [
   'payments.template',
   'design.work',
   'design.assign',
+  'site.assign',
   'design.template',
   'design.workload',
   'crew.list',
@@ -309,6 +312,7 @@ const GRANTS: Record<Exclude<StudioRoleName, 'OWNER'>, readonly StudioAction[]> 
     'calendar.edit',
     'design.work',
     'design.assign',
+    'site.assign',
     'design.workload',
     'design.close',
     'project.closure',
@@ -393,6 +397,7 @@ const NEEDS_ASSIGNMENT: ReadonlySet<StudioAction> = new Set<StudioAction>([
   'project.read',
   'design.work',
   'design.assign',
+  'site.assign',
   'workorder.read',
   'workorder.build',
   /* Lifecycle: a designer sees crew money only on their own projects. Owner and accounts are studio-wide, so unchanged. */
@@ -403,8 +408,11 @@ const NEEDS_ASSIGNMENT: ReadonlySet<StudioAction> = new Set<StudioAction>([
   'signoff.request',
 ]);
 
-/** Accounts works across every project, so assignment never applies to it. */
-const STUDIO_WIDE_ROLES: ReadonlySet<StudioRoleName> = new Set(['OWNER', 'ACCOUNTS']);
+/**
+ * Accounts works across every project, so assignment never applies to it. Nor to a project manager
+ * (owner, 8 Dec 2026: "project manager should be able to see all projects").
+ */
+const STUDIO_WIDE_ROLES: ReadonlySet<StudioRoleName> = new Set(['OWNER', 'ACCOUNTS', 'PM']);
 
 export interface MemberRole {
   role: StudioRoleName;
@@ -430,6 +438,13 @@ export interface MemberRole {
    * page. Only read on a DESIGNER.
    */
   designHead?: boolean;
+  /**
+   * Director (owner, 24 Nov 2026: Anshu Ashis, accountant director, and
+   * Chandraveer Kumar): an owner whose home is projects first, with Leads and
+   * Quotations under More and read only (`DIRECTOR_REFUSED`). Everything else
+   * is the owner's. Only read on an OWNER.
+   */
+  director?: boolean;
   /**
    * Sales roles (owner, 22 Oct 2026): a SALES member's sales role and place
    * in the reporting tree, built per request (access.ts `memberFor`). Null
@@ -499,6 +514,67 @@ export interface CanContext {
 export const hasSalesRole = (member: MemberRole): member is MemberRole & { sales: SalesContext } => member.role === 'SALES' && !!member.sales;
 
 /**
+ * A sales rep reads quotations and changes none (owner, 22 Nov 2026: "sales rep shouldn't be able to edit the
+ * quotation … they can't edit at all, they just upload the floor plan on the lead and the quotation is created
+ * automatically"): a salesperson whose role does not build quotations (`quotes.build`; the Admin and Sales head
+ * roles, and a "Sales rep + quotations" role, do). The floor plan's automatic draft is still made for them, and
+ * marking the sales final and Convert keep their own permission.
+ */
+export function quoteReadOnly(member: MemberRole): boolean {
+  if (isDirector(member)) return true;
+  return member.role === 'SALES' && !can(member, 'quote.build');
+}
+
+/** A director (owner, 24 Nov 2026): an owner with leads and quotations read only. */
+export const isDirector = (member: MemberRole): boolean => member.role === 'OWNER' && member.director === true;
+
+/**
+ * What a director is told when a lead or quotation write is refused (owner,
+ * 24 Nov 2026: "if someone tries to make some changes there it should
+ * trigger a msg that only the owner of this lead can make changes").
+ */
+export const DIRECTOR_CHANGE_REFUSED = 'Only the owner of this lead can make changes.';
+
+/**
+ * The message for a refused lead or quotation write: `DIRECTOR_CHANGE_REFUSED`
+ * when the person refused is a director (that is why they were refused), else
+ * the site's own message. Takes the member, or anything carrying one (a
+ * `LeadScope`); null or undefined keeps the fallback. Staff viewing as a
+ * director (`viewOnly`) are refused for viewing, so they keep the fallback.
+ */
+export function refusalFor(who: MemberRole | { member: MemberRole } | null | undefined, fallback: string): string {
+  if (!who) return fallback;
+  const member = 'member' in who ? who.member : who;
+  return isDirector(member) && member.viewOnly !== true ? DIRECTOR_CHANGE_REFUSED : fallback;
+}
+
+/**
+ * What a director may not do (owner, 24 Nov 2026: "for leads as well as
+ * quotation, they only have read only access"): every lead and quotation
+ * write, the sales team and lead settings, and the leads list download.
+ * Reading leads, the pool and lead analytics stays. Recording a booking
+ * advance and refunding it are money (Anshu is the accountant director), so
+ * they stay too.
+ */
+export const DIRECTOR_REFUSED: ReadonlySet<StudioAction> = new Set<StudioAction>([
+  'lead.edit',
+  'lead.call',
+  'lead.add',
+  'lead.assign',
+  'lead.merge',
+  'lead.delete',
+  'lead.import',
+  'lead.export',
+  'lead.claim',
+  'lead.bulk',
+  'lead.settings',
+  'team.sales',
+  'quote.write',
+  'quote.salesFinal',
+  'quote.build',
+]);
+
+/**
  * The roles that only make sense with the full software (owner, 14 Oct
  * 2026): in a studio without it they can do nothing, and their home says so.
  */
@@ -527,6 +603,7 @@ export const FULL_SOFTWARE_ACTIONS: ReadonlySet<StudioAction> = new Set<StudioAc
   'crew.manage',
   'design.work',
   'design.assign',
+  'site.assign',
   'design.template',
   'design.workload',
   'crew.list',
@@ -553,7 +630,10 @@ export const FULL_SOFTWARE_ACTIONS: ReadonlySet<StudioAction> = new Set<StudioAc
  */
 /** What a design head may do beyond a designer: see every designer's load. */
 /* And starts projects from a sales final (owner, 27 Oct 2026: "a start a project option to Renuka"). */
-const DESIGN_HEAD_ACTIONS: ReadonlySet<StudioAction> = new Set<StudioAction>(['design.workload', 'project.create']);
+/* And records payments received, on every project (owner, 12 Nov 2026: "Renuka Designer head should have access to add payment received"). */
+/* And assigns the designer to a new project (owner, 13 Nov 2026: "Renuka needs to then assign it to a designer"). */
+/* And assigns warranty claims, with a fix-by date (owner, 20 Nov 2026: Renuka assigns raised claims; docs/studio-os/AFTERCARE.md). */
+const DESIGN_HEAD_ACTIONS: ReadonlySet<StudioAction> = new Set<StudioAction>(['design.workload', 'project.create', 'payment.record', 'design.assign', 'snag.accept']);
 
 export function can(member: MemberRole, action: StudioAction, ctx: CanContext = {}): boolean {
   if (member.status !== 'ACTIVE') return false;
@@ -561,7 +641,8 @@ export function can(member: MemberRole, action: StudioAction, ctx: CanContext = 
   if (member.viewOnly === true && !READ_ACTIONS.has(action)) return false;
   /* The pilot switch (studio/pilot.ts): checked before the owner's "everything". */
   if (member.fullSoftware === false && (FULL_SOFTWARE_ROLES.includes(member.role) || FULL_SOFTWARE_ACTIONS.has(action))) return false;
-  if (member.role === 'OWNER') return true;
+  /* A director: the owner's everything, but leads and quotations read only. */
+  if (member.role === 'OWNER') return !(member.director === true && DIRECTOR_REFUSED.has(action));
   /* Sales roles (owner, 22 Oct 2026): the role and its reach decide, not GRANTS. */
   if (hasSalesRole(member)) return canBySalesRole(member.sales, action, ctx);
   const head = member.role === 'DESIGNER' && member.designHead === true;
@@ -637,6 +718,8 @@ export function poolVisibleTo(member: MemberRole & { id: string; studioId: strin
  * lead assigned to them (a quotation with no lead is not theirs to see).
  */
 export function quotesVisibleTo(member: MemberRole & { id: string; studioId: string }): Prisma.StudioQuoteWhereInput {
+  /* A director reads every quotation of the studio and writes none (quotes.ts `quoteScope`). */
+  if (isDirector(member) && member.status === 'ACTIVE') return { studioId: member.studioId };
   /* A read: a staff view sees the quotations the member sees (`asSeenBy`); writing still asks `can()`. */
   if (!can(asSeenBy(member), 'quote.write', { assigned: true })) return { studioId: member.studioId, id: { in: [] } };
   /* Sales roles: the quotations of the leads they may see (writing still asks `quote.write` on the lead). */
@@ -686,5 +769,5 @@ export const isSeat = (m: { status: StudioMemberStatusName }): boolean => m.stat
  */
 export const sessionDaysFor = (role: StudioRoleName): number => (role === 'SUPERVISOR' ? 90 : 30);
 
-/** Roles that are put on particular projects (site chips on Settings → Team). */
-export const PICKS_SITES: readonly StudioRoleName[] = ['PM', 'SUPERVISOR'];
+/** Roles that are put on particular projects (site chips on Settings → Team). A PM sees every project (8 Dec 2026). */
+export const PICKS_SITES: readonly StudioRoleName[] = ['SUPERVISOR'];

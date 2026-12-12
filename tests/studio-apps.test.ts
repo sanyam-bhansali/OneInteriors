@@ -9,12 +9,17 @@ const keys = (role: StudioRoleName) => appsFor(m(role)).map((a) => a.key);
 
 describe('studio apps (UI handoff 12 Oct 2026)', () => {
   it('the owner sees every app, Leads then Quotations then Projects (1 Nov 2026)', () => {
-    expect(keys('OWNER')).toEqual(['clients', 'quotes', 'projects', 'documents', 'site', 'money', 'vendors', 'today', 'calendar', 'chats', 'intros', 'rates', 'team']);
+    expect(keys('OWNER')).toEqual(['clients', 'quotes', 'projects', 'documents', 'site', 'money', 'vendors', 'today', 'calendar', 'chats', 'intros', 'rates', 'ask', 'team']);
     expect(appsFor(m('OWNER'))[0].name).toBe('Leads');
   });
 
+  it('Ask is the owner\'s alone: not a director, PM or anyone else (owner, 12 Dec 2026)', () => {
+    expect(appsFor({ role: 'OWNER', status: 'ACTIVE', director: true }).map((a) => a.key)).not.toContain('ask');
+    for (const role of ['PM', 'SALES', 'DESIGNER', 'ACCOUNTS', 'SUPERVISOR'] as const) expect(keys(role)).not.toContain('ask');
+  });
+
   it('every role keeps that order', () => {
-    expect(keys('PM')).toEqual(['clients', 'quotes', 'projects', 'documents', 'site', 'today', 'calendar', 'chats', 'rates', 'team']);
+    expect(keys('PM')).toEqual(['projects', 'documents', 'calendar']); // owner, 8 Dec 2026
     expect(keys('DESIGNER')).toEqual(['projects', 'documents', 'calendar', 'chats']);
   });
 
@@ -39,10 +44,8 @@ describe('studio apps (UI handoff 12 Oct 2026)', () => {
     }
   });
 
-  it('a project manager sees no Vendors app until they may open crew rates, and Settings rather than Team', () => {
-    const pm = appsFor(m('PM'));
-    expect(pm.map((a) => a.key)).not.toContain('vendors');
-    expect(pm.find((a) => a.key === 'team')?.name).toBe('Settings');
+  it('a project manager sees Projects, Documents and Calendar only (owner, 8 Dec 2026)', () => {
+    expect(keys('PM')).toEqual(['projects', 'documents', 'calendar']);
   });
 
   it("a designer's Projects opens their design page", () => {
@@ -70,13 +73,12 @@ describe('studio apps (UI handoff 12 Oct 2026)', () => {
     expect(appsFor({ role: 'OWNER', status: 'SUSPENDED' })).toEqual([]);
   });
 
-  it("Quotations carries Hauspire's top bar: First Quote, Full Builder, My Quotations, Products, Terms (13 Oct 2026)", () => {
+  it('Quotations: one builder tab (19 Nov 2026; was First Quote + Full Builder), My Quotations, Products, Terms', () => {
     const tabs = (role: StudioRoleName) => appsFor(m(role)).find((a) => a.key === 'quotes')?.tabs.map((t) => t.label);
     /* To build (quotation requests, owner 22 Oct 2026): owner and PM hand requests over. */
-    expect(tabs('OWNER')).toEqual(['First Quote', 'Full Builder', 'My Quotations', 'To build', 'Products', 'Terms']);
-    expect(tabs('PM')).toEqual(['First Quote', 'Full Builder', 'My Quotations', 'To build', 'Products', 'Terms']);
+    expect(tabs('OWNER')).toEqual(['Quotation builder', 'My Quotations', 'To build', 'Products', 'Terms']);
     /* A salesperson opens neither the product master nor the studio's terms. */
-    expect(tabs('SALES')).toEqual(['First Quote', 'Full Builder', 'My Quotations']);
+    expect(tabs('SALES')).toEqual(['Quotation builder', 'My Quotations']);
     expect(mayOpen(m('SALES'), '/studio/quotations/terms')).toBe(false);
     expect(mayOpen(m('SALES'), '/studio/quotations/builder')).toBe(true);
   });
@@ -101,7 +103,8 @@ describe('studio apps (UI handoff 12 Oct 2026)', () => {
     expect(appForPath('/studio/rates')?.key).toBe('rates');
     expect(appsFor(m('OWNER')).find((a) => a.key === 'rates')?.href).toBe('/studio/products');
     expect(tabForPath('/studio/quotations/terms', quotes.tabs)?.label).toBe('Terms');
-    expect(tabForPath('/studio/quotations/builder', quotes.tabs)?.label).toBe('Full Builder');
+    expect(tabForPath('/studio/quotations/builder', quotes.tabs)?.label).toBe('Quotation builder');
+    expect(tabForPath('/studio/quotations/first', quotes.tabs)?.label).toBe('Quotation builder');
     expect(tabForPath('/studio/quotations/abc', quotes.tabs)?.label).toBe('My Quotations');
   });
 

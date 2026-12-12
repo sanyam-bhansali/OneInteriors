@@ -25,21 +25,7 @@
  */
 
 import type { MemberRole } from './roles';
-import {
-  CREWS_HOME,
-  CREW_SETTINGS_PATH,
-  DESIGN_HOME,
-  DESIGN_STEPS_PATH,
-  DOCUMENTS_HOME,
-  PAYMENTS_HOME,
-  SITE_CREW_PATH,
-  SITE_HOME,
-  homeFor,
-  isFullSoftwarePath,
-  mayOpen,
-  needsFullSoftware,
-  SOCIETIES_PATH,
-} from './surfaces';
+import { AGREEMENT_PATH, CREWS_HOME, INVOICE_SETTINGS_PATH, CREW_SETTINGS_PATH, DESIGN_HOME, DESIGN_STEPS_PATH, DOCUMENTS_HOME, HOLIDAYS_PATH, PAYMENTS_HOME, SERVICE_VISITS_PATH, SITE_CREW_PATH, SITE_HOME, SOCIETIES_PATH, homeFor, isFullSoftwarePath, mayOpen, needsFullSoftware } from './surfaces';
 
 /** The closed areas, each with its own "coming soon". */
 export type PilotArea = 'projects' | 'design' | 'site' | 'money' | 'vendors' | 'team' | 'listing' | 'societies';
@@ -62,7 +48,7 @@ export const PILOT_SOON: Record<PilotArea, { title: string; what: string; meanwh
     meanwhile: null,
   },
   money: {
-    title: 'Payments desk',
+    title: 'Accounts & Finance',
     what: 'Every project’s payment stages, what is due, and receipts recorded by your accounts team.',
     meanwhile: 'Booking advances on your quotations are recorded as before.',
   },
@@ -93,12 +79,20 @@ const AREA_PATHS: readonly [string, PilotArea][] = [
   /* Chats with clients (1 Nov 2026) are about their projects. */
   ['/studio/chats', 'projects'],
   ['/studio/updates', 'projects'],
+  /* Service visits after the handover (owner, 20 Nov 2026) are about projects. */
+  [SERVICE_VISITS_PATH, 'projects'],
   [DESIGN_HOME, 'design'],
   [DESIGN_STEPS_PATH, 'design'],
+  /* Holidays move design plans (owner, 13 Nov 2026). */
+  [HOLIDAYS_PATH, 'design'],
+  /* The client agreement is signed at design closure (owner, 21 Nov 2026). */
+  [AGREEMENT_PATH, 'design'],
   [DOCUMENTS_HOME, 'design'],
   [SITE_HOME, 'site'],
   [SITE_CREW_PATH, 'site'],
   [PAYMENTS_HOME, 'money'],
+  /* Invoices are for the project's payment stages (owner, 21 Nov 2026). */
+  [INVOICE_SETTINGS_PATH, 'money'],
   [CREWS_HOME, 'vendors'],
   [CREW_SETTINGS_PATH, 'vendors'],
   ['/studio/listing', 'listing'],
@@ -125,6 +119,9 @@ export function doorFor(member: MemberRole, path: string): { kind: 'open' } | { 
   if (mayOpen(member, path)) return { kind: 'open' };
   const area = member.fullSoftware === false && !needsFullSoftware(member.role) ? pilotAreaFor(path) : null;
   if (area && mayOpen({ ...member, fullSoftware: true }, path)) return { kind: 'soon', area };
+  /* A site supervisor tapping a project notice (extra work approved, released…) lands on that project's site page, not home (owner, 6 Dec 2026). */
+  const project = member.role === 'SUPERVISOR' ? /^\/studio\/projects\/([A-Za-z0-9_-]{1,64})(?:[/?#]|$)/.exec(path) : null;
+  if (project && mayOpen(member, `/studio/site/project/${project[1]}`)) return { kind: 'home', to: `/studio/site/project/${project[1]}` };
   return { kind: 'home', to: homeFor(member.role, member.fullSoftware) };
 }
 

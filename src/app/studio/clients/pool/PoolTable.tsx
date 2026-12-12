@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { SELECT_FIRST, type BulkAction } from '@/modules/studio-sales/bulk-rules';
 import { NOT_SET } from '@/modules/studio-sales/lead-filters';
-import { relTime, seesFullLead, sourceLabel, type LeadView } from '@/modules/studio-sales/lead-view';
+import { nameMatches } from '@/modules/studio-sales/name-match';
+import { emptyPoolMessage } from '@/modules/studio-sales/pool-empty';
+import { mayAssignPoolRow, relTime, seesFullLead, sourceLabel, type LeadView } from '@/modules/studio-sales/lead-view';
 import { assignLeadsAction } from '../../sales-actions';
 import { Avatar, SelectMenu, StageBadge, btnOutline } from '../ax-ui';
 import { BulkBar, ClaimOne } from '../LeadList';
@@ -29,9 +31,13 @@ export function PoolTable({
   seesAll,
   assigner = seesAll,
   team = null,
+  seesMany = seesAll,
+  assignTeam = null,
   meId = '',
   moveTo = [],
   showingAll,
+  owner = 'pool',
+  salespeople = people,
   groups,
   groupKey,
   stages,
@@ -45,12 +51,20 @@ export function PoolTable({
   seesAll: boolean;
   /** May give leads out (sales roles: `lead.assign`). */
   assigner?: boolean;
+  /** Sees more than their own leads (every lead, or their team's): All leads and the salesperson picker (owner, 3 Dec 2026). */
+  seesMany?: boolean;
   /** Sales roles: their team, when their leads reach it (team pool leads open in full). */
   team?: string[] | null;
+  /** Whose leads they may give out: their team (a team `leads.assign`), or null for anyone's. */
+  assignTeam?: string[] | null;
   meId?: string;
   /** Pools a lead may be moved into (`studio` or a head's id). */
   moveTo?: { key: string; label: string }[];
   showingAll: boolean;
+  /** The Salesperson picker: `pool`, `all`, `me` or a member id (owner, 13 Nov 2026). */
+  owner?: string;
+  /** Everyone the picker offers (not narrowed to one head's team). */
+  salespeople?: { id: string; name: string }[];
   groups: { key: string; label: string; values: { value: string; n: number }[] }[];
   groupKey: string;
   stages: { id: string; name: string; kind: string }[];
@@ -100,6 +114,10 @@ export function PoolTable({
     setMatching(false);
   };
   const group = groups.find((g) => g.key === groupKey) ?? null;
+  /* Search the chips (owner, 3 Dec 2026: "salesperson should be able to search societies"): only the matching ones stay. */
+  const [chipQ, setChipQ] = useState('');
+  const chipLabel = (v: string) => (v === NOT_SET ? `No ${group?.label.toLowerCase() ?? ''}` : v);
+  const chips = group ? group.values.filter((v) => nameMatches(chipLabel(v.value), chipQ)) : [];
   const goGroup = (key: string) => {
     const p = new URLSearchParams(query);
     if (key) p.set('group', key);
@@ -119,20 +137,26 @@ export function PoolTable({
         <span style={{ fontSize: 15, fontWeight: 600 }}>
           <span className="mono">{total.toLocaleString('en-IN')}</span> {showingAll ? 'leads' : 'unassigned'}
         </span>
-        {seesAll ? (
-          <label className="hstack sm" style={{ gap: 6 }} title="Include leads that already have an owner">
-            <input
-              type="checkbox"
-              checked={showingAll}
-              onChange={(e) => {
-                const p = new URLSearchParams(query);
-                if (e.target.checked) p.set('all', '1');
-                else p.delete('all');
-                router.push(`/studio/clients/pool?${p.toString()}`);
-              }}
-            />
-            All leads
-          </label>
+        {seesMany ? (
+          /* Salesperson (owner, 13 Nov 2026; a team head too, 3 Dec 2026): the pool, everyone's leads, or one person's. */
+          <SelectMenu
+            value={owner}
+            options={[
+              { value: 'pool', label: 'Unassigned (pool)' },
+              { value: 'all', label: 'All leads' },
+              { value: 'me', label: 'My leads' },
+              ...salespeople.filter((p) => p.id !== meId).map((p) => ({ value: p.id, label: p.name })),
+            ]}
+            onChange={(v) => {
+              const p = new URLSearchParams(query);
+              p.delete('owner');
+              p.delete('all');
+              p.delete('pool');
+              if (v !== 'pool') p.set('all', '1');
+              if (v !== 'pool' && v !== 'all') p.set('owner', v);
+              router.push(`/studio/clients/pool?${p.toString()}`);
+            }}
+          />
         ) : null}
         {groups.length > 0 ? (
           <SelectMenu value={groupKey} options={[{ value: '', label: 'No grouping' }, ...groups.map((g) => ({ value: g.key, label: `Group by ${g.label.toLowerCase()}` }))]} onChange={goGroup} />
@@ -151,13 +175,27 @@ export function PoolTable({
       </div>
 
       {group ? (
-        <div className="card" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }}>
-          {group.values.map((v) => (
+        <div className="card" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12, alignItems: 'center' }}>
+          {group.values.length > 8 ? (
+            <input
+              type="search"
+              aria-label={`Search ${group.label.toLowerCase()}`}
+              value={chipQ}
+              onChange={(e) => setChipQ(e.target.value)}
+              placeholder={`Search ${group.label.toLowerCase()}…`}
+              className="fld sm"
+              style={{ width: '100%', maxWidth: 320, background: 'var(--paper)' }}
+              data-testid="group-chip-search"
+            />
+          ) : null}
+          {group.values.length > 8 ? <span style={{ flexBasis: '100%', height: 0 }} aria-hidden /> : null}
+          {chips.map((v) => (
             <button key={v.value} type="button" onClick={() => pickGroupValue(v.value)} className={btnOutline} title={`Show only these, then select and give them out`}>
-              {v.value === NOT_SET ? `No ${group.label.toLowerCase()}` : v.value}
+              {chipLabel(v.value)}
               <span className="mono muted">{v.n.toLocaleString('en-IN')}</span>
             </button>
           ))}
+          {chips.length === 0 ? <span className="muted">No {group.label.toLowerCase()} matches “{chipQ.trim()}”.</span> : null}
         </div>
       ) : null}
 
@@ -251,14 +289,14 @@ export function PoolTable({
                       <span className={`chip xs ${l.source === 'ONE_INTERIORS' ? 'oi' : ''}`}>{sourceLabel(l)}</span>
                     </td>
                     <td className={`${TD} sub`}>{now ? relTime(l.createdAt, now) : ''}</td>
-                    <td className={TD}>{assigner ? <AssignRow id={l.id} people={people} current={l.assignedToName} moveTo={moveTo.filter((m) => m.key !== (l.poolTeamId ?? 'studio'))} /> : <ClaimOne id={l.id} />}</td>
+                    <td className={TD}>{assigner && mayAssignPoolRow(meId, assignTeam, l) ? <AssignRow id={l.id} people={people} current={l.assignedToName} moveTo={moveTo.filter((m) => m.key !== (l.poolTeamId ?? 'studio'))} /> : <ClaimOne id={l.id} />}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-        {rows.length === 0 ? <p className="muted" style={{ margin: 0, padding: '32px 16px', textAlign: 'center' }}>{showingAll ? 'No leads here.' : 'Nothing in the pool — every lead has an owner.'}</p> : null}
+        {rows.length === 0 ? <p className="muted" style={{ margin: 0, padding: '32px 16px', textAlign: 'center' }}>{emptyPoolMessage(query, showingAll)}</p> : null}
       </section>
       {next ? <div ref={sentinel} style={{ height: 1 }} aria-hidden /> : null}
       {loading ? <p className="cl-foot">Loading…</p> : null}
@@ -285,3 +323,4 @@ function AssignRow({ id, people, current, moveTo = [] }: { id: string; people: {
     </div>
   );
 }
+

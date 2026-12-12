@@ -19,6 +19,8 @@ export type ProjectEvent =
   | { kind: 'handover-signed'; projectId: string; client: string; home: string; warrantyLabel: string }
   // Studio workspace Phase 2: a working day with no site update by 21:00 IST (to the office, and to ops on Assured).
   | { kind: 'site-missed'; projectId: string; home: string; studio: string; days: number; toOps: boolean }
+  // Owner, 5 Dec 2026: the supervisor's "too few carpenters" (or painters…) on site today, to the office and the project's team.
+  | { kind: 'site-manpower'; projectId: string; home: string; trade: string; present: number; by: string }
   // Studio workspace Phase 4: the rest of a snag's life.
   | { kind: 'snag-accepted'; snagId: string; title: string; fixByLabel: string }
   | { kind: 'snag-disputed'; snagId: string; title: string }
@@ -40,10 +42,6 @@ export type ProjectEvent =
   | { kind: 'geio-handover'; customer: string; home: string | null; note: string }
   // To ops: a customer asked for the Assured plan (portal/plans.ts). Ops confirms the fee and switches it.
   | { kind: 'assured-requested'; customer: string; studio: string; atSigning: boolean }
-  // Studio workspace Phase 5: the customer confirms a payment the studio recorded…
-  | { kind: 'payment-to-confirm'; stage: string; amountPaise: number; studio: string }
-  // …or says "I didn't pay this", which goes to our team (ops), not the studio.
-  | { kind: 'payment-disputed'; customer: string; studio: string; stage: string; amountPaise: number; note: string | null }
   // To the studio: a decision passed its date with no pick (customer delay from here).
   | { kind: 'decision-expired'; decisionId: string; title: string; projectId: string }
   // Studio OS Phase 1: leads, to the studio's people (never to a customer)
@@ -52,6 +50,8 @@ export type ProjectEvent =
   // Change orders and sign-offs (15 Oct 2026; project/change-orders.ts, project/signoffs.ts). To the customer once when sent (never WhatsApp); to the studio when answered.
   | { kind: 'extra-work'; studio: string; title: string; totalPaise: number }
   | { kind: 'extra-answered'; projectId: string; title: string; approved: boolean; totalPaise: number }
+  /** Paid and released: the site may start it (owner, 6 Dec 2026: the site supervisor hears of extra work). */
+  | { kind: 'extra-released'; projectId: string; title: string }
   | { kind: 'signoff-requested'; studio: string; what: string }
   | { kind: 'signoff-signed'; projectId: string; what: string; name: string }
   // Project documents (24 Oct 2026; DESIGN-PROCESS-PLAN.md §3.3), to the studio: the client approved a drawing, or asked for changes.
@@ -62,6 +62,8 @@ export type ProjectEvent =
   | { kind: 'decision-redo'; projectId: string; title: string; note: string }
   // To the studio: the client sent in their requirement form (owner, 1 Nov 2026; project/requirement-form.ts).
   | { kind: 'requirements-filled'; projectId: string }
+  // Convert (owner, 13 Nov 2026; studio-sales/convert.ts), to the design head: a converted lead's new project needs a designer.
+  | { kind: 'project-needs-designer'; projectId: string; client: string; by: string | null }
   // To the client, the evening before a booked visit (cron/site-reminders, the 18:00 run).
   | { kind: 'visit-tomorrow'; studio: string; purpose: string; time: string }
   // My work (owner, 15 Oct 2026; studio/my-work-rules.ts), to studio staff only: the morning digest,
@@ -75,10 +77,28 @@ export type ProjectEvent =
   | { kind: 'quote-request-done'; clientId: string; name: string; by: string | null; number: string | null }
   // Office meetings (owner, 27 Oct 2026; docs/studio-os/OFFICE-MEETINGS.md), to studio staff only, never a customer:
   // asked to one, an answer to the organiser, the meeting moved or cancelled.
-  | { kind: 'office-meeting'; what: 'asked' | 'accepted' | 'proposed' | 'moved' | 'cancelled'; by: string; meetingId: string; title: string; when: string };
+  | { kind: 'office-meeting'; what: 'asked' | 'accepted' | 'proposed' | 'moved' | 'cancelled'; by: string; meetingId: string; title: string; when: string }
+  // A project hold (owner, 20 Nov 2026: "head isn't told"), studio staff only: asked, to the design head and the owner;
+  // approved or declined, back to the one who asked.
+  | { kind: 'hold-asked'; projectId: string; client: string; by: string; reason: string }
+  | { kind: 'hold-decided'; projectId: string; client: string; by: string; approved: boolean }
+  // Leave (owner, 20 Nov 2026: "notification should pop for every approval"), studio staff only: asked, to the
+  // owner and the design head; approved or declined, back to the person.
+  | { kind: 'leave-asked'; name: string; from: string; to: string; work?: boolean }
+  | { kind: 'leave-decided'; by: string; from: string; to: string; approved: boolean; work?: boolean }
+  // After the handover (owner, 20 Nov 2026; docs/studio-os/AFTERCARE.md), studio staff only: a covered warranty claim, to the
+  // design head to assign; a booked service visit, to the office and the design head. And to the client: their visit is booked,
+  // or the studio moved, cancelled or finished it.
+  | { kind: 'warranty-claim'; projectId: string; client: string; title: string; area: string }
+  | { kind: 'service-booked'; projectId: string; client: string; category: string; when: string }
+  | { kind: 'service-confirmed'; category: string; when: string; studio: string }
+  // The client agreement (owner, 21 Nov 2026; docs/studio-os/CLIENT-AGREEMENT.md): ready for the client to e-sign; signed, to the studio.
+  | { kind: 'agreement-ready'; studio: string }
+  | { kind: 'agreement-signed'; projectId: string; client: string }
+  | { kind: 'service-changed'; what: 'moved' | 'cancelled' | 'done'; category: string; when: string; studio: string; note: string | null };
 
 /** Events a studio also gets by email: it works from a laptop, not our app. */
-export const EMAILED_TO_STUDIO: ProjectEvent['kind'][] = ['introduced', 'quote-signed', 'decision-made', 'snag-raised', 'lead-new', 'handover-signed'];
+export const EMAILED_TO_STUDIO: ProjectEvent['kind'][] = ['introduced', 'quote-signed', 'decision-made', 'snag-raised', 'lead-new', 'handover-signed', 'project-needs-designer', 'service-booked', 'agreement-signed'];
 
 export interface Message {
   title: string;
@@ -145,7 +165,7 @@ export function messageFor(e: ProjectEvent): Message {
     case 'snag-fixed':
       return {
         template: 'snag.fixed',
-        title: 'Snag fixed',
+        title: 'Snag fixed and closed',
         body: clip(e.title, 160),
         url: `/app/snags`,
       };
@@ -243,20 +263,6 @@ export function messageFor(e: ProjectEvent): Message {
         ),
         url: '/ops/introductions',
       };
-    case 'payment-to-confirm':
-      return {
-        template: 'payment.to-confirm',
-        title: `Did you pay ${formatINR(e.amountPaise)}? · ${e.studio}`,
-        body: clip(`${e.studio} marked ${formatINR(e.amountPaise)} for ${e.stage} as received. Confirm it, or tell us if you didn't pay it.`, 160),
-        url: '/app/project',
-      };
-    case 'payment-disputed':
-      return {
-        template: 'payment.disputed',
-        title: `Payment disputed · ${clip(e.customer, 40)}`,
-        body: clip(`${e.customer} says they did not pay ${formatINR(e.amountPaise)} for ${e.stage} (${e.studio}).${e.note ? ` “${e.note}”` : ''}`, 160),
-        url: '/ops/introductions',
-      };
     case 'lead-assigned':
       return {
         template: 'lead.assigned',
@@ -285,6 +291,13 @@ export function messageFor(e: ProjectEvent): Message {
         body: clip(e.approved ? `${e.title} (${formatINR(e.totalPaise)}): approved. Accounts records the payment, then release it.` : `${e.title}: the client declined. Their reason is on the project.`, 160),
         url: `/studio/projects/${e.projectId}?tab=extras`,
       };
+    case 'extra-released':
+      return {
+        template: 'extra.released',
+        title: 'Extra work released',
+        body: clip(`${e.title}: paid and released. The site may start it.`, 160),
+        url: `/studio/projects/${e.projectId}?tab=extras`,
+      };
     case 'signoff-requested':
       return {
         template: 'project.signoff',
@@ -297,6 +310,13 @@ export function messageFor(e: ProjectEvent): Message {
         template: 'visit.answered',
         title: e.confirmed ? 'The client will be there' : 'The client asks for another day',
         body: clip(e.confirmed ? `${e.purpose}, ${e.when}: confirmed.` : `${e.purpose}, ${e.when}: ${e.reason ?? 'asked to move it'}`, 160),
+        url: `/studio/projects/${e.projectId}?tab=design`,
+      };
+    case 'project-needs-designer':
+      return {
+        template: 'project.needs-designer',
+        title: `New project: ${clip(e.client, 60)} needs a designer`,
+        body: clip(`${e.by ? `${e.by} converted` : 'Converted'} ${e.client}. The sales handover is on the project, under Design. Assign a designer.`, 160),
         url: `/studio/projects/${e.projectId}?tab=design`,
       };
     case 'requirements-filled':
@@ -340,6 +360,13 @@ export function messageFor(e: ProjectEvent): Message {
         title: 'Decision date passed',
         body: clip(`${e.title}: not picked yet. Any delay from here is the customer's.`, 160),
         url: `/studio/projects/${e.projectId}`,
+      };
+    case 'site-manpower':
+      return {
+        template: 'site.manpower',
+        title: `Short of ${e.trade.toLowerCase()}s on site`,
+        body: clip(`${e.home}: ${e.by} says ${e.present === 0 ? 'no' : `only ${e.present}`} ${e.trade.toLowerCase()}${e.present === 1 ? ' is' : 's are'} on site today. Send more.`, 160),
+        url: `/studio/projects/${e.projectId}?tab=log`,
       };
     case 'site-missed':
       return {
@@ -420,5 +447,79 @@ export function messageFor(e: ProjectEvent): Message {
         url: `/studio/calendar/meetings#m-${e.meetingId}`,
       };
     }
+    case 'warranty-claim':
+      return {
+        template: 'warranty.claim',
+        title: `Warranty claim: ${clip(e.title, 60)}`,
+        body: clip(`${e.client}. Covered (${e.area}). Assign it with a fix-by date under Snags.`, 160),
+        url: `/studio/projects/${e.projectId}`,
+      };
+    case 'service-booked':
+      return {
+        template: 'service.booked',
+        title: `Service visit booked: ${e.category}`,
+        body: clip(`${e.client}, ${e.when}.`, 160),
+        url: '/studio/service-visits',
+      };
+    case 'service-confirmed':
+      return {
+        template: 'service.confirmed',
+        title: 'Your service visit is booked',
+        body: clip(`${e.category} visit by ${e.studio}, ${e.when}.`, 160),
+        url: '/app/aftercare',
+      };
+    case 'agreement-ready':
+      return {
+        template: 'agreement.ready',
+        title: 'Your agreement is ready to sign',
+        body: clip(`${e.studio} has sent your agreement. Read it and sign it with Aadhaar in the app.`, 160),
+        url: '/app/agreement',
+      };
+    case 'agreement-signed':
+      return {
+        template: 'agreement.signed',
+        title: `Agreement signed: ${clip(e.client, 60)}`,
+        body: 'The signed copy is in the client’s Locker.',
+        url: `/studio/projects/${e.projectId}`,
+      };
+    case 'service-changed':
+      return {
+        template: `service.${e.what}`,
+        title: e.what === 'moved' ? 'Your service visit was moved' : e.what === 'cancelled' ? 'Your service visit was cancelled' : 'Your service visit is done',
+        body: clip(
+          `${e.category} visit by ${e.studio}${e.what === 'moved' ? `, now ${e.when}` : `, ${e.when}`}.${e.note ? ` ${e.note}` : ''}`,
+          160,
+        ),
+        url: '/app/aftercare',
+      };
+    case 'hold-asked':
+      return {
+        template: 'hold.asked',
+        title: `${e.by} asks to put ${e.client} on hold`,
+        body: clip(`${e.reason}. Approve or decline it on the project.`, 160),
+        url: `/studio/projects/${e.projectId}#hold`,
+      };
+    case 'hold-decided':
+      return {
+        template: e.approved ? 'hold.approved' : 'hold.declined',
+        title: e.approved ? `${e.client} is on hold` : `Hold declined for ${e.client}`,
+        body: e.approved ? `${e.by} approved it. Nothing counts as late until it is taken off.` : `${e.by} declined it. The project runs as usual.`,
+        url: `/studio/projects/${e.projectId}#hold`,
+      };
+    case 'leave-asked':
+      return {
+        template: 'leave.asked',
+        // Working on a holiday (owner, 21 Nov 2026): asked like leave, paid double when approved beforehand.
+        title: e.work ? `${e.name} asks to work on a holiday` : `${e.name} asked for leave`,
+        body: `${e.from === e.to ? e.from : `${e.from} to ${e.to}`}. Approve or decline it in Leave and holidays.`,
+        url: '/studio/calendar/leave',
+      };
+    case 'leave-decided':
+      return {
+        template: e.approved ? 'leave.approved' : 'leave.declined',
+        title: e.work ? (e.approved ? 'Your holiday work is approved' : 'Your holiday work was declined') : e.approved ? 'Your leave is approved' : 'Your leave was declined',
+        body: `${e.from === e.to ? e.from : `${e.from} to ${e.to}`}, by ${e.by}.`,
+        url: '/studio/calendar/leave',
+      };
   }
 }

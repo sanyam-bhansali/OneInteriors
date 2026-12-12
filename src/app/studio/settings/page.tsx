@@ -1,14 +1,17 @@
 import type { Metadata } from 'next';
-import { myBranding, myTier } from '@/modules/studio-quote/store';
+import { myBranding, myPlan, myTier } from '@/modules/studio-quote/store';
 import { logoUploadEnabled, signedLogoUrl } from '@/modules/storage/studio-logo';
 import { BrandingForm } from './BrandingForm';
 import { LogoAndMark } from './LogoAndMark';
 import { BrandPages } from './BrandPages';
 import { WarrantyForm } from './WarrantyForm';
 import { myWarranty } from '@/modules/studio/warranty';
+import { ServiceChargesForm } from './ServiceChargesForm';
+import { myServiceSettings } from '@/modules/aftercare/store';
 import Link from 'next/link';
 import { currentMember } from '@/modules/studio/access';
 import { SETUP_PATH } from '@/modules/studio/surfaces';
+import { requireDoor } from '@/app/studio/door';
 
 export const metadata: Metadata = {
   title: 'Settings',
@@ -34,16 +37,20 @@ export const dynamic = 'force-dynamic';
  * they have not read.
  */
 export default async function SettingsPage() {
+  /* The door on every navigation, not only a full load (owner, 24 Nov 2026; app/studio/door.ts). */
+  await requireDoor('/studio/settings');
   const branding = await myBranding();
 
   /* In parallel: neither depends on the other, and the signed URL is a round
      trip to storage that should not sit behind a subscription lookup. */
-  const [logoUrl, tier, warranty, brandPageUrls, member] = await Promise.all([
+  const [logoUrl, tier, plan, warranty, brandPageUrls, member, service] = await Promise.all([
     signedLogoUrl(branding?.logoPath ?? null),
     myTier(),
+    myPlan(),
     myWarranty().catch(() => null),
     Promise.all((branding?.brandPages ?? []).map((p) => signedLogoUrl(p))),
     currentMember(),
+    myServiceSettings().catch(() => null),
   ]);
   /* The warranty follows the handover sign-off: a full-software setting (studio/pilot.ts). */
   const full = member?.fullSoftware !== false;
@@ -75,6 +82,7 @@ export default async function SettingsPage() {
             hasBranding={branding !== null}
             uploadEnabled={logoUploadEnabled()}
             tier={tier}
+            plan={plan}
             hideRequested={branding?.hideOurMark ?? false}
           />
         </div>
@@ -84,6 +92,22 @@ export default async function SettingsPage() {
         </div>
         {/* The project lifecycle (owner, 13 Oct 2026): months of warranty after the client signs off the handover. */}
         {warranty && full ? <WarrantyForm months={warranty.months} snagDays={warranty.snagDays} canEdit={warranty.canEdit} /> : null}
+        {/* Paid service visits after the handover (owner, 20 Nov 2026; docs/studio-os/AFTERCARE.md). */}
+        {service && full ? <ServiceChargesForm charges={service.charges} visits={service.visits} canEdit={service.canEdit} /> : null}
+        {/* The client agreement, signed at design closure (owner, 21 Nov 2026). */}
+        {full && (member?.role === 'OWNER' || member?.role === 'PM') ? (
+          <div className="card mt-6 max-w-[52rem]" data-testid="agreement-link">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>
+                <b>Client agreement</b>
+                <span className="muted block text-[13.5px]">The agreement your client e-signs with Aadhaar at design closure. Kept apart from the quotation&rsquo;s terms.</span>
+              </span>
+              <Link href="/studio/settings/agreement" className="btn sec sm">
+                Open the agreement
+              </Link>
+            </div>
+          </div>
+        ) : null}
         {/* The owner's setup quiz, again (owner, 14 Oct 2026). */}
         {member?.role === 'OWNER' ? (
           <div className="card mt-6 max-w-[52rem]" data-testid="setup-again">

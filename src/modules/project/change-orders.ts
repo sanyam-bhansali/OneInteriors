@@ -18,7 +18,7 @@ import 'server-only';
  *   all know it is owed, and the signed lines stay as signed.
  * - Accounts (or the owner; `payment.record`) records the money with the
  *   existing payment recording (payments-flow.ts `recordPayment`, the row
- *   carrying `changeOrderId`); the client confirms it as any payment. Once
+ *   carrying `changeOrderId`); it counts as paid once recorded. Once
  *   the recorded money covers it the order is PAID: "Ready to release".
  * - The studio releases it to the factory / the work.
  *
@@ -28,7 +28,7 @@ import 'server-only';
 
 import type { ChangeOrderStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { fromDb, toDb } from '@/lib/money';
+import { formatINR, fromDb, toDb } from '@/lib/money';
 import { notify, notifyStudio } from '@/modules/notify/service';
 import { readSignedStages } from '@/modules/portal/payments';
 import { signedDocUrls, storeProjectDoc } from '@/modules/storage/project-docs';
@@ -36,6 +36,7 @@ import { quotingStudioId } from '@/modules/studio/lead-scope';
 import type { QuoteUnitName, WorkCodeName } from '@/modules/studio-quote/pricing';
 import {
   canMove,
+  checkDaysRequired,
   checkDeclineReason,
   checkExtraLines,
   checkTitle,
@@ -44,7 +45,14 @@ import {
   extraTotals,
   extrasOpen,
   releaseRefusal,
+  checkScopeImpact,
+  checkScopeLines,
+  scopeImpactOf,
+  scopeImpactWords,
+  scopeMoveDays,
+  scopeTitle,
   sizeLabel,
+  type ScopeImpactView,
   STATUS_LABEL,
   TEXT_MAX,
   type ChangeOrderStatusName,
@@ -53,9 +61,12 @@ import {
 } from './change-order-rules';
 import { recordEvent, type ProjectActor } from './events';
 import { staffOn } from './flow-access';
-import { isBackfilled, rowStatuses } from './payment-ledger';
+import { isBackfilled, rowStatuses, type RowStatus } from './payment-ledger';
 import { lockProject, recordPayment, type RecordInput } from './payments-flow';
-import { dayFromDb, istDay } from './working-days';
+import { ELECTRICAL, electricalOpen, spreadOverUnpaid } from './electrical-rules';
+import { dayFromDb, dayToDb, istDay } from './working-days';
+import { holdDays } from '@/modules/studio-hold/rules';
+import { shiftPlanForClient } from '@/modules/studio-hold/store';
 
 export type ExtraResult = { ok: true; id?: string; message?: string } | { ok: false; error: string };
 
@@ -99,6 +110,11 @@ const ORDER_SELECT = {
   paidAt: true,
   releasedAt: true,
   cancelledAt: true,
+  scopeQuoteId: true,
+  daysRequired: true,
+  dueOn: true,
+  scopeImpact: true,
+  itemDueOn: true,
   lines: { orderBy: { sortOrder: 'asc' }, select: LINE_SELECT },
   events: { orderBy: { at: 'asc' }, select: { fromStatus: true, toStatus: true, actorType: true, text: true, at: true } },
   quoteChanges: { select: { stageIndex: true } },
@@ -125,7 +141,7 @@ const PAY_SELECT = {
 type PayRow = Prisma.HomeProjectPaymentGetPayload<{ select: typeof PAY_SELECT }>;
 
 /** Each order's payment rows with their ledger status, from every row on the project (corrections chain across rows). */
-export function paymentsByOrder(rows: readonly PayRow[]): Map<string, { amountPaise: number; status: 'confirmed' | 'earlier' | 'waiting' | 'disputed' | 'replaced'; receivedOn: string }[]> {
+export function paymentsByOrder(rows: readonly PayRow[]): Map<string, { amountPaise: number; status: RowStatus; receivedOn: string }[]> {
   const statuses = rowStatuses(
     rows.map((r) => ({
       id: r.id,
@@ -142,7 +158,7 @@ export function paymentsByOrder(rows: readonly PayRow[]): Map<string, { amountPa
     })),
   );
   const orderOf = new Map(rows.map((r) => [r.id, r.changeOrderId]));
-  const out = new Map<string, { amountPaise: number; status: 'confirmed' | 'earlier' | 'waiting' | 'disputed' | 'replaced'; receivedOn: string }[]>();
+  const out = new Map<string, { amountPaise: number; status: RowStatus; receivedOn: string }[]>();
   for (const r of statuses) {
     const order = orderOf.get(r.id);
     if (!order) continue;
@@ -216,7 +232,7 @@ export async function saveExtraDraft(projectId: string, input: ExtraDraftInput, 
     select: { phase: true, closedOutAt: true, paymentPhases: true, designFinalQuoteId: true, signedQuoteId: true },
   });
   if (!project) return { ok: false, error: 'That project is gone.' };
-  const open = extrasOpen(project.phase, project.closedOutAt !== null);
+  const open = extrasOpen(project.phase, project.closedOutAt !== null, project.designFinalQuoteId !== null);
   if (!open.ok) return open;
   if (!readSignedStages(project.paymentPhases)) return { ok: false, error: 'This project was not signed in the app, so there is no payment plan for extra work to land on.' };
   const products = await productsOf(staff.studioId);
@@ -320,7 +336,7 @@ export async function saveExtraDraft(projectId: string, input: ExtraDraftInput, 
 class Refused extends Error {}
 
 async function orderForStudio(id: string) {
-  return prisma.homeChangeOrder.findUnique({ where: { id: id.slice(0, 64) }, select: { id: true, projectId: true, status: true, number: true, title: true, totalPaise: true, photoDocumentId: true } });
+  return prisma.homeChangeOrder.findUnique({ where: { id: id.slice(0, 64) }, select: { id: true, projectId: true, status: true, number: true, title: true, totalPaise: true, photoDocumentId: true, kind: true } });
 }
 
 /** Send a draft to the client: they are told once, and the photo is filed in their locker. */
@@ -331,8 +347,13 @@ export async function sendExtra(id: string, now = new Date()): Promise<ExtraResu
   if (!staff.ok) return staff;
   if (!canMove(o.status, 'SENT_TO_CLIENT', 'studio')) return { ok: false, error: `It is ${STATUS_LABEL[o.status].toLowerCase()}, so it cannot be sent.` };
   if (fromDb(o.totalPaise) <= 0) return { ok: false, error: 'It has no price yet.' };
-  const project = await prisma.homeProject.findUnique({ where: { id: o.projectId }, select: { phase: true, closedOutAt: true } });
-  const open = project ? extrasOpen(project.phase, project.closedOutAt !== null) : ({ ok: false, error: 'That project is gone.' } as const);
+  const project = await prisma.homeProject.findUnique({ where: { id: o.projectId }, select: { phase: true, closedOutAt: true, designFinalQuoteId: true } });
+  /* The electrical bill can be sent in any phase until close-out (owner, 22 Nov 2026); extra work keeps its own gate. */
+  const open = !project
+    ? ({ ok: false, error: 'That project is gone.' } as const)
+    : o.kind === ELECTRICAL
+      ? electricalOpen(project.closedOutAt !== null)
+      : extrasOpen(project.phase, project.closedOutAt !== null, project.designFinalQuoteId !== null);
   if (!open.ok) return open;
   const moved = await prisma.$transaction(async (tx) => {
     const ok = await moveOrder(tx, o, 'SENT_TO_CLIENT', staff.actor, now, { sentAt: now });
@@ -369,7 +390,8 @@ export async function releaseExtra(id: string, now = new Date()): Promise<ExtraR
   const refusal = releaseRefusal(o.status, paid);
   if (refusal) return { ok: false, error: refusal };
   const moved = await prisma.$transaction((tx) => moveOrder(tx, o, 'RELEASED', staff.actor, now, { releasedAt: now, releasedById: staff.userId }));
-  return moved ? { ok: true, id: o.id, message: 'Released to the factory / the work.' } : { ok: false, error: 'Someone just changed this. Reload to see it.' };
+  if (moved) void notifyStudio(staff.studioId, { kind: 'extra-released', projectId: o.projectId, title: `Extra work ${o.number}: ${o.title}` });
+  return moved ?{ ok: true, id: o.id, message: 'Released to the factory / the work.' } : { ok: false, error: 'Someone just changed this. Reload to see it.' };
 }
 
 /**
@@ -380,7 +402,20 @@ export async function releaseExtra(id: string, now = new Date()): Promise<ExtraR
 export async function recordExtraPayment(id: string, input: Omit<RecordInput, 'stageIndex'>, receipt: File | null = null, now = new Date()): Promise<ExtraResult> {
   const o = await prisma.homeChangeOrder.findUnique({
     where: { id: id.slice(0, 64) },
-    select: { id: true, projectId: true, status: true, number: true, title: true, totalPaise: true, quoteChanges: { select: { stageIndex: true } }, project: { select: { paymentPhases: true } } },
+    select: {
+      id: true,
+      projectId: true,
+      status: true,
+      number: true,
+      title: true,
+      totalPaise: true,
+      scopeQuoteId: true,
+      daysRequired: true,
+      scopeImpact: true,
+      itemDueOn: true,
+      quoteChanges: { select: { stageIndex: true } },
+      project: { select: { paymentPhases: true } },
+    },
   });
   if (!o) return { ok: false, error: 'That extra work is gone.' };
   const staff = await staffOn(o.projectId, 'payment.record');
@@ -394,10 +429,200 @@ export async function recordExtraPayment(id: string, input: Omit<RecordInput, 's
   const rows = await prisma.homeProjectPayment.findMany({ where: { projectId: o.projectId }, select: PAY_SELECT });
   const paid = extraPaid(fromDb(o.totalPaise), paymentsByOrder(rows).get(o.id) ?? []);
   if (paid.covered && o.status === 'APPROVED') {
-    await prisma.$transaction((tx) => moveOrder(tx, o, 'PAID', staff.actor, now, { paidAt: now }));
+    let moved = 0;
+    const impact = scopeImpactOf({ scopeImpact: o.scopeImpact, daysRequired: o.daysRequired, itemDueOn: o.itemDueOn ? dayFromDb(o.itemDueOn) : null, builderScope: o.scopeQuoteId !== null });
+    await prisma.$transaction(async (tx) => {
+      const ok = await moveOrder(tx, o, 'PAID', staff.actor, now, { paidAt: now });
+      if (ok && impact) moved = await scopePaid(tx, { projectId: o.projectId, orderId: o.id, impact, label: o.title, byId: staff.userId, actor: staff.actor, now });
+    });
+    if (impact) return { ok: true, id: r.id, message: `Recorded. The additional scope is paid: the project is off hold${moved > 0 ? ` and the plan moved ${moved} day${moved === 1 ? '' : 's'} later, on the client's side` : ''}.` };
     return { ok: true, id: r.id, message: 'Recorded. The extra work is paid: it can be released.' };
   }
   return { ok: true, id: r.id, message: `Recorded. ${paid.openPaise > 0 ? 'Part paid so far.' : ''}`.trim() };
+}
+
+/**
+ * Additional scope paid (owner, 12 Nov 2026; 13 Nov: the whole project holds
+ * for every kind): its hold ends today and the plan moves later by the days
+ * on hold, plus the days the work needs only when it "moves the project", on
+ * the client's side. The days moved.
+ */
+async function scopePaid(tx: Tx, input: { projectId: string; orderId: string; impact: ScopeImpactView; label: string; byId: string; actor: ProjectActor; now: Date }): Promise<number> {
+  const today = istDay(input.now);
+  const hold = await tx.homeProjectHold.findFirst({ where: { projectId: input.projectId, changeOrderId: input.orderId, status: 'ON' }, select: { id: true, startedOn: true } });
+  const held = hold ? holdDays(hold.startedOn ? dayFromDb(hold.startedOn) : null, today, today) : 0;
+  const days = scopeMoveDays(held, input.impact);
+  if (hold) await tx.homeProjectHold.updateMany({ where: { id: hold.id, status: 'ON' }, data: { status: 'ENDED', endedOn: dayToDb(today), endedById: input.byId, shiftedDays: days } });
+  const workDays = input.impact.kind === 'MOVES_PROJECT' ? input.impact.days : 0;
+  const note = `${input.label}: paid after ${held} day${held === 1 ? '' : 's'} on hold${workDays > 0 ? `, and ${workDays} day${workDays === 1 ? '' : 's'} for the work` : ''}.`;
+  await shiftPlanForClient(tx, { projectId: input.projectId, days, note, byId: input.byId, actor: input.actor, now: input.now, ref: { changeOrderId: input.orderId } });
+  if (hold) await recordEvent(tx, { projectId: input.projectId, type: 'project.hold_ended', actor: input.actor, refId: hold.id, at: input.now, payload: { days, changeOrderId: input.orderId } });
+  return days;
+}
+
+/**
+ * Sends an additional-scope quotation to the client (owner, 12 Nov 2026):
+ * its lines become a change order priced like extra work (the quotation's
+ * discount and GST), with the days the work needs and its payment due today,
+ * the day it was built. The client approves the items, the amount and the
+ * days in the app.
+ */
+export async function sendAdditionalScope(projectId: string, quoteId: string, rawDays: unknown, now = new Date()): Promise<ExtraResult> {
+  const staff = await staffOn(projectId, 'extras.write');
+  if (!staff.ok) return staff;
+  const days = checkDaysRequired(rawDays);
+  if (!days.ok) return days;
+  const project = await prisma.homeProject.findUnique({ where: { id: projectId }, select: { phase: true, closedOutAt: true, paymentPhases: true, designFinalQuoteId: true } });
+  if (!project) return { ok: false, error: 'That project is gone.' };
+  const open = extrasOpen(project.phase, project.closedOutAt !== null, project.designFinalQuoteId !== null);
+  if (!open.ok) return open;
+  if (!readSignedStages(project.paymentPhases)) return { ok: false, error: 'This project has no signed payment plan for the additional scope to land on.' };
+  const q = await prisma.studioQuote.findFirst({
+    where: { id: quoteId.slice(0, 64), studioId: staff.studioId, scopeForProjectId: projectId },
+    select: { id: true, number: true, status: true, discountBps: true, gstBps: true, lines: { orderBy: { sortOrder: 'asc' }, select: { room: true, product: true, details: true, code: true, unit: true, widthMm: true, heightMm: true, qtyMilli: true, ratePaise: true, amountPaise: true } } },
+  });
+  if (!q) return { ok: false, error: 'That additional scope is not on this project.' };
+  if (q.status !== 'DRAFT') return { ok: false, error: 'This additional scope was sent already.' };
+  if (q.lines.length === 0) return { ok: false, error: 'Add the new items to the quotation first.' };
+  const lines = q.lines.map((l) => ({ ...l, ratePaise: fromDb(l.ratePaise), amountPaise: fromDb(l.amountPaise) }));
+  const totals = extraTotals(lines, { discountBps: q.discountBps, gstBps: q.gstBps });
+  if (totals.totalPaise <= 0) return { ok: false, error: 'This comes to nothing. Check the items.' };
+  const title = `Additional scope ${q.number}`;
+  try {
+    const id = await prisma.$transaction(async (tx) => {
+      await lockProject(tx, projectId);
+      const sent = await tx.studioQuote.updateMany({ where: { id: q.id, status: 'DRAFT' }, data: { status: 'ISSUED' } });
+      if (sent.count !== 1) throw new Refused('This additional scope was sent already.');
+      const last = await tx.homeChangeOrder.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } });
+      const row = await tx.homeChangeOrder.create({
+        data: {
+          projectId,
+          number: (last?.number ?? 0) + 1,
+          title,
+          reason: null,
+          quoteId: q.id,
+          scopeQuoteId: q.id,
+          daysRequired: days.days,
+          dueOn: dayToDb(istDay(now)),
+          discountBps: q.discountBps,
+          gstBps: q.gstBps,
+          workPaise: toDb(totals.workPaise),
+          discountPaise: toDb(totals.discountPaise),
+          gstPaise: toDb(totals.gstPaise),
+          totalPaise: toDb(totals.totalPaise),
+          createdById: staff.userId,
+          lines: { create: lines.map((l, i) => ({ productId: null, room: l.room, product: l.product, details: l.details, code: l.code, unit: l.unit, widthMm: l.widthMm, heightMm: l.heightMm, qtyMilli: l.qtyMilli, ratePaise: toDb(l.ratePaise), amountPaise: toDb(l.amountPaise), sortOrder: i })) },
+        },
+        select: { id: true, projectId: true, status: true },
+      });
+      await tx.homeChangeOrderEvent.create({ data: { changeOrderId: row.id, fromStatus: null, toStatus: 'DRAFT', actorType: staff.actor.type, actorId: staff.userId, at: now } });
+      await recordEvent(tx, { projectId, type: 'extra.created', actor: staff.actor, refId: row.id, at: now, payload: { lines: lines.length, totalPaise: totals.totalPaise, scope: true, daysRequired: days.days } });
+      await moveOrder(tx, row, 'SENT_TO_CLIENT', staff.actor, now, { sentAt: now });
+      return row.id;
+    });
+    if (staff.customerId) void notify(staff.customerId, { kind: 'extra-work', studio: staff.studioName, title, totalPaise: totals.totalPaise });
+    return { ok: true, id, message: `Sent to the client: ${title}, due today, ${days.days} day${days.days === 1 ? '' : 's'} more. Once they approve, the project is on hold until it is paid.` };
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, error: error.message };
+    throw error;
+  }
+}
+
+export interface SimpleScopeInput {
+  /** `{ item, details?, amount }` rows, 1 to 10: amounts in rupees, GST included. */
+  lines: unknown;
+  /** MOVES_PROJECT | WITHIN_TIMELINE | ITEM_ONLY. */
+  impact: unknown;
+  /** Days the project moves (MOVES_PROJECT). */
+  days?: unknown;
+  /** The day the item comes by, YYYY-MM-DD (ITEM_ONLY). */
+  date?: unknown;
+}
+
+/**
+ * Simple additional scope (owner, 13 Nov 2026): "Just a click: write the
+ * element, write the cost, write the days, send for approval. That's all."
+ * No quotation, no PDF, no discount: each line's amount is what the client
+ * pays, GST included. It goes straight to the client (the studio sees it on
+ * the project page as waiting for them); on their approval it lands on the
+ * project total, is due that day and the whole project holds until it is
+ * paid (`answerExtra`, `recordExtraPayment`). The designer on the project,
+ * the design head, the PM or the owner sends it (`extras.write`).
+ */
+export async function sendSimpleScope(projectId: string, input: SimpleScopeInput, now = new Date()): Promise<ExtraResult> {
+  const staff = await staffOn(projectId, 'extras.write');
+  if (!staff.ok) return staff;
+  const checked = checkScopeLines(input.lines);
+  if (!checked.ok) return checked;
+  const today = istDay(now);
+  const impact = checkScopeImpact({ impact: input.impact, days: input.days, date: input.date }, today);
+  if (!impact.ok) return impact;
+  const project = await prisma.homeProject.findUnique({ where: { id: projectId }, select: { phase: true, closedOutAt: true, paymentPhases: true, designFinalQuoteId: true } });
+  if (!project) return { ok: false, error: 'That project is gone.' };
+  if (!project.designFinalQuoteId) return { ok: false, error: 'Additional scope opens once the design final quotation is made.' };
+  const open = extrasOpen(project.phase, project.closedOutAt !== null, true);
+  if (!open.ok) return open;
+  if (!readSignedStages(project.paymentPhases)) return { ok: false, error: 'This project has no signed payment plan for the additional scope to land on.' };
+  const i = impact.impact;
+  const totalPaise = checked.totalPaise;
+  try {
+    const sent = await prisma.$transaction(async (tx) => {
+      await lockProject(tx, projectId);
+      const [last, scopes] = await Promise.all([
+        tx.homeChangeOrder.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } }),
+        tx.homeChangeOrder.count({ where: { projectId, OR: [{ scopeImpact: { not: null } }, { scopeQuoteId: { not: null } }] } }),
+      ]);
+      const title = scopeTitle(scopes);
+      const row = await tx.homeChangeOrder.create({
+        data: {
+          projectId,
+          number: (last?.number ?? 0) + 1,
+          title,
+          // Never a reason text (owner, 13 Nov 2026): the client sees item, details, cost and the impact.
+          reason: null,
+          quoteId: null,
+          scopeImpact: i.kind,
+          daysRequired: i.kind === 'MOVES_PROJECT' ? i.days : 0,
+          itemDueOn: i.kind === 'ITEM_ONLY' ? dayToDb(i.on) : null,
+          dueOn: dayToDb(today),
+          // "No discount on these. One line item costing, take it or leave it." Amounts include GST.
+          discountBps: 0,
+          gstBps: 0,
+          workPaise: toDb(totalPaise),
+          discountPaise: toDb(0),
+          gstPaise: toDb(0),
+          totalPaise: toDb(totalPaise),
+          createdById: staff.userId,
+          lines: {
+            create: checked.lines.map((l, n) => ({
+              productId: null,
+              room: null,
+              product: l.item,
+              details: l.details,
+              code: 'ONSITE' as const,
+              unit: 'UNIT' as const,
+              widthMm: null,
+              heightMm: null,
+              qtyMilli: 1000,
+              ratePaise: toDb(l.amountPaise),
+              amountPaise: toDb(l.amountPaise),
+              sortOrder: n,
+            })),
+          },
+        },
+        select: { id: true, projectId: true, status: true },
+      });
+      await tx.homeChangeOrderEvent.create({ data: { changeOrderId: row.id, fromStatus: null, toStatus: 'DRAFT', actorType: staff.actor.type, actorId: staff.userId, at: now } });
+      await recordEvent(tx, { projectId, type: 'extra.created', actor: staff.actor, refId: row.id, at: now, payload: { lines: checked.lines.length, totalPaise, scope: true, impact: i.kind } });
+      await moveOrder(tx, row, 'SENT_TO_CLIENT', staff.actor, now, { sentAt: now });
+      return { id: row.id, title };
+    });
+    if (staff.customerId) void notify(staff.customerId, { kind: 'extra-work', studio: staff.studioName, title: sent.title, totalPaise });
+    return { ok: true, id: sent.id, message: `Sent for approval: ${sent.title}, ${formatINR(totalPaise)} with GST (“${scopeImpactWords(i)}”). Once approved, it is due that day and the project is on hold until it is paid.` };
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, error: error.message };
+    throw error;
+  }
 }
 
 // ── The client answers ────────────────────────────────────────
@@ -414,6 +639,9 @@ export async function answerExtra(userId: string, id: string, answer: { approve:
       title: true,
       totalPaise: true,
       createdById: true,
+      scopeQuoteId: true,
+      scopeImpact: true,
+      kind: true,
       project: { select: { paymentPhases: true, introduction: { select: { studioId: true, brief: { select: { userId: true } } } } } },
     },
   });
@@ -433,16 +661,41 @@ export async function answerExtra(userId: string, id: string, answer: { approve:
   const stages = readSignedStages(o.project.paymentPhases);
   const actor: ProjectActor = { type: 'CUSTOMER', id: userId };
   const totalPaise = fromDb(o.totalPaise);
+  /* Additional scope: the 12 Nov builder-made kind or the 13 Nov simple kind. */
+  const scope = o.scopeQuoteId !== null || o.scopeImpact !== null;
   const moved = await prisma.$transaction(async (tx) => {
     await lockProject(tx, o.projectId);
-    const ok = await moveOrder(tx, o, to, actor, now, { decidedAt: now, decidedById: userId, declineReason: reason }, reason);
+    // Simple scope (owner, 13 Nov 2026): "once the client approves, it shows in Payments as due today".
+    const due = approve && o.scopeImpact !== null ? { dueOn: dayToDb(istDay(now)) } : {};
+    const ok = await moveOrder(tx, o, to, actor, now, { decidedAt: now, decidedById: userId, declineReason: reason, ...due }, reason);
     if (!ok) return false;
-    if (approve && stages) {
+    if (approve && stages && o.kind === ELECTRICAL) {
+      // The electrical bill (owner, 22 Nov 2026): spread over the stages not yet paid, by their percentages; it joins the project value.
+      const paid = await tx.homeProjectPayment.groupBy({ by: ['stageIndex'], where: { projectId: o.projectId, amountPaise: { gt: 0 } }, _count: true });
+      for (const part of spreadOverUnpaid(totalPaise, stages, new Set(paid.map((r) => r.stageIndex)))) {
+        const change = await tx.homeQuoteChange.create({
+          data: { projectId: o.projectId, changeOrderId: o.id, label: extraChangeLabel(o.number, o.title), deltaPaise: toDb(part.deltaPaise), stageIndex: part.stageIndex, byId: userId, at: now },
+          select: { id: true },
+        });
+        await recordEvent(tx, { projectId: o.projectId, type: 'quote.changed', actor, refId: change.id, at: now, payload: { changeOrderId: o.id, deltaPaise: part.deltaPaise, stageIndex: part.stageIndex } });
+      }
+    } else if (approve && stages) {
       const change = await tx.homeQuoteChange.create({
         data: { projectId: o.projectId, changeOrderId: o.id, label: extraChangeLabel(o.number, o.title), deltaPaise: toDb(totalPaise), stageIndex: stages.length - 1, byId: userId, at: now },
         select: { id: true },
       });
       await recordEvent(tx, { projectId: o.projectId, type: 'quote.changed', actor, refId: change.id, at: now, payload: { changeOrderId: o.id, deltaPaise: totalPaise, stageIndex: stages.length - 1 } });
+    }
+    if (scope) {
+      if (o.scopeQuoteId) await tx.studioQuote.updateMany({ where: { id: o.scopeQuoteId }, data: { status: approve ? 'ACCEPTED' : 'DECLINED' } });
+      // Additional scope (owner, 12 Nov 2026; 13 Nov: "yes the whole project on hold", every kind): on hold from the approval until the payment is recorded. Not when a hold is on already.
+      if (approve && (await tx.homeProjectHold.count({ where: { projectId: o.projectId, status: { in: ['ASKED', 'ON'] } } })) === 0) {
+        const hold = await tx.homeProjectHold.create({
+          data: { projectId: o.projectId, status: 'ON', reason: 'ADDITIONAL_SCOPE', askedById: o.createdById, askedAt: now, decidedById: userId, decidedAt: now, startedOn: dayToDb(istDay(now)), changeOrderId: o.id },
+          select: { id: true },
+        });
+        await recordEvent(tx, { projectId: o.projectId, type: 'project.hold_started', actor, refId: hold.id, at: now, payload: { reason: 'ADDITIONAL_SCOPE', changeOrderId: o.id } });
+      }
     }
     return true;
   });
@@ -450,7 +703,8 @@ export async function answerExtra(userId: string, id: string, answer: { approve:
   const event = { kind: 'extra-answered', projectId: o.projectId, title: `Extra work ${o.number}: ${o.title}`, approved: approve, totalPaise } as const;
   void notifyStudio(o.project.introduction.studioId, event);
   void notify(o.createdById, event, { email: false });
-  return { ok: true, id: o.id, message: approve ? 'Approved. Pay the studio for it; they start once it is paid.' : 'Declined. The studio has your reason.' };
+  if (o.kind === ELECTRICAL) return { ok: true, id: o.id, message: approve ? 'Approved. It is added to your payment stages.' : 'Declined. The studio has your reason.' };
+  return { ok: true, id: o.id, message: approve ? (scope ? 'Approved. The payment is due now; the project restarts once it is paid.' : 'Approved. Pay the studio for it; they start once it is paid.') : 'Declined. The studio has your reason.' };
 }
 
 // ── What the studio reads ─────────────────────────────────────
@@ -488,6 +742,13 @@ export interface StudioExtra {
   releasedOn: string | null;
   photoUrl: string | null;
   history: { from: string | null; to: string; by: string; text: string | null; on: string }[];
+  /**
+   * Additional scope (owner, 12 Nov 2026): its quotation (the 12 Nov builder
+   * kind; null for the 13 Nov simple kind), the extra days, the day its
+   * payment is due, and what it does to the timeline. Null on ordinary extra
+   * work. `inclGst`: the simple kind's amounts include GST (no GST line).
+   */
+  scope: { quoteId: string | null; daysRequired: number; dueOn: string | null; impact: ScopeImpactView; inclGst: boolean } | null;
   /** For the lines editor: the raw lines of a draft. */
   draftLines: { productId: string | null; room: string | null; description: string; widthMm: number | null; heightMm: number | null; qty: string | null; amount: string | null; code: WorkCodeName }[];
 }
@@ -509,8 +770,9 @@ export interface StudioExtras {
 
 const ACTOR_WORD: Record<string, string> = { CUSTOMER: 'Client', STUDIO: 'Studio', OPS: 'One Interiors', SYSTEM: 'System' };
 
-function toStudioExtra(o: OrderRow, rows: Map<string, { amountPaise: number; status: 'confirmed' | 'earlier' | 'waiting' | 'disputed' | 'replaced'; receivedOn: string }[]>, photoUrl: string | null): StudioExtra {
+function toStudioExtra(o: OrderRow, rows: Map<string, { amountPaise: number; status: RowStatus; receivedOn: string }[]>, photoUrl: string | null): StudioExtra {
   const totalPaise = fromDb(o.totalPaise);
+  const impact = scopeImpactOf({ scopeImpact: o.scopeImpact, daysRequired: o.daysRequired, itemDueOn: o.itemDueOn ? dayFromDb(o.itemDueOn) : null, builderScope: o.scopeQuoteId !== null });
   return {
     id: o.id,
     number: o.number,
@@ -538,6 +800,7 @@ function toStudioExtra(o: OrderRow, rows: Map<string, { amountPaise: number; sta
     sentOn: o.sentAt ? istDay(o.sentAt) : null,
     decidedOn: o.decidedAt ? istDay(o.decidedAt) : null,
     declineReason: o.declineReason,
+    scope: impact ? { quoteId: o.scopeQuoteId, daysRequired: o.daysRequired ?? 0, dueOn: o.dueOn ? dayFromDb(o.dueOn) : null, impact, inclGst: o.scopeImpact !== null } : null,
     paidOn: o.paidAt ? istDay(o.paidAt) : null,
     releasedOn: o.releasedAt ? istDay(o.releasedAt) : null,
     photoUrl,
@@ -566,7 +829,7 @@ export async function extrasForStudio(projectId: string): Promise<StudioExtras |
   if (!staff.ok) return null;
   const [project, orders, rows] = await Promise.all([
     prisma.homeProject.findUnique({ where: { id: projectId }, select: { phase: true, closedOutAt: true, paymentPhases: true, designFinalQuoteId: true, signedQuoteId: true } }),
-    prisma.homeChangeOrder.findMany({ where: { projectId }, orderBy: { number: 'desc' }, take: 100, select: ORDER_SELECT }),
+    prisma.homeChangeOrder.findMany({ where: { projectId, kind: { not: ELECTRICAL } }, orderBy: { number: 'desc' }, take: 100, select: ORDER_SELECT }),
     prisma.homeProjectPayment.findMany({ where: { projectId }, select: PAY_SELECT }),
   ]);
   if (!project) return null;
@@ -588,7 +851,7 @@ export async function extrasForStudio(projectId: string): Promise<StudioExtras |
     extras,
     approvedPaise: extras.filter((e) => APPROVED_SET.includes(e.status)).reduce((a, e) => a + e.totalPaise, 0),
     quote: { id: quote.quoteId, number: quote.number, discountBps: quote.discountBps, gstBps: quote.gstBps },
-    open: extrasOpen(project.phase, project.closedOutAt !== null),
+    open: extrasOpen(project.phase, project.closedOutAt !== null, project.designFinalQuoteId !== null),
     canWrite,
     canRecord: staff.may('payment.record'),
     products,
@@ -612,7 +875,7 @@ export async function extraCounts(projectIds: readonly string[]): Promise<Map<st
   if (!projectIds.length) return out;
   const rows = await prisma.homeChangeOrder.groupBy({
     by: ['projectId', 'status'],
-    where: { projectId: { in: [...projectIds] }, status: { in: ['SENT_TO_CLIENT', 'APPROVED', 'PAID'] } },
+    where: { projectId: { in: [...projectIds] }, status: { in: ['SENT_TO_CLIENT', 'APPROVED', 'PAID'] }, kind: { not: ELECTRICAL } },
     _count: { _all: true },
   });
   for (const r of rows) {
@@ -634,6 +897,8 @@ export interface ExtraToCollect {
   status: ChangeOrderStatusName;
   totalPaise: number;
   paid: ExtraPaid;
+  /** Additional scope (owner, 13 Nov 2026): "shows in Payments as due today". Null on ordinary extra work. */
+  scopeDueOn: string | null;
 }
 
 /**
@@ -646,9 +911,10 @@ export async function extrasToCollect(projectIds: readonly string[]): Promise<Ma
   const out = new Map<string, ExtraToCollect[]>();
   if (!projectIds.length) return out;
   const orders = await prisma.homeChangeOrder.findMany({
-    where: { projectId: { in: [...projectIds] }, status: { in: ['APPROVED', 'PAID'] } },
+    // The electrical bill lands in the stages themselves (owner, 22 Nov 2026): never collected on its own.
+    where: { projectId: { in: [...projectIds] }, status: { in: ['APPROVED', 'PAID'] }, kind: { not: ELECTRICAL } },
     orderBy: { number: 'asc' },
-    select: { id: true, projectId: true, number: true, title: true, status: true, totalPaise: true },
+    select: { id: true, projectId: true, number: true, title: true, status: true, totalPaise: true, dueOn: true, scopeQuoteId: true, scopeImpact: true },
   });
   if (!orders.length) return out;
   const rows = await prisma.homeProjectPayment.findMany({ where: { projectId: { in: [...new Set(orders.map((o) => o.projectId))] } }, select: { ...PAY_SELECT, projectId: true } });
@@ -659,7 +925,7 @@ export async function extrasToCollect(projectIds: readonly string[]): Promise<Ma
   for (const o of orders) {
     const paid = extraPaid(fromDb(o.totalPaise), paidBy.get(o.projectId)?.get(o.id) ?? []);
     if (o.status === 'PAID' && paid.covered) continue;
-    out.set(o.projectId, [...(out.get(o.projectId) ?? []), { id: o.id, projectId: o.projectId, number: o.number, title: o.title, status: o.status, totalPaise: fromDb(o.totalPaise), paid }]);
+    out.set(o.projectId, [...(out.get(o.projectId) ?? []), { id: o.id, projectId: o.projectId, number: o.number, title: o.title, status: o.status, totalPaise: fromDb(o.totalPaise), paid, scopeDueOn: (o.scopeQuoteId !== null || o.scopeImpact !== null) && o.dueOn ? dayFromDb(o.dueOn) : null }]);
   }
   return out;
 }
@@ -674,7 +940,7 @@ export async function extrasOnQuote(quoteId: string): Promise<{ number: number; 
   const studioId = await quotingStudioId();
   if (!studioId) return [];
   const rows = await prisma.homeChangeOrder.findMany({
-    where: { quoteId, status: { in: [...APPROVED_SET] }, project: { introduction: { studioId } } },
+    where: { quoteId, status: { in: [...APPROVED_SET] }, kind: { not: ELECTRICAL }, project: { introduction: { studioId } } },
     orderBy: { number: 'asc' },
     select: { number: true, title: true, status: true, workPaise: true, discountPaise: true, gstPaise: true, totalPaise: true, decidedAt: true },
   });

@@ -12,16 +12,24 @@ import { SiteLogTab } from './SiteLogTab';
 import { SnagsTab as SnagsPanel } from './SnagsTab';
 /* Phase 5: payments from the rows, the customer's decisions, the locker (project/payments-flow.ts, decision-flow.ts, locker.ts). */
 import { PaymentsTab as PaymentsPanel } from './PaymentsTab';
+import { PettyExpenses } from './PettyExpenses';
 import { DecisionsCard } from './DecisionsCard';
 import { LockerCard } from './LockerCard';
+import { SiteTeamCard } from './SiteTeamCard';
+import { siteTeamFor } from '@/modules/project/site-team';
 import { PlanTab as PlanEditor } from './PlanTab';
 import { planForStudio } from '@/modules/project/plan-edit';
 import { studioDecisions } from '@/modules/project/decision-flow';
 import { InviteBanner } from './InviteBanner';
+import { AddMobileCard } from './AddMobileCard';
 import { broughtInOf } from '@/modules/studio-bring-in/bring-in';
 /* Studio OS Phase 2: the design phase (modules/studio-design). */
 import { DesignTab as DesignSection } from './DesignTab';
 import { currentMember } from '@/modules/studio/access';
+import { holdView } from '@/modules/studio-hold/store';
+import { HoldCard } from './HoldCard';
+import { scopeView } from '@/modules/studio-scope/scope';
+import { ScopeCard } from './ScopeCard';
 import { SITE_HOME, mayOpen } from '@/modules/studio/surfaces';
 /* Studio OS Phase 3: the site crews' work orders (modules/studio-crews). */
 import { CrewsTab as CrewsSection } from './CrewsTab';
@@ -34,11 +42,15 @@ import { closureFor } from '@/modules/project/closure';
 import { ClosurePanel } from './ClosurePanel';
 /* Change orders and client sign-off (owner, 15 Oct 2026; project/change-orders.ts, project/signoffs.ts). */
 import { extrasForStudio } from '@/modules/project/change-orders';
+import { electricalForProject } from '@/modules/project/electrical-bill';
+import { ElectricalPanel } from './ElectricalPanel';
 import { signoffsForStudio } from '@/modules/project/signoffs';
 import { ExtrasPanel } from './ExtrasPanel';
 import { SignoffCard } from './SignoffCard';
 import '../projects.css';
 import { PriorityStars } from './PriorityStars';
+import { CarcassToggle } from './CarcassToggle';
+import { carcassFor } from '@/modules/studio/expected-closing-store';
 import { mayDo } from '@/modules/studio/access';
 
 export const metadata: Metadata = { title: 'Project', robots: { index: false, follow: false } };
@@ -73,6 +85,8 @@ const TABS = [
   { key: 'closure', label: 'Closure' },
   /* Change orders (owner, 15 Oct 2026): extra work after design sign-off, for those who see the money. */
   { key: 'extras', label: 'Extra work' },
+  /* The electrical bill (owner, 22 Nov 2026): priced from the electrical rate list, approved by the client, spread over the unpaid stages. */
+  { key: 'electrical', label: 'Electrical bill' },
 ] as const;
 type Tab = (typeof TABS)[number]['key'];
 
@@ -99,24 +113,36 @@ export default async function ProjectWorkspacePage({
   const w = r.workspace;
   const money = w.contractPaise !== null;
   /* Priority stars: the owner, the PM and the designer on the project set them (DESIGN-PROCESS-PLAN.md §2.4). */
-  const starMember = await currentMember();
-  const canStar = starMember ? await mayDo(starMember, 'design.work', w.id) : false;
-  const me = await currentMember();
-  const broughtIn = me ? await broughtInOf(w.id, me.studioId).catch(() => null) : null;
-  const [viewer, decisions, life, closure, snagWin] = await Promise.all([
-    currentMember(),
+  /* Every panel at once (speed, owner 24 Nov 2026): they waited for each other in turn. Each panel that is not the
+     project itself degrades to empty on its own rather than taking the page down. */
+  const viewer = await currentMember();
+  const [canStar, broughtIn, decisions, life, closure, snagWin, extras, signoffs, electrical, hold, scope, carcass, siteTeam] = await Promise.all([
+    /* Priority stars: the owner, the PM and the designer on the project set them (DESIGN-PROCESS-PLAN.md §2.4). */
+    viewer ? mayDo(viewer, 'design.work', w.id).catch(() => false) : Promise.resolve(false),
+    viewer ? broughtInOf(w.id, viewer.studioId).catch(() => null) : Promise.resolve(null),
     studioDecisions(w.id, now),
-    projectPhaseFor(w.id, now),
-    closureFor(w.id, now),
+    projectPhaseFor(w.id, now).catch(() => null),
+    closureFor(w.id, now).catch(() => null),
     /* The snag window (owner, 15 Oct 2026; project/snag-window.ts): from the handover payment, the studio's days. */
     snagWindowFor(w.id).catch(() => null),
+    /* Change orders and sign-offs: null for those who do not see the project's money. */
+    extrasForStudio(w.id).catch(() => null),
+    signoffsForStudio(w.id).catch(() => null),
+    electricalForProject(w.id).catch(() => null),
+    /* A project on hold (owner, 12 Nov 2026): ask, approve, take off. */
+    holdView(w.id, now).catch(() => null),
+    /* Additional scope (owner, 12 Nov 2026; 13 Nov: a simple form, no quotation): after the design final. */
+    scopeView(w.id, now).catch(() => null),
+    /* On-site carcass (owner, 13 Nov 2026: "which projects can we take manual?"): carcass on site, shutters from the factory. */
+    carcassFor(w.id).catch(() => null),
+    siteTeamFor(w.id).catch(() => null),
   ]);
-  /* Change orders and sign-offs: null for those who do not see the project's money. */
-  const [extras, signoffs] = await Promise.all([extrasForStudio(w.id).catch(() => null), signoffsForStudio(w.id).catch(() => null)]);
+  /* The project value counts approved electrical bills (owner, 22 Nov 2026). */
+  const electricalPaise = (electrical?.bills ?? []).filter((b) => b.status === 'APPROVED' || b.status === 'PAID').reduce((a, b) => a + b.totalPaise, 0);
   const closureOpen = closure !== null && life !== null && life.phase !== 'DESIGN' && life.phase !== 'PRE_EXECUTION' && life.phase !== 'EXECUTION';
   // Studio OS Phase 3: Crews for those who see work orders (owner, PM, accounts; a designer on their project since the lifecycle).
   const crews = viewer === null || roleCan(viewer, 'workorder.read', { assigned: true });
-  const tabs = TABS.filter((t) => (t.key !== 'payments' || money) && (t.key !== 'crews' || crews) && (t.key !== 'closure' || closureOpen) && (t.key !== 'extras' || (extras !== null && money && (life?.phase !== 'DESIGN' || extras.extras.length > 0))));
+  const tabs = TABS.filter((t) => (t.key !== 'payments' || money) && (t.key !== 'crews' || crews) && (t.key !== 'closure' || closureOpen) && (t.key !== 'extras' || (extras !== null && money && (life?.phase !== 'DESIGN' || extras.extras.length > 0))) && (t.key !== 'electrical' || (electrical !== null && money)));
   // A designer (Studio OS Phase 2) opens on the Design tab.
   const fallback: Tab = viewer?.role === 'DESIGNER' ? 'design' : 'plan';
   const tab: Tab = tabs.some((t) => t.key === rawTab) ? (rawTab as Tab) : fallback;
@@ -129,6 +155,7 @@ export default async function ProjectWorkspacePage({
     crews: null,
     closure: life?.phase === 'CLOSURE' ? 'to do' : null,
     extras: extras ? `${extras.extras.filter((e) => e.status !== 'CANCELLED').length}` : null,
+    electrical: electrical?.bills.length ? `${electrical.bills.filter((b) => b.status !== 'CANCELLED').length}` : null,
   };
   const siteMode = viewer !== null && mayOpen(viewer, SITE_HOME);
   const appLine = w.appConnected
@@ -146,10 +173,12 @@ export default async function ProjectWorkspacePage({
           <Link href="/studio/projects" className="back">
             ← Projects
           </Link>
-          <h1>{w.home}</h1>
+          {/* The project goes by its client's name (owner, 5 Dec 2026); the flat sits in the chip beside it. */}
+          <h1 data-testid="project-title">{w.customer}</h1>
           <div className="flex flex-wrap gap-2">
             <PriorityStars projectId={w.id} initial={w.priority} canEdit={canStar} />
-            <span className="chip">{w.customer}</span>
+            {carcass ? <CarcassToggle projectId={w.id} initial={carcass.on} canEdit={carcass.canFlag} /> : null}
+            <span className="chip">{w.home}</span>
             {w.ownClient ? (
               <span className="chip" title="Not introduced by One Interiors: no introduction, no commission">
                 Your own client
@@ -158,7 +187,8 @@ export default async function ProjectWorkspacePage({
             {w.bhk || w.tier ? <span className="chip">{[w.bhk, w.tier].filter(Boolean).join(' · ')}</span> : null}
             {money ? (
               <span className="chip mono">
-                {formatINR(w.contractPaise!)}
+                {formatINR(w.contractPaise! + electricalPaise)}
+                {electricalPaise ? ' incl. electrical' : ''}
                 {w.signedAt ? ` · signed ${shortDay(w.signedAt)}` : ''}
               </span>
             ) : null}
@@ -218,7 +248,12 @@ export default async function ProjectWorkspacePage({
           justStarted={started === '1'}
           canResend={w.canInvite}
         />
+      ) : w.ownClient && w.canInvite && !w.customerJoined ? (
+        <AddMobileCard projectId={w.id} customer={w.customerFirst} />
       ) : null}
+
+      {hold ? <HoldCard view={hold} customer={w.customerFirst} /> : null}
+      {scope ? <ScopeCard view={scope} customer={w.customerFirst} /> : null}
 
       {broughtIn ? (
         <p className="muted sm" style={{ margin: 0 }}>
@@ -243,15 +278,19 @@ export default async function ProjectWorkspacePage({
           {tab === 'log' ? <SiteLogTab projectId={w.id} customer={w.customerFirst} now={now} legacy={w.updates} /> : null}
           {tab === 'snags' ? <SnagsPanel projectId={w.id} now={now} /> : null}
           {tab === 'payments' ? <PaymentsPanel projectId={w.id} customer={w.customerFirst} /> : null}
+          {tab === 'payments' ? <PettyExpenses projectId={w.id} /> : null}
           {tab === 'crews' ? <CrewsSection projectId={w.id} now={now} /> : null}
           {tab === 'closure' && closure ? <ClosurePanel view={closure} customer={w.customerFirst} /> : null}
           {tab === 'extras' && extras ? <ExtrasPanel data={extras} customer={w.customerFirst} /> : null}
+          {tab === 'electrical' && electrical ? <ElectricalPanel projectId={w.id} data={electrical} customer={w.customerFirst} /> : null}
         </div>
         <aside className="wsside" aria-label={`What ${w.customerFirst} sees`}>
           <CustomerPanel w={w} now={now} />
           {decisions ? <DecisionsCard data={decisions} customer={w.customerFirst} /> : null}
           {signoffs ? <SignoffCard data={signoffs} customer={w.customerFirst} /> : null}
           <LockerCard projectId={w.id} customer={w.customerFirst} />
+          {/* The project's site supervisors, set by its PM (owner, 6 Dec 2026). */}
+          {siteTeam ? <SiteTeamCard view={siteTeam} /> : null}
           <OnlyYourTeam>
             <TeamNotes projectId={w.id} initial={w.teamNotes} canEdit={w.canEditNotes} max={TEAM_NOTES_MAX} />
           </OnlyYourTeam>

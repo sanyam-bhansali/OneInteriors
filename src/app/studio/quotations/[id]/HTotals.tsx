@@ -1,8 +1,61 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { formatINR } from '@/lib/money';
-import { DEFAULT_DISCOUNT_NAME, type QuoteTotals } from '@/modules/studio-quote/pricing';
+import { DEFAULT_DISCOUNT_NAME, gstInsideSplit, type QuoteTotals } from '@/modules/studio-quote/pricing';
+
+/** "₹3,813.48": rupees with paise, for the accounts split (formatINR rounds to the rupee). */
+function inrPaise(paise: number): string {
+  const sign = paise < 0 ? '− ' : '';
+  return `${sign}₹${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * For the accounts (owner, 12 Dec 2026): a tick that shows the total with
+ * GST inside it — project value, GST 18%, round off, grand total. Builder
+ * only: the customer's PDF, the stages and the project value do not change,
+ * and the tick is not saved.
+ */
+function GstInside({ totalPaise, quoteId }: { totalPaise: number; quoteId: string | null }) {
+  const [on, setOn] = useState(false);
+  const s = gstInsideSplit(totalPaise);
+  return (
+    <div className="flex flex-col gap-2" data-testid="gst-inside">
+      <label className="flex items-center gap-2 text-[14px] font-medium">
+        <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} className="htick" />
+        GST inside the total (for accounts)
+      </label>
+      {on ? (
+        <table className="htable htot">
+          <tbody>
+            <tr>
+              <th scope="row">Total project value</th>
+              <td className="mono">{inrPaise(s.valuePaise)}</td>
+            </tr>
+            <tr>
+              <th scope="row">GST 18%</th>
+              <td className="mono">{inrPaise(s.gstPaise)}</td>
+            </tr>
+            <tr>
+              <th scope="row">Round off</th>
+              <td className="mono">{inrPaise(s.roundOffPaise)}</td>
+            </tr>
+            <tr className="hband">
+              <th scope="row">Grand total</th>
+              <td className="mono">{inrPaise(totalPaise)}</td>
+            </tr>
+          </tbody>
+        </table>
+      ) : null}
+      {on && quoteId ? (
+        <a href={`/studio/quotations/${quoteId}/print?gst=inside`} target="_blank" rel="noopener" className="btn ghost sm self-start">
+          PDF with GST inside
+        </a>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * Hauspire's totals table (`Totals.tsx`), on our figures (`computeTotals`,
@@ -24,6 +77,9 @@ export function TotalsTable({
   onDiscountPct,
   ownSchedule,
   readOnly = false,
+  stages = null,
+  gstInside = false,
+  quoteId = null,
 }: {
   totals: QuoteTotals;
   /** The quotation's own fee (7%, or an older quotation's figure). */
@@ -38,6 +94,12 @@ export function TotalsTable({
   onDiscountPct?: (pct: string) => void;
   ownSchedule: boolean;
   readOnly?: boolean;
+  /** A design quotation's stages on the Design Final rule, labels with their percent; else `totals.stages`. */
+  stages?: { label: string; amountPaise: number }[] | null;
+  /** Show the accounts "GST inside the total" tick (gst-inside.ts). */
+  gstInside?: boolean;
+  /** For the accounts copy's PDF link. */
+  quoteId?: string | null;
 }) {
   const feePct = feeBps > 0 ? feeBps / 100 : 7;
   return (
@@ -112,8 +174,21 @@ export function TotalsTable({
         </tbody>
       </table>
 
+      {gstInside && totals.totalPaise > 0 ? <GstInside totalPaise={totals.totalPaise} quoteId={quoteId} /> : null}
+
       <h3 className="hsec">Payment stages{gstOn ? ' (incl. GST)' : ''}</h3>
-      {totals.stages.length > 0 ? (
+      {stages && stages.length > 0 ? (
+        <table className="htable htot hstages">
+          <tbody>
+            {stages.map((s) => (
+              <tr key={s.label}>
+                <th scope="row">{s.label}</th>
+                <td className="mono">{formatINR(s.amountPaise)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : totals.stages.length > 0 ? (
         <table className="htable htot hstages">
           <tbody>
             {totals.stages.map((s) => (

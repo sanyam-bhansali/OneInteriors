@@ -74,11 +74,11 @@
  */
 
 import { splitAcross } from '@/lib/money';
-import { templateFor } from '@/modules/project/step-template';
+import { executionDaysFor, executionStageDays, executionStepOffset, templateFor } from '@/modules/project/step-template';
 import { designSteps } from '@/modules/studio-design/rules';
 import { designLengthFor, HAUSPIRE_DESIGN, type DesignTemplateStep } from '@/modules/studio-design/template';
 import { spreadStepDays } from '@/modules/project/step-rules';
-import { dayToDb, istDay } from '@/modules/project/working-days';
+import { addDays, dayToDb, istDay, onWorkingDay, shiftWorkingDays, type StudioCalendar } from '@/modules/project/working-days';
 import { KIND_TRACKER_KEYS, PLAN_KINDS, TRACKER_STAGES, type PlanKind } from './tracker';
 
 export type { PlanKind } from './tracker';
@@ -157,6 +157,10 @@ export interface DesignPlanInput {
   bhk?: number | null;
   /** "Design done in N days" (Start a project, 27 Oct 2026): the steps scale to end on it; the flat's size when left out. */
   days?: number | null;
+  /** Essential, Premium or Luxe (owner, 13 Nov 2026): Premium's days, Essential half, Luxe 30% more. Ignored with `days`. */
+  category?: string | null;
+  /** The studio's working days and holidays (owner, 13 Nov 2026: Monday off): every date counted in working days. Every day when left out. */
+  calendar?: StudioCalendar | null;
 }
 
 export interface PlanStage {
@@ -229,16 +233,66 @@ export function kindWeights(): number[] {
  * design days), design lasts exactly that and the other four share the rest
  * by their usual weights — when that leaves each of them at least a day.
  */
-export function stageDates(startOn: Date, totalDays: number, designDays: number | null = null): { kind: PlanKind; plannedStart: Date; plannedEnd: Date }[] {
+export function stageDates(startOn: Date, totalDays: number, designDays: number | null = null, cal: StudioCalendar | null = null, executionDays: number | null = null): { kind: PlanKind; plannedStart: Date; plannedEnd: Date }[] {
   const total = Math.max(0, Math.round(totalDays));
   const weights = kindWeights();
-  const fixed = designDays !== null && Number.isInteger(designDays) && designDays > 0 && total - designDays >= PLAN_KINDS.length - 1;
-  const days = fixed ? [designDays, ...splitAcross(total - designDays, weights.slice(1))] : splitAcross(total, weights);
+  const fixed = designDays !== null && Number.isInteger(designDays) && designDays > 0;
+  if (fixed) return designThenSheet(startOn, designDays, cal, executionDays ?? executionDaysFor(null, null));
+  const days = splitAcross(total, weights);
+  if (cal) {
+    // Working days (owner, 13 Nov 2026: "planned as per the working days, Monday being our weekly off").
+    let day = onWorkingDay(istDay(startOn), cal);
+    return PLAN_KINDS.map((kind, i) => {
+      const plannedStart = dayToDb(day);
+      day = shiftWorkingDays(day, days[i]!, cal);
+      return { kind, plannedStart, plannedEnd: dayToDb(day) };
+    });
+  }
   let at = startOn.getTime();
   return PLAN_KINDS.map((kind, i) => {
     const plannedStart = new Date(at);
     at += days[i]! * DAY;
     return { kind, plannedStart, plannedEnd: new Date(at) };
+  });
+}
+
+/**
+ * Design for its own days, then each execution stage for its length on
+ * Hauspire's sheet, back to back from the day design ends (owner, 21 Nov 2026:
+ * before this, execution got whatever was left of the project's days after
+ * design, often under three weeks). The sheet's lengths are calendar days;
+ * with the studio's calendar each stage still ends on a working day.
+ */
+export function designThenSheet(startOn: Date, designDays: number, cal: StudioCalendar | null = null, executionDays: number = executionDaysFor(null, null)): { kind: PlanKind; plannedStart: Date; plannedEnd: Date }[] {
+  let day = cal ? onWorkingDay(istDay(startOn), cal) : istDay(startOn);
+  const designEnd = cal ? shiftWorkingDays(day, designDays, cal) : addDays(day, designDays);
+  const out: { kind: PlanKind; plannedStart: Date; plannedEnd: Date }[] = [{ kind: 'DESIGN', plannedStart: cal ? dayToDb(day) : startOn, plannedEnd: dayToDb(designEnd) }];
+  day = designEnd;
+  for (const s of executionStageDays(executionDays)) {
+    // Working days only (owner, 21 Nov 2026: "leaving mondays as week off and holidays provided").
+    const end = cal ? shiftWorkingDays(day, s.days, cal) : addDays(day, s.days);
+    out.push({ kind: s.kind, plannedStart: dayToDb(day), plannedEnd: dayToDb(end) });
+    day = end;
+  }
+  return out;
+}
+
+/** Days from the start to the last stage's end (the planned handover), or null with no stages. */
+export function planSpanDays(startOn: Date, stages: readonly { plannedEnd: Date }[]): number | null {
+  const last = stages[stages.length - 1];
+  if (!last) return null;
+  return Math.max(1, Math.round((Date.parse(`${istDay(last.plannedEnd)}T00:00:00Z`) - Date.parse(`${istDay(startOn)}T00:00:00Z`)) / DAY));
+}
+
+/** Execution stages re-planned from the day design ends, on the sheet's lengths: for projects planned before 21 Nov 2026. */
+export function executionFrom(designEnd: string, cal: StudioCalendar | null = null, executionDays: number = executionDaysFor(null, null)): { kind: Exclude<PlanKind, 'DESIGN'>; start: string; end: string }[] {
+  let day = cal ? onWorkingDay(designEnd, cal) : designEnd;
+  return executionStageDays(executionDays).map((s) => {
+    // Working days only (owner, 21 Nov 2026): a stage of 11 days is 11 working days.
+    const end = cal ? shiftWorkingDays(day, s.days, cal) : addDays(day, s.days);
+    const row = { kind: s.kind, start: day, end };
+    day = end;
+    return row;
   });
 }
 
@@ -271,13 +325,48 @@ export interface QuotePlanInput {
   design?: DesignPlanInput | null;
 }
 
+/**
+ * Each step's day inside its stage's window, from the sheet's days, moved to
+ * the next working day with the studio's calendar (never past the stage's end,
+ * which is a working day): no step planned on the weekly off.
+ */
+export function executionStepDays(sheetDays: readonly string[], stage: { start: string; end: string }, cal: StudioCalendar | null = null): string[] {
+  return spreadStepDays(sheetDays, stage).map((d) => {
+    if (!cal) return d;
+    const w = onWorkingDay(d, cal);
+    return w > stage.end ? stage.end : w;
+  });
+}
+
+/**
+ * Each step's day in its stage from Hauspire's trackers (project/step-template.ts
+ * `executionStepOffset`) for this execution length: the stage's start plus the
+ * step's day in the stage, kept inside the stage and off the weekly off. A step
+ * the trackers do not have goes on the stage's last day.
+ */
+export function trackerStepDays(kind: Exclude<PlanKind, 'DESIGN'>, labels: readonly string[], stage: { start: string; end: string }, executionDays: number, cal: StudioCalendar | null = null): string[] {
+  return labels.map((label) => {
+    const off = executionStepOffset(kind, label, executionDays);
+    // A step's tracker day is counted in working days from the stage's start (owner, 21 Nov 2026).
+    let d = off === null ? stage.end : cal ? shiftWorkingDays(onWorkingDay(stage.start, cal), off, cal) : addDays(stage.start, off);
+    if (d > stage.end) d = stage.end;
+    if (cal) {
+      const w = onWorkingDay(d, cal);
+      d = w > stage.end ? stage.end : w;
+    }
+    return d;
+  });
+}
+
 /** A stage's template steps, each with its planned day inside the stage's window. */
-export function stepsFor(kind: PlanKind, plannedStart: Date, plannedEnd: Date): PlanItem[] {
+export function stepsFor(kind: PlanKind, plannedStart: Date, plannedEnd: Date, cal: StudioCalendar | null = null, executionDays: number | null = null): PlanItem[] {
   const template = templateFor(kind);
-  const days = spreadStepDays(
-    template.map((t) => t.sheetDay),
-    { start: istDay(plannedStart), end: istDay(plannedEnd) },
-  );
+  const window = { start: istDay(plannedStart), end: istDay(plannedEnd) };
+  // With the execution's length, each step on its day in Hauspire's trackers (owner, 21 Nov 2026); else spread by the sheet.
+  const days =
+    executionDays !== null && kind !== 'DESIGN'
+      ? trackerStepDays(kind, template.map((t) => t.label), window, executionDays, cal)
+      : executionStepDays(template.map((t) => t.sheetDay), window, cal);
   return template.map((t, i) => ({
     room: t.group,
     label: t.label,
@@ -296,8 +385,16 @@ export function stepsFor(kind: PlanKind, plannedStart: Date, plannedEnd: Date): 
  * scaled to the stage's window, gates matched to the payment stages by name
  * (studio-design/rules.ts `designSteps`).
  */
-export function designStepsFor(plannedStart: Date, template: readonly DesignTemplateStep[] | null | undefined, payments: readonly { label: string }[], bhk: number | null = null, length: number | null = null): PlanItem[] {
-  return designSteps(template && template.length ? template : HAUSPIRE_DESIGN, istDay(plannedStart), payments, bhk, length).map((st) => ({
+export function designStepsFor(
+  plannedStart: Date,
+  template: readonly DesignTemplateStep[] | null | undefined,
+  payments: readonly { label: string }[],
+  bhk: number | null = null,
+  length: number | null = null,
+  cal: StudioCalendar | null = null,
+  category: string | null = null,
+): PlanItem[] {
+  return designSteps(template && template.length ? template : HAUSPIRE_DESIGN, istDay(plannedStart), payments, bhk, length, cal ?? undefined, category).map((st) => ({
     room: st.room,
     label: st.label,
     quoteLineId: null,
@@ -324,12 +421,14 @@ export function designStepsFor(plannedStart: Date, template: readonly DesignTemp
  */
 export function templateStages(startOn: Date, totalDays: number, design?: (DesignPlanInput & { payments: readonly { label: string }[] }) | null): PlanStage[] {
   const steps = design ? (design.template && design.template.length ? design.template : HAUSPIRE_DESIGN) : null;
-  return stageDates(startOn, totalDays, steps ? designLengthFor(steps, design?.bhk, design?.days ?? null) : null).map((d, i) => ({
+  const cal = design?.calendar ?? null;
+  const category = design?.category ?? null;
+  return stageDates(startOn, totalDays, steps ? designLengthFor(steps, design?.bhk, design?.days ?? null, category) : null, cal, executionDaysFor(design?.bhk ?? null, category)).map((d, i) => ({
     ...d,
     name: KIND_NAMES[d.kind],
     sortOrder: i,
     actualEnd: null,
-    items: design && d.kind === 'DESIGN' ? designStepsFor(d.plannedStart, design.template, design.payments, design.bhk ?? null, design.days ?? null) : stepsFor(d.kind, d.plannedStart, d.plannedEnd),
+    items: design && d.kind === 'DESIGN' ? designStepsFor(d.plannedStart, design.template, design.payments, design.bhk ?? null, design.days ?? null, cal, category) : stepsFor(d.kind, d.plannedStart, d.plannedEnd, cal, design ? executionDaysFor(design.bhk ?? null, category) : null),
   }));
 }
 

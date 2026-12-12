@@ -79,6 +79,10 @@ export const PROJECT_EVENT_TYPES = [
   'payment.corrected',
   'payment.confirmed',
   'payment.disputed',
+  // GST on part of the project set or changed (owner, 21 Nov 2026; project/project-gst.ts)
+  'payment.gst_set',
+  // A payment stage's invoice number given, the first time its invoice was opened (owner, 21 Nov 2026; project/invoice.ts)
+  'invoice.issued',
   'document.filed',
   'document.shared',
   'document.superseded',
@@ -93,6 +97,8 @@ export const PROJECT_EVENT_TYPES = [
   'customer.joined',
   // Studio OS Phase 1 (docs/studio-os/PHASE-1-SALES.md): the booking advance refunded
   'project.cancelled',
+  // Convert (owner, 13 Nov 2026; studio-sales/convert.ts): the salesperson converted the lead and the project started
+  'project.converted',
   // The owner deleted a project (a mistake, a duplicate) and may restore it (owner, 27 Oct 2026; studio/project-delete.ts)
   'project.deleted',
   'project.restored',
@@ -100,12 +106,28 @@ export const PROJECT_EVENT_TYPES = [
   'project.replaced',
   // "Add an existing project" (docs/studio-os/BRING-IN-PROJECTS.md): a running project brought onto One Interiors
   'project.brought_in',
+  // A project on hold (owner, 12 Nov 2026; studio-hold/): asked, approved (on), declined, withdrawn, taken off
+  'project.hold_asked',
+  'project.hold_started',
+  'project.hold_declined',
+  'project.hold_withdrawn',
+  'project.hold_ended',
+  // On-site carcass (owner, 13 Nov 2026; studio/expected-closing.ts): carcass built on site, only shutters from the factory. Set or cleared.
+  'project.carcass_set',
   // Studio OS Phase 2 (docs/studio-os/PHASE-2-DESIGN.md): design
   'designer.assigned',
+  // The site supervisors on a project, set by its project manager or the owner (owner, 6 Dec 2026; project/site-team.ts)
+  'site.team_set',
   'design.ticked',
   'design.step_moved',
+  // Holidays and leave (owner, 13 Nov 2026; studio-leave/): a holiday or a designer's approved leave moved the open design steps
+  'design.holiday_moved',
+  'design.leave_moved',
   // The design process (owner, 24 Oct 2026; DESIGN-PROCESS-PLAN.md): a delay's reason checked; a project moved to the new steps.
   'design.delay_checked',
+  // Unticking a design step (owner, 12 Nov 2026): the untick (with what was ticked, for the history) and the delay it voided.
+  'design.unticked',
+  'design.delay_voided',
   'design.steps_switched',
   'design.step_reordered',
   'design.task_added',

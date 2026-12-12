@@ -39,6 +39,8 @@ export interface PersonRow {
 
 export interface Dashboard {
   seesAll: boolean;
+  /** A sales role whose numbers reach their team (not the studio): the page says "your team", not "every lead". */
+  team: boolean;
   now: Kpi[];
   fresh: Kpi[];
   range: Kpi[];
@@ -60,8 +62,9 @@ async function counted(scope: LeadScope, specs: KpiSpec[], now: Date): Promise<K
   return shown.map((s, i) => ({ ...s, value: values[i] ?? 0 }));
 }
 
-export async function myDashboard(range: RangeToken, now = new Date()): Promise<Dashboard | null> {
-  const seen = await myLeadScope();
+/* `given`: a scope already worked out for the signed-in member (Ask, studio-ask/tools.ts), so the read needs no request cookies. */
+export async function myDashboard(range: RangeToken, now = new Date(), given?: LeadScope): Promise<Dashboard | null> {
+  const seen = given ?? (await myLeadScope());
   if (!seen) return null;
   /* Sales roles (owner, 22 Oct 2026): counted in their analytics reach (team: their subtree only). */
   const scope = analyticsScope(seen);
@@ -118,6 +121,7 @@ export async function myDashboard(range: RangeToken, now = new Date()): Promise<
     return {
       /* The people table shows for the studio and for a team (sales roles). */
       seesAll: scope.seesAll || team !== null,
+      team: !scope.seesAll && team !== null,
       now: nowK,
       fresh: freshK,
       range: rangeK,

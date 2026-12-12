@@ -279,17 +279,28 @@ export async function searchChats(user: AuthUser, raw: unknown): Promise<ChatHit
 export async function messageToSnag(user: AuthUser, messageId: string): Promise<ChatResult<{ snagId: string; projectId: string }>> {
   const row = await prisma.chatMessage.findUnique({
     where: { id: String(messageId).slice(0, 40) },
-    select: { id: true, studioId: true, body: true, kind: true, authorName: true, deletedAt: true, thread: { select: { projectId: true, kind: true } } },
+    select: { id: true, studioId: true, body: true, kind: true, storageKey: true, authorName: true, deletedAt: true, thread: { select: { projectId: true, kind: true } } },
   });
   if (!row || row.deletedAt) return refuse('not_found', 'That message is not here.');
   const o = await open(user, row.thread.projectId, row.thread.kind);
   if (!o.ok) return o;
   if (o.value.who.viewer.side !== 'STUDIO' || row.studioId !== o.value.p.studioId) return refuse('not_yours', NOT_YOURS);
+  /* Every snag has a photo (owner, 5 Dec 2026): only a photo message becomes one, carrying its photo. */
+  if (row.kind !== 'PHOTO' || !row.storageKey) return refuse('problem', 'A snag needs a photo. Turn a photo message into a snag, or raise it under Snags with a photo.');
+  const [url] = await signedChatUrls([row.storageKey]);
+  const got = url ? await fetch(url, { signal: AbortSignal.timeout(20000) }).catch(() => null) : null;
+  if (!got || !got.ok) return refuse('problem', 'Could not read that photo. Try again.');
+  const type = got.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
+  const photo = new File([await got.arrayBuffer()], 'chat-photo', { type });
   const { raiseSnagAsStudio } = await import('@/modules/project/snag-flow');
-  const r = await raiseSnagAsStudio(o.value.p.id, {
-    title: snagTitleFrom(row.body || (row.kind === 'PHOTO' ? 'From a photo in the chat' : '')),
-    note: `From ${row.authorName} in the chat${row.kind === 'PHOTO' ? ' (with a photo, in the conversation)' : ''}.`,
-  });
+  const r = await raiseSnagAsStudio(
+    o.value.p.id,
+    {
+      title: snagTitleFrom(row.body || 'From a photo in the chat'),
+      note: `From ${row.authorName} in the chat.`,
+    },
+    [photo],
+  );
   if (!r.ok) return refuse('problem', r.error);
   return { ok: true, value: { snagId: r.id, projectId: o.value.p.id } };
 }

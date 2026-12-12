@@ -4,11 +4,16 @@ import type { Metadata } from 'next';
 import { designWorkload, type DesignerRow } from '@/modules/studio-design/store';
 import { lifecycleBoard } from '@/modules/studio/lifecycle-store';
 import { can, currentMember } from '@/modules/studio/access';
+import { seesMoneyDue } from '@/modules/project/statement';
 import { asLifeTab, LifecycleTabs } from './LifecycleTabs';
 import { KpiRow } from '../ui/KpiRow';
 import { designKpis } from '@/modules/studio/app-kpis';
 import { byDesigner, designerChoices, pickDesigner, NO_DESIGNER } from '@/modules/studio/designer-filter';
 import type { LifecycleBoard } from '@/modules/studio/lifecycle-store';
+import { maySeeClosing } from '@/modules/studio/expected-closing';
+import { newProjectsForMe } from '@/modules/studio-design/new-projects';
+import { NewProjects } from './NewProjects';
+import { applyBoardView, BOARD_CATEGORIES, BOARD_SHOWS, BOARD_SORTS, boardViewQuery, isDefaultView, readBoardView, stageChoices } from '@/modules/studio/board-view';
 import '../projects/projects.css';
 
 export const metadata: Metadata = { title: 'Design', robots: { index: false, follow: false } };
@@ -26,12 +31,22 @@ const muted = 'text-[12.5px] text-[var(--muted)]';
 const dayWords = (iso: string | null) =>
   iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).replace(',', '') : '';
 
-export default async function DesignPage({ searchParams }: { searchParams: Promise<{ tab?: string; deleted?: string; designer?: string }> }) {
-  const [{ tab: rawTab, deleted, designer }, fullBoard, w, member] = await Promise.all([searchParams, lifecycleBoard().catch(() => null), designWorkload(), currentMember()]);
+export default async function DesignPage({ searchParams }: { searchParams: Promise<{ tab?: string; deleted?: string; designer?: string; sort?: string; cat?: string; show?: string; stage?: string }> }) {
+  const [{ tab: rawTab, deleted, designer, sort, cat, show, stage }, fullBoard, w, member, fresh] = await Promise.all([
+    searchParams,
+    lifecycleBoard().catch(() => null),
+    designWorkload(),
+    currentMember(),
+    newProjectsForMe().catch(() => null),
+  ]);
   /* By designer (owner, 1 Nov 2026): the owner, a PM and the design head narrow the board to one designer's projects. */
-  const choices = fullBoard?.scope === 'studio' ? designerChoices([...fullBoard.design, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.closed]) : [];
+  const choices = fullBoard?.scope === 'studio' ? designerChoices([...fullBoard.design, ...fullBoard.preExecution, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.completed, ...fullBoard.cancelled]) : [];
   const picked = pickDesigner(designer, choices);
-  const board: LifecycleBoard | null = fullBoard && picked ? narrowBoard(fullBoard, picked) : fullBoard;
+  const narrowed: LifecycleBoard | null = fullBoard && picked ? narrowBoard(fullBoard, picked) : fullBoard;
+  /* Sort and filter (owner, 20 Nov 2026; studio/board-view.ts): the numbers above stay on every project, the cards follow the view. */
+  const view = readBoardView({ sort, cat, show, stage });
+  const board: LifecycleBoard | null = narrowed ? applyBoardView(narrowed, view) : null;
+  const viewQ = boardViewQuery(view);
   const designers = w ? w.designers.filter((d) => picked === null || (picked === NO_DESIGNER ? d.id === null : d.id === picked)) : null;
   if (!w && !board) {
     return (
@@ -42,6 +57,8 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
   }
   const mine = board ? board.scope === 'designer' : !w?.everyone;
   const tab = asLifeTab(rawTab);
+  /* Every stage the projects in this tab are at, before the filter (owner, 20 Nov 2026). */
+  const stages = narrowed ? stageChoices(tab === 'design' ? [...narrowed.design, ...narrowed.preExecution] : narrowed[tab]) : [];
   return (
     <div className="content oi-proj">
       <div className="phead">
@@ -58,6 +75,18 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
           <Link href="/studio/design/delays" className="btn ghost">
             Delays
           </Link>
+          {/* Expected closing (owner, 13 Nov 2026): the owner, the design head and a PM. */}
+          {member && maySeeClosing(member) ? (
+            <Link href="/studio/projects/closing" className="btn ghost" data-testid="expected-closing-link">
+              Expected closing
+            </Link>
+          ) : null}
+          {/* Who owes how much (owner, 13 Nov 2026): the design head too. */}
+          {member && member.role === 'DESIGNER' && seesMoneyDue(member) ? (
+            <Link href="/studio/payments/due" className="btn ghost">
+              Money due
+            </Link>
+          ) : null}
           {/* Delete and restore (the owner only, 29 Oct 2026; studio/project-delete.ts). */}
           {mayDeleteProjects(member) ? (
             <Link href="/studio/projects/deleted" className="btn ghost">
@@ -82,22 +111,82 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
           Project deleted. It is in Deleted projects if you need it back.
         </p>
       ) : null}
+      {/* New projects first (owner, 13 Nov 2026): converted, no designer yet; Assign designer on each. */}
+      {fresh ? <NewProjects data={fresh} /> : null}
       {/* The app's numbers first (owner, 1 Nov 2026; studio/app-kpis.ts). */}
-      <KpiRow label="Design at a glance" items={designKpis({ board, designers: mine ? null : designers, unassigned: board ? board.design.filter((c) => c.designerId === null).length : 0, tab: rawTab ? tab : undefined })} />
+      <KpiRow label="Design at a glance" items={designKpis({ board: narrowed, designers: mine ? null : designers, unassigned: narrowed ? narrowed.design.filter((c) => c.designerId === null).length : 0, tab: rawTab ? tab : undefined })} />
+      {board ? (
+        <form method="get" action="/studio/design" className="hstack" style={{ flexWrap: 'wrap', gap: 8 }} aria-label="Sort and filter" data-testid="board-view">
+          <input type="hidden" name="tab" value={tab} />
+          {picked ? <input type="hidden" name="designer" value={picked} /> : null}
+          <label className="hstack sm" style={{ gap: 6 }}>
+            <span className="muted">Sort</span>
+            <select name="sort" defaultValue={view.sort} className="fld" style={{ width: 'auto', minHeight: 32 }}>
+              {Object.entries(BOARD_SORTS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="hstack sm" style={{ gap: 6 }}>
+            <span className="muted">Category</span>
+            <select name="cat" defaultValue={view.cat ?? ''} className="fld" style={{ width: 'auto', minHeight: 32 }}>
+              <option value="">All</option>
+              {Object.entries(BOARD_CATEGORIES).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="hstack sm" style={{ gap: 6 }}>
+            <span className="muted">Stage</span>
+            <select name="stage" defaultValue={view.stage ?? ''} className="fld" style={{ width: 'auto', minHeight: 32, maxWidth: 260 }}>
+              <option value="">All stages</option>
+              {stages.map((c) => (
+                <option key={c.stage} value={c.stage}>
+                  {c.stage} · {c.count}
+                </option>
+              ))}
+              {view.stage && !stages.some((c) => c.stage === view.stage) ? <option value={view.stage}>{view.stage} · 0</option> : null}
+            </select>
+          </label>
+          <label className="hstack sm" style={{ gap: 6 }}>
+            <span className="muted">Show</span>
+            <select name="show" defaultValue={view.show ?? ''} className="fld" style={{ width: 'auto', minHeight: 32 }}>
+              <option value="">Every project</option>
+              {Object.entries(BOARD_SHOWS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" className="btn sec sm">
+            Apply
+          </button>
+          {!isDefaultView(view) ? (
+            <Link href={`/studio/design?tab=${tab}${picked ? `&designer=${encodeURIComponent(picked)}` : ''}`} className="btn ghost sm">
+              Clear
+            </Link>
+          ) : null}
+        </form>
+      ) : null}
       {choices.length > 1 ? (
         <nav aria-label="Projects by designer" className="hstack" style={{ flexWrap: 'wrap', gap: 8 }} data-testid="designer-filter">
           <span className="muted sm">Designer:</span>
-          <Link href={`/studio/design?tab=${tab}`} className={`chip${picked ? '' : ' good'}`} aria-current={picked ? undefined : 'true'}>
+          <Link href={`/studio/design?tab=${tab}${viewQ}`} className={`chip${picked ? '' : ' good'}`} aria-current={picked ? undefined : 'true'}>
             Everyone
           </Link>
           {choices.map((c) => (
-            <Link key={c.id} href={`/studio/design?tab=${tab}&designer=${encodeURIComponent(c.id)}`} className={`chip${picked === c.id ? ' good' : ''}`} aria-current={picked === c.id ? 'true' : undefined}>
+            <Link key={c.id} href={`/studio/design?tab=${tab}&designer=${encodeURIComponent(c.id)}${viewQ}`} className={`chip${picked === c.id ? ' good' : ''}`} aria-current={picked === c.id ? 'true' : undefined}>
               {c.name} · {c.projects}
             </Link>
           ))}
         </nav>
       ) : null}
-      {board ? <LifecycleTabs board={board} tab={tab} base="/studio/design" mine={mine} keep={picked ? `&designer=${encodeURIComponent(picked)}` : ''} /> : null}
+      {board ? <LifecycleTabs board={board} tab={tab} base="/studio/design" mine={mine} keep={`${picked ? `&designer=${encodeURIComponent(picked)}` : ''}${viewQ}`} /> : null}
       {/* The designers' load (Phase 2): owner and PM, under Design. */}
       {w && !mine && tab === 'design' ? (
         <>
@@ -126,8 +215,8 @@ function Designer({ d, showLoad }: { d: DesignerRow; showLoad: boolean }) {
           {d.name} <span className={muted}>· {d.projects.length} project{d.projects.length === 1 ? '' : 's'} in design</span>
         </h2>
         {showLoad ? (
-          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title="Designer-days still needed (1 BHK 14, 2 BHK 20, 3 BHK 27, 4 BHK 32) against 25 working days a month">
-            About {d.load.loadDays} of {d.load.capacityDays} days ({d.load.pct}%){over ? ' · too much for one month' : ''}
+          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title={`Hours on the designer's open steps planned in the next 30 days, late ones included (${d.load.leftHours} h open in all), against ${d.load.capacityHours} working hours (8 a working day). Steps waiting on a payment count too; steps planned later or with no date do not.`}>
+            {d.load.loadHours} of {d.load.capacityHours} h in the next 30 days ({d.load.pct}%){over ? ' · too much' : ''}
           </span>
         ) : null}
       </div>
@@ -174,5 +263,5 @@ function Designer({ d, showLoad }: { d: DesignerRow; showLoad: boolean }) {
 /** The board with only the picked designer's projects (designer-filter.ts). */
 function narrowBoard(b: LifecycleBoard, picked: string): LifecycleBoard {
   const keep = <T extends { designerId: string | null }>(l: T[]) => l.filter((c) => byDesigner(c.designerId, picked));
-  return { ...b, design: keep(b.design), execution: keep(b.execution), snags: keep(b.snags), closed: keep(b.closed), closures: keep(b.closures) };
+  return { ...b, design: keep(b.design), preExecution: keep(b.preExecution), execution: keep(b.execution), snags: keep(b.snags), completed: keep(b.completed), cancelled: keep(b.cancelled), closed: keep(b.closed), closures: keep(b.closures) };
 }

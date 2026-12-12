@@ -18,6 +18,9 @@ import {
 } from '@/modules/project/project-rules';
 import { calendarOf, daysBetween, istDay } from '@/modules/project/working-days';
 import { doneLabel, parsePercent } from '@/modules/project/step-rules';
+import { isProjectClosureStep } from '@/modules/project/step-template';
+import type { ClosureDue } from '@/modules/project/closure-due';
+import { formatINR } from '@/lib/money';
 import { CustomerSees, OnlyYourTeam } from '../marks';
 import { MilestoneCount, STAR_HINT, StarToggle } from './StarToggle';
 import { newClientRef, uploadFile } from '../../site/lib/queue';
@@ -120,7 +123,8 @@ function Overall({ plan, customer, onMove }: { plan: StudioPlan; customer: strin
   const o = plan.overall;
   const c = plan.current;
   const stageLine = c ? `${c.name} · ${c.status === 'late' ? `${days(c.lateDays)} late` : 'on track'}` : 'Handed over';
-  const overallLine = o.lateDays > 0 ? `Overall · ${days(o.lateDays)} late` : o.earlyDays > 0 ? `Overall · ${days(o.earlyDays)} early` : 'Overall · on time';
+  /* The client's days are not our delay (owner, 12 Nov 2026): "late" is the studio's days only; theirs are explained below. */
+  const overallLine = !plan.executionPlanned ? 'Overall · handover after design' : o.studioDays > 0 ? `Overall · ${days(o.studioDays)} late` : o.earlyDays > 0 ? `Overall · ${days(o.earlyDays)} early` : 'Overall · on time';
   return (
     <div className="card oi-overall">
       <div className="flex w-full flex-col gap-1.5">
@@ -134,10 +138,22 @@ function Overall({ plan, customer, onMove }: { plan: StudioPlan; customer: strin
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap gap-2">
 
-          <Chip tone={c?.status === 'late' ? 'bad' : 'good'}>{stageLine}</Chip>
-          <Chip tone={o.studioDays > 0 ? 'bad' : o.lateDays > 0 ? 'warn' : 'good'}>{overallLine}</Chip>
+          {plan.onHold ? (
+            <Chip tone="warn">On hold · nothing counts as late</Chip>
+          ) : (
+            <>
+              <Chip tone={c?.status === 'late' ? 'bad' : 'good'}>{stageLine}</Chip>
+              <Chip tone={o.studioDays > 0 ? 'bad' : 'good'}>{overallLine}</Chip>
+            </>
+          )}
         </div>
-        {o.plannedHandover && o.forecastHandover ? (
+        {!plan.executionPlanned ? (
+          /* Owner, 21 Nov 2026: execution is planned, and the handover given, only once design is complete. */
+          <p className="m-0 mt-1 text-[13.5px] text-[var(--text2)]">
+            Handover is planned once design is complete: execution then runs from that day, for the flat&rsquo;s size and category (2 BHK Essential 45 days, 3 BHK 60, 4 BHK 75; Premium 20% more, Luxe 40% more). Until then execution has no dates and only the design&rsquo;s can be moved.
+          </p>
+        ) : null}
+        {plan.executionPlanned && o.plannedHandover && o.forecastHandover ? (
           <p className="m-0 mt-1 text-[13.5px] text-[var(--text2)]">
             Handover planned <b className="mono font-medium">{dayWords(o.plannedHandover)}</b>
             {o.forecastHandover !== o.plannedHandover ? (
@@ -150,7 +166,7 @@ function Overall({ plan, customer, onMove }: { plan: StudioPlan; customer: strin
         ) : null}
         {o.lateDays > 0 ? (
           <p className={`m-0 ${muted}`}>
-            {o.customerDays > 0 ? `${days(o.customerDays)} of it ${o.customerDays === 1 ? 'is' : 'are'} from ${customer}'s changes or late decisions: shown in the app, not counted against you. ` : ''}
+            {o.customerDays > 0 ? `Handover moved ${days(o.customerDays).replace('day', 'working day')} for ${customer}'s side (late approvals, changes or decisions): shown in their app, not counted as your delay. ` : ''}
             {o.studioDays > 0 ? `${days(o.studioDays)} count${o.studioDays === 1 ? 's' : ''} against the studio` : 'Nothing counts against the studio'}
             {o.overrunDays > 0 ? `, ${days(o.overrunDays)} of that from the stage under way running past its date — move the date with a reason if it is not yours.` : '.'}
           </p>
@@ -226,9 +242,12 @@ function StageRow({
   }, [s.groups]);
   const [pending, start] = useTransition();
   const line = customerLine(s);
-  const moved = s.lastMove;
+  // What the client sees: never a move that started on the design (they read no design date).
+  const moved = s.moveHidden ? null : s.lastMove;
   const hasSteps = s.groups.some((g) => g.steps.length > 0);
   const pct = s.progressPct ?? (s.state === 'done' ? 100 : 0);
+  /* Owner, 21 Nov 2026: no execution or handover dates, and nothing to move, until the project exits design. */
+  const undated = !plan.executionPlanned && s.kind !== 'DESIGN';
 
   const mark = (done: boolean) => {
     if (!done && !window.confirm(`Reopen ${s.name}? ${customer} will see it as not done again.`)) return;
@@ -267,19 +286,28 @@ function StageRow({
             </span>
           ) : null}
         </div>
-        <span className="mono text-[13px] text-[var(--text2)]">
-          <span className="md:hidden">Planned </span>
-          {dayWords(s.plannedStart)} – {dayWords(s.plannedEnd)}
-          {s.originalEnd !== s.plannedEnd ? <span className={`block ${muted}`}>first {dayWords(s.originalEnd)}</span> : null}
-        </span>
-        <span className="mono text-[13px] text-[var(--text2)]">
-          <span className="md:hidden">{s.actualEnd ? 'Done ' : 'Forecast '}</span>
-          {s.actualEnd ? dayWords(s.actualEnd) : dayWords(s.forecastEnd)}
-          {!s.actualEnd ? <span className={`block ${muted}`}>forecast</span> : null}
-        </span>
+        {undated ? (
+          <>
+            <span className="text-[13px] text-[var(--text2)]">Dated when design is complete</span>
+            <span className="mono text-[13px] text-[var(--text2)]">—</span>
+          </>
+        ) : (
+          <>
+            <span className="mono text-[13px] text-[var(--text2)]">
+              <span className="md:hidden">Planned </span>
+              {dayWords(s.plannedStart)} – {dayWords(s.plannedEnd)}
+              {s.originalEnd !== s.plannedEnd ? <span className={`block ${muted}`}>first {dayWords(s.originalEnd)}</span> : null}
+            </span>
+            <span className="mono text-[13px] text-[var(--text2)]">
+              <span className="md:hidden">{s.actualEnd ? 'Done ' : 'Forecast '}</span>
+              {s.actualEnd ? dayWords(s.actualEnd) : dayWords(s.forecastEnd)}
+              {!s.actualEnd ? <span className={`block ${muted}`}>forecast</span> : null}
+            </span>
+          </>
+        )}
         <span className="text-[13.5px]">
-          <span className="font-medium" style={{ color: line.tone }}>
-            {line.text}
+          <span className="font-medium" style={{ color: undated ? 'var(--muted)' : line.tone }}>
+            {undated ? (s.state === 'next' ? 'Next' : 'Later') : line.text}
           </span>
           {moved ? (
             <span className={`block ${muted}`}>
@@ -296,7 +324,7 @@ function StageRow({
             {open ? 'Hide steps' : s.completion.open ? `Show steps (${s.completion.open} to do)` : 'Show steps'}
           </button>
         ) : null}
-        {plan.canEdit && s.state !== 'done' ? (
+        {plan.canEdit && s.state !== 'done' && !undated ? (
           <button type="button" className="btn ghost sm" onClick={onMove}>
             Move a date
           </button>
@@ -660,8 +688,11 @@ function tickError(code: unknown): string {
   }
 }
 
+/** The site log takes up to 12 photos per post (site-log-rules MAX_PHOTOS). */
+const MAX_TICK_PHOTOS = 12;
+
 /**
- * "Tick with a photo": the photo that shows the step done and one sentence
+ * "Tick with a photo": photos that show the step done and one sentence
  * for the customer, previewed exactly as they will read it, then posted to
  * today's site log (an update, or added to today's if there is one) through
  * the same route site mode uses, which ticks the step.
@@ -670,44 +701,56 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
   const ref = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const router = useRouter();
-  const [photo, setPhoto] = useState<{ url: string; ready: ReadyPhoto } | null>(null);
+  /** Owner, 10 Dec 2026: several photos per tick. The first carries the sentence; the rest go into the same post. */
+  const [photos, setPhotos] = useState<{ url: string; ready: ReadyPhoto }[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<'photo' | 'posting' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const urls = useRef<string[]>([]);
 
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
+    const made = urls.current;
+    return () => made.forEach((u) => URL.revokeObjectURL(u));
   }, []);
-  useEffect(() => () => (photo ? URL.revokeObjectURL(photo.url) : undefined), [photo]);
 
   const close = () => {
     ref.current?.close();
     onClose();
   };
 
-  const pick = async (file: File | undefined) => {
-    if (!file) return;
+  const pick = async (files: FileList | null) => {
+    if (!files?.length) return;
     setError(null);
     setBusy('photo');
-    try {
-      // From a laptop it is a picked file, never a camera capture: the customer sees "from gallery".
-      const ready = await readyPhoto(file, true);
-      setPhoto({ url: URL.createObjectURL(ready.blob), ready });
-    } catch {
-      setError('That photo could not be read. Pick another one.');
+    const room = MAX_TICK_PHOTOS - photos.length;
+    if (files.length > room) setError(`Up to ${MAX_TICK_PHOTOS} photos in one tick. The first ${Math.max(0, room)} were added.`);
+    for (const file of Array.from(files).slice(0, Math.max(0, room))) {
+      try {
+        // From a laptop it is a picked file, never a camera capture: the customer sees "from gallery".
+        const ready = await readyPhoto(file, true);
+        const url = URL.createObjectURL(ready.blob);
+        urls.current.push(url);
+        setPhotos((list) => [...list, { url, ready }].slice(0, MAX_TICK_PHOTOS));
+      } catch {
+        setError('A photo could not be read. Pick another one.');
+      }
     }
     setBusy(null);
   };
 
+  const remove = (url: string) => setPhotos((list) => list.filter((p) => p.url !== url));
+
   const sentence = text.replace(/\s+/g, ' ').trim();
   const post = async () => {
-    if (!photo) return setError('Add the photo that shows it done.');
+    if (!photos.length) return setError('Add the photo that shows it done.');
     if (sentence.length < 3) return setError(`Write one sentence for ${customer} about what was done.`);
     setError(null);
     setBusy('posting');
     try {
-      const path = await uploadFile(plan.projectId, 'site', photo.ready.blob, photo.ready.type);
+      const paths: string[] = [];
+      for (const p of photos) paths.push(await uploadFile(plan.projectId, 'site', p.ready.blob, p.ready.type));
       const res = await fetch('/api/studio/site/post', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -717,7 +760,7 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
           clientRef: newClientRef(),
           kind: 'UPDATE',
           postedAt: new Date().toISOString(),
-          photos: [{ path, takenAt: photo.ready.takenAt, fromGallery: photo.ready.fromGallery, lat: null, lng: null, text: sentence }],
+          photos: photos.map((p, i) => ({ path: paths[i], takenAt: p.ready.takenAt, fromGallery: p.ready.fromGallery, lat: null, lng: null, text: i === 0 ? sentence : null })),
           voice: null,
           crew: [],
           ticks: [{ itemId: step.id, source: 'TICK', photoIndex: 0 }],
@@ -729,10 +772,11 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
         setBusy(null);
         return;
       }
+      const stillDue = isProjectClosureStep(step.label) && plan.closureDue && plan.closureDue.openPaise > 0 ? ` Still due from ${customer}: ${formatINR(plan.closureDue.openPaise)}. Ask for it today.` : '';
       say(
         json.post?.ticked
-          ? { ok: true, message: `Ticked: ${step.label}. The photo and your sentence are in today's site log, and ${customer} sees them now.` }
-          : { ok: false, error: `The photo is in today's site log, but “${step.label}” was already ticked.` },
+          ? { ok: true, message: `Ticked: ${step.label}. ${photos.length === 1 ? 'The photo' : `The ${photos.length} photos`} and your sentence are in today's site log, and ${customer} sees them now.${stillDue}` }
+          : { ok: false, error: `${photos.length === 1 ? 'The photo is' : 'The photos are'} in today's site log, but “${step.label}” was already ticked.` },
       );
       close();
       router.refresh();
@@ -768,22 +812,33 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
           </button>
         </div>
 
+        {isProjectClosureStep(step.label) ? <ClosureDueBox due={plan.closureDue} customer={customer} projectId={plan.projectId} /> : null}
+
         <div>
-          <span className={label}>1 · The photo that shows it done</span>
-          {photo ? (
-            <div className="flex items-start gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.url} alt={`Photo for ${step.label}`} className="h-[120px] w-[160px] flex-none rounded-[10px] bg-[var(--fill)] object-cover" />
-              <button type="button" className="btn ghost sm" disabled={busy !== null} onClick={() => input.current?.click()}>
-                Change photo
-              </button>
+          <span className={label}>1 · Photos that show it done (up to {MAX_TICK_PHOTOS})</span>
+          {photos.length ? (
+            <div className="flex flex-wrap items-start gap-3">
+              {photos.map((p, i) => (
+                <div key={p.url} className="flex flex-col items-start gap-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.url} alt={`Photo ${i + 1} for ${step.label}`} className="h-[90px] w-[120px] flex-none rounded-[10px] bg-[var(--fill)] object-cover" />
+                  <button type="button" className="btn ghost sm" disabled={busy !== null} onClick={() => remove(p.url)} aria-label={`Remove photo ${i + 1}`}>
+                    Remove
+                  </button>
+                </div>
+              ))}
+              {photos.length < MAX_TICK_PHOTOS ? (
+                <button type="button" className="btn ghost sm" disabled={busy !== null} onClick={() => input.current?.click()}>
+                  {busy === 'photo' ? 'Getting photos ready…' : 'Add more photos'}
+                </button>
+              ) : null}
             </div>
           ) : (
             <button type="button" className="btn pri lg" disabled={busy !== null} onClick={() => input.current?.click()}>
-              {busy === 'photo' ? 'Getting the photo ready…' : 'Choose a photo'}
+              {busy === 'photo' ? 'Getting photos ready…' : 'Choose photos'}
             </button>
           )}
-          <input ref={input} type="file" accept="image/*" className="hidden" onChange={(e) => void pick(e.target.files?.[0]).then(() => (e.target.value = ''))} />
+          <input ref={input} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void pick(e.target.files).then(() => (e.target.value = ''))} />
         </div>
 
         <div>
@@ -804,9 +859,13 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
 
         <div className="oi-sees flex flex-col gap-2 p-4">
           <p className="m-0 text-[12px] font-semibold uppercase tracking-[0.06em] oi-im">{customer} will read, in the site feed</p>
-          {photo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={photo.url} alt="" className="max-h-[180px] w-full rounded-[8px] object-cover" />
+          {photos.length ? (
+            <div className={`grid gap-1.5 ${photos.length > 1 ? 'grid-cols-2' : ''}`}>
+              {photos.map((p) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={p.url} src={p.url} alt="" className={`w-full rounded-[8px] object-cover ${photos.length > 1 ? 'h-[110px]' : 'max-h-[180px]'}`} />
+              ))}
+            </div>
           ) : null}
           <p className="m-0 text-[15.5px] font-semibold leading-snug">{doneLabel(step.label)}</p>
           <p className="m-0 text-[15px] leading-snug">{sentence || 'Your sentence shows here.'}</p>
@@ -829,6 +888,47 @@ function TickDialog({ plan, step, customer, onClose, say }: { plan: StudioPlan; 
         </div>
       </div>
     </dialog>
+  );
+}
+
+/**
+ * The project closure (owner, 13 Nov 2026: "at this stage you also close the 5% … I give you the keys today, you
+ * give me the money"): what is still due, so the team asks for it. Late extras are raised from Extra work and paid
+ * in full first. It never stops the tick.
+ */
+function ClosureDueBox({ due, customer, projectId }: { due: ClosureDue | null; customer: string; projectId: string }) {
+  if (!due) {
+    return <p className={`m-0 rounded-[10px] bg-[var(--soft)] p-3 ${muted}`}>Collect the handover payment and any late extras before you hand over the keys.</p>;
+  }
+  const clear = due.openPaise === 0;
+  return (
+    <div className={`flex flex-col gap-2 rounded-[10px] p-3 text-[14px] ${clear ? 'bg-[var(--soft)]' : 'bg-[var(--warn-bg)]'}`} role="status" data-testid="closure-due">
+      <p className="m-0 font-semibold">{clear ? `${customer} has paid everything due.` : `Still due from ${customer}: ${formatINR(due.openPaise)}`}</p>
+      {due.stages.length ? (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {due.stages.map((s) => (
+            <li key={s.label} className="flex flex-wrap justify-between gap-2">
+              <span>
+                {s.label}
+                {s.last ? ' (handover payment)' : ''}
+              </span>
+              <span className="mono">{formatINR(s.openPaise)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {due.extras.length ? (
+        <p className={`m-0 ${muted}`}>
+          Includes extra work not paid yet: {due.extras.map((e) => `${e.number} ${e.title} (${formatINR(e.openPaise)})`).join(', ')}. Extras are paid in full before the work.
+        </p>
+      ) : null}
+      <p className={`m-0 ${muted}`}>
+        Ask for it before you hand over the keys. Ticking does not wait for it.{' '}
+        <Link href={`/studio/projects/${projectId}?tab=payments`} className="acc-t">
+          Payments
+        </Link>
+      </p>
+    </div>
   );
 }
 
@@ -891,7 +991,8 @@ function MoveDialog({
   say: (r: PlanEditResult) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const open = plan.stages.filter((s) => s.state !== 'done');
+  // During design only the design's dates move: execution and the handover are planned when design is complete (owner, 21 Nov 2026).
+  const open = plan.stages.filter((s) => s.state !== 'done' && (plan.executionPlanned || s.kind === 'DESIGN'));
   const [stageId, setStageId] = useState(open.some((s) => s.id === initialStage) ? initialStage : (open[0]?.id ?? initialStage));
   const stage = plan.stages.find((s) => s.id === stageId)!;
   const [field, setField] = useState<'PLANNED_START' | 'PLANNED_END'>('PLANNED_END');
@@ -926,7 +1027,7 @@ function MoveDialog({
   const reason: DelayReason | null = choice === 'DECISION' ? 'CUSTOMER_CHANGE' : choice;
   const linked = choice === 'DECISION' && decisionId ? decisionId : null;
   const rules: RuleStage[] = plan.stages.map((s) => ({ id: s.id, kind: s.kind, name: s.name, plannedStart: s.plannedStart, plannedEnd: s.plannedEnd, actualEnd: s.actualEnd }));
-  const result = planMove(rules, { stageId, field, to, reason: reason ?? 'OTHER', shiftLater: field === 'PLANNED_END' && shiftLater });
+  const result = planMove(rules, { stageId, field, to, reason: reason ?? 'OTHER', shiftLater: field === 'PLANNED_END' && shiftLater }, cal);
 
   const preview = (() => {
     if (!result.ok || !reason) return null;
@@ -941,7 +1042,7 @@ function MoveDialog({
     });
     const at = new Date();
     const changes: RuleChange[] = [...plan.changes, ...rows.map((r) => ({ ...r, reason, decisionId: linked, at }))];
-    return { sentence, overall: overallDelay(after, changes, plan.today, cal), later: result.plan.stages.length - 1 };
+    return { sentence, overall: overallDelay(after, changes, plan.today, cal, plan.executionPlannedAt ? new Date(plan.executionPlannedAt) : null), later: result.plan.stages.length - 1 };
   })();
 
   const shift = daysBetween(field === 'PLANNED_START' ? stage.plannedStart : stage.plannedEnd, to);

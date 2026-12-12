@@ -7,7 +7,9 @@ import { extrasToCollect } from '@/modules/project/change-orders';
 import { ExtrasToCollect } from '../projects/[id]/ExtrasToCollect';
 import { PaymentsBody } from '../projects/[id]/PaymentsTab';
 import { bookingDraft, bookingsToRecord, recentBookings } from '@/modules/studio-sales/booking';
-import { currentMember } from '@/modules/studio/access';
+import { can, currentMember } from '@/modules/studio/access';
+import { flaggedCount } from '@/modules/petty-cash/store';
+import { seesMoneyDue } from '@/modules/project/statement';
 import { KpiRow } from '../ui/KpiRow';
 import { moneyKpis } from '@/modules/studio/app-kpis';
 import { Bookings } from './Bookings';
@@ -24,8 +26,9 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Where an accounts member lands (studio workspace Phase 5): every project's
- * money, computed from the payment rows — what is paid, what is waiting for
- * the customer's confirmation, what is owed — with "Mark a payment received"
+ * money, computed from the payment rows — what is paid (what the team
+ * recorded; clients no longer confirm, owner 22 Nov 2026), what is owed —
+ * with "Mark a payment received"
  * on each, the same control as the project's Payments tab, so there is one
  * way to record money. Nothing else of the project is read for this screen
  * (studio/roles.ts: accounts sees payments across all projects, nothing
@@ -33,22 +36,21 @@ export const dynamic = 'force-dynamic';
  * says they did not make, then money waiting for their yes.
  */
 export default async function PaymentsDeskPage() {
-  const [projects, member, toBook, recent] = await Promise.all([paymentsDesk(), currentMember(), bookingsToRecord(), recentBookings()]);
+  const [projects, member, toBook, recent] = await Promise.all([paymentsDesk(), currentMember(), bookingsToRecord().catch(() => []), recentBookings().catch(() => [])]);
   /* Studio OS Phase 1: the booking advance is recorded here too, on the
      sales final, with the same form as the lead page. */
   /* The project lifecycle — TO BE SPECIFIED (owner): the accounts flow for the closure's final payment. For now it shows here, first, and is recorded with the same payment recording. */
-  const [finals, extras] = await Promise.all([finalPayments(projects.map((p) => p.id)), extrasToCollect(projects.map((p) => p.id))]);
-  const drafts = Object.fromEntries(await Promise.all(toBook.map(async (w) => [w.quoteId, await bookingDraft(member, w.quoteId)] as const)));
+  const [finals, extras] = await Promise.all([finalPayments(projects.map((p) => p.id)).catch(() => new Map()), extrasToCollect(projects.map((p) => p.id)).catch(() => new Map())]);
+  const pettyFlags = member && can(member, 'payment.record') ? await flaggedCount(member.studioId).catch(() => 0) : 0;
+  const drafts = Object.fromEntries(await Promise.all(toBook.map(async (w) => [w.quoteId, await bookingDraft(member, w.quoteId).catch(() => null)] as const)));
   const weight = (p: (typeof projects)[number]) => {
     const rows = p.payments?.rows ?? [];
     if (finals.has(p.id) && (p.payments?.ledger.balancePaise ?? 0) > 0) return -1;
     if (rows.some((r) => r.status === 'disputed')) return 0;
-    if (rows.some((r) => r.status === 'waiting')) return 1;
     return (p.payments?.ledger.balancePaise ?? 0) > 0 ? 2 : 3;
   };
   const sorted = [...projects].sort((a, b) => weight(a) - weight(b));
   const owed = projects.reduce((n, p) => n + Math.max(0, p.payments?.ledger.balancePaise ?? 0), 0);
-  const waiting = projects.reduce((n, p) => n + (p.payments?.ledger.waitingPaise ?? 0), 0);
   const disputed = projects.filter((p) => weight(p) === 0).length;
   /* Received this month (IST): what was recorded and not refused. */
   const month = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 7);
@@ -64,8 +66,34 @@ export default async function PaymentsDeskPage() {
         <div>
           <h1>Payments</h1>
           <p className="muted" style={{ maxWidth: '72ch' }}>
-            Every project&rsquo;s payment stages. Record money the day it arrives, with the receipt; the customer confirms it in the app, and it files in their locker.
+            Every project&rsquo;s payment stages. Record money the day it arrives, with the receipt. It counts as paid at once, and the receipt files in the client&rsquo;s locker.
           </p>
+        </div>
+        <div className="hstack">
+          {/* Petty cash to site supervisors, and flags to review (owner, 21 Nov 2026). */}
+          {member && can(member, 'payment.record') ? (
+            <Link href="/studio/payments/petty-cash" className={pettyFlags ? 'btn pri' : 'btn sec'}>
+              Petty cash{pettyFlags ? ` · ${pettyFlags} to review` : ''}
+            </Link>
+          ) : null}
+          {/* Employee records (owner, 21 Nov 2026): owner and accounts only. */}
+          {member && !member.viewOnly && (member.role === 'OWNER' || member.role === 'ACCOUNTS') ? (
+            <Link href="/studio/people" className="btn sec">
+              People
+            </Link>
+          ) : null}
+          {/* Who owes how much (owner, 13 Nov 2026). */}
+          {seesMoneyDue(member) ? (
+            <Link href="/studio/payments/due" className="btn sec">
+              Money due
+            </Link>
+          ) : null}
+          {/* Made, pending and lost across every project (owner, 2 Dec 2026). */}
+          {seesMoneyDue(member) ? (
+            <Link href="/studio/payments/money" className="btn sec">
+              Money book
+            </Link>
+          ) : null}
         </div>
       </div>
 
@@ -74,7 +102,6 @@ export default async function PaymentsDeskPage() {
         label="Money at a glance"
         items={moneyKpis({
           owedPaise: owed,
-          waitingPaise: waiting,
           disputed,
           projects: projects.length,
           receivedThisMonthPaise: received,

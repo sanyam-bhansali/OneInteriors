@@ -4,11 +4,12 @@ import { formatINR } from '@/lib/money';
 import { getQuote, quotesToCompare, STAGE_LABELS, termsOf, totalsFor } from '@/modules/studio-quote/quotes';
 import { computeTotals } from '@/modules/studio-quote/pricing';
 import { quoteDocContext } from '@/modules/studio-quote/document-data';
-import { docHead, docRooms, quoteFileName } from '@/modules/studio-quote/document';
+import { docHead, docRooms, quoteFileName, todayDmy } from '@/modules/studio-quote/document';
 import { DocFrame, DocOpening, DocSummary, LineNote, TermsSheet } from '../../doc/QuotationDocument';
 import '../../doc/quote-doc.css';
-import { changeSentence, deltaText, finalCounts, finalRooms, withKnownDetails, type FinalKind, type FinalLineInput } from '@/modules/studio-quote/final-doc';
-import { roomsOfLines } from '@/modules/studio-quote/rooms';
+import { changeSentence, deltaText, designMix, finalCounts, finalRooms, withKnownDetails, type FinalKind, type FinalLineInput } from '@/modules/studio-quote/final-doc';
+import { DesignMixPie } from './DesignMixPie';
+import { discountedPaise, roomsOfLines } from '@/modules/studio-quote/rooms';
 import { PrintButton } from '../print/PrintButton';
 import { revisionPair } from '@/modules/studio-sales/revisions';
 import { revisionLabel, type RevisionTotals } from '@/modules/studio-sales/revision-rules';
@@ -25,6 +26,15 @@ const TAG: Record<FinalKind, string> = { ADDED: 'New', REMOVED: 'Removed', CHANG
 const ROW_CLASS: Record<FinalKind, string | undefined> = { ADDED: 'qd-added', REMOVED: 'qd-removed', CHANGED: 'qd-changed', UNCHANGED: undefined };
 
 const n = (paise: number) => formatINR(paise, { symbol: false });
+/** A line's figure after its quotation's modular discount: MO-01 only, as the builder works it (rooms.ts). */
+const discOf = (paise: number, shortCode: string, bps: number) => discountedPaise(paise, shortCode === 'MO-01' ? 'MODULAR' : 'ONSITE', bps);
+type CmpRow = { kind: FinalKind; wasPaise: number; nowPaise: number; code: string; codeWas: string | null };
+/** A room's discounted sub-total on one side. */
+const roomDisc = (rows: readonly CmpRow[], side: 'was' | 'now', bps: number) =>
+  rows.reduce((t, x) => t + (side === 'was' ? (x.kind === 'ADDED' ? 0 : discOf(x.wasPaise, x.codeWas ?? x.code, bps)) : x.kind === 'REMOVED' ? 0 : discOf(x.nowPaise, x.code, bps)), 0);
+function DiffCell({ paise }: { paise: number }) {
+  return <td className={`r ${paise > 0 ? 'qd-up' : paise < 0 ? 'qd-down' : 'qd-same'}`}>{diff(paise)}</td>;
+}
 const diff = (paise: number) => (paise === 0 ? '—' : `${paise > 0 ? '+' : '−'} ${formatINR(Math.abs(paise), { symbol: false })}`);
 
 /**
@@ -56,6 +66,9 @@ export default async function ComparePage({
   let nowLines: FinalLineInput[];
   let was: Pick<RevisionTotals, 'workPaise' | 'feePaise' | 'discountPaise' | 'onSpotPaise' | 'gstPaise' | 'totalPaise'>;
   let now: typeof was;
+  /* Each side's modular discount, for its Discounted column (owner, 24 Nov 2026). */
+  let wasBps = 0;
+  let nowBps = 0;
 
   if (a !== undefined && b !== undefined) {
     const revs = await revisionPair(id, Number(a), Number(b));
@@ -67,27 +80,24 @@ export default async function ComparePage({
     nowLines = revs.b.lines;
     was = revs.a.totals;
     now = revs.b.totals;
+    wasBps = revs.a.discountBps;
+    nowBps = revs.b.discountBps;
   } else {
     const pair = await quotesToCompare(id, withId);
     if (!pair) notFound();
     const { base, current } = pair;
-    left = base.number;
-    right = current.number;
+    /* Sales Final and Design Final, not the quotation numbers (owner, 14 Nov 2026); the numbers when both are one stage. */
+    left = base.stage !== current.stage ? STAGE_LABELS[base.stage] : base.number;
+    right = base.stage !== current.stage ? STAGE_LABELS[current.stage] : current.number;
     title = `${current.clientName} — ${STAGE_LABELS[base.stage]} vs ${STAGE_LABELS[current.stage]}`;
     wasLines = base.lines;
     nowLines = current.lines;
     was = totalsFor(base);
     now = totalsFor(current);
+    wasBps = base.discountBps;
+    nowBps = current.discountBps;
   }
 
-  const money = (paise: number) => (paise < 0 ? `− ${formatINR(-paise)}` : formatINR(paise));
-  const rows: [string, number, number][] = [
-    ['Work, all lines', was.workPaise, now.workPaise],
-    ['Professional fee', was.feePaise, now.feePaise],
-    ['Discounts', -(was.discountPaise + was.onSpotPaise), -(now.discountPaise + now.onSpotPaise)],
-    ...(was.gstPaise > 0 || now.gstPaise > 0 ? ([['GST', was.gstPaise, now.gstPaise]] as [string, number, number][]) : []),
-    ['Total', was.totalPaise, now.totalPaise],
-  ];
 
   /* The same opening pages and styling as the quotation PDF (owner, 13 Oct
      2026): the studio's brand pages, or the drawn cover, then this page's
@@ -103,13 +113,15 @@ export default async function ComparePage({
   const known = current?.lines ?? [];
   const rooms = finalRooms(withKnownDetails(wasLines, known), withKnownDetails(nowLines, known), roomsOfLines(nowLines));
   const counts = finalCounts(rooms);
+  /* The design final's make-up (owner, 12 Dec 2026): discounted figures, as the page's own totals. */
+  const mix = designMix(rooms, (row, side) => (side === 'was' ? discOf(row.wasPaise, row.codeWas ?? row.code, wasBps) : discOf(row.nowPaise, row.code, nowBps)));
   const sentences = rooms.flatMap((r) => r.rows.map((row) => changeSentence(r.room, row)).filter((t): t is string => t !== null));
   const studioName = ctx?.studio?.tradeName || ctx?.branding?.legalName || '';
 
   return (
     <>
       <PrintButton
-        filename={current ? quoteFileName(current.clientName, studioName, `${current.number} ${left} vs ${right}`, current.quoteDate, true) : `${title} ${left} vs ${right}`}
+        filename={current ? quoteFileName(current.clientName, studioName, `${current.number} ${left} vs ${right}`, todayDmy(), true) : `${title} ${left} vs ${right} ${todayDmy()}`}
       />
       <DocFrame accentHex={ctx?.studio?.accentHex ?? null}>
         {head ? <DocOpening studio={ctx?.studio ?? null} brandPages={ctx?.brandPages ?? []} head={head} final /> : null}
@@ -142,38 +154,6 @@ export default async function ComparePage({
             </div>
           ) : null}
 
-          <table className="qd-tbl qd-keep">
-            <colgroup>
-              <col style={{ width: '34%' }} />
-              <col />
-              <col />
-              <col />
-            </colgroup>
-            <thead>
-              <tr className="qd-band">
-                <th colSpan={4}>
-                  Final (Original vs Revised) · {left} → {right}
-                </th>
-              </tr>
-              <tr className="qd-cols">
-                <th style={{ width: '34%' }}>Figure</th>
-                <th className="r">{left}</th>
-                <th className="r">{right}</th>
-                <th className="r">Difference</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(([label, a, b]) => (
-                <tr key={label} className={label === 'Total' ? 'qd-sub' : undefined}>
-                  <td>{label}</td>
-                  <td className="r">{money(a)}</td>
-                  <td className="r">{money(b)}</td>
-                  <td className="r">{b - a === 0 ? '—' : `${b - a > 0 ? '+' : '−'} ${formatINR(Math.abs(b - a))}`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
           <p className="qd-note">
             {counts.added + counts.changed + counts.removed === 0
               ? 'No line has changed.'
@@ -194,28 +174,37 @@ export default async function ComparePage({
           {rooms.map((r) => (
             <table key={r.room} className="qd-tbl qd-room qd-final">
               <colgroup>
+                <col style={{ width: '4%' }} />
+                <col style={{ width: '12%' }} />
                 <col style={{ width: '6%' }} />
-                <col style={{ width: '15%' }} />
-                <col style={{ width: '7%' }} />
-                <col style={{ width: '23%' }} />
-                <col style={{ width: '16%' }} />
-                <col style={{ width: '11%' }} />
-                <col style={{ width: '11%' }} />
-                <col style={{ width: '11%' }} />
+                <col style={{ width: '19%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '9.4%' }} />
+                <col style={{ width: '9.4%' }} />
+                <col style={{ width: '9.4%' }} />
+                <col style={{ width: '9.4%' }} />
+                <col style={{ width: '9.4%' }} />
               </colgroup>
               <thead>
                 <tr className="qd-band">
-                  <th colSpan={8}>{r.room}</th>
+                  <th colSpan={10}>{r.room}</th>
+                </tr>
+                {/* Original and discounted for each side, as in the builder (owner, 24 Nov 2026); the discounted figures in green like the quotation PDF (owner, 24 Nov 2026: "the discounted price should be in green"). */}
+                <tr className="qd-cols">
+                  <th rowSpan={2}>S.No.</th>
+                  <th rowSpan={2}>Product</th>
+                  <th rowSpan={2}>Work Code</th>
+                  <th rowSpan={2}>Details</th>
+                  <th rowSpan={2}>Size / Units</th>
+                  <th colSpan={2} style={{ textAlign: 'center' }}>{left} (₹)</th>
+                  <th colSpan={2} style={{ textAlign: 'center' }}>{right} (₹)</th>
+                  <th className="r" rowSpan={2}>Difference (₹)</th>
                 </tr>
                 <tr className="qd-cols">
-                  <th>S.No.</th>
-                  <th>Product</th>
-                  <th>Work Code</th>
-                  <th>Details</th>
-                  <th>Size / Units</th>
-                  <th className="r">{left} (₹)</th>
-                  <th className="r">{right} (₹)</th>
-                  <th className="r">Difference (₹)</th>
+                  <th className="r">Original</th>
+                  <th className="r">Discounted</th>
+                  <th className="r">Original</th>
+                  <th className="r">Discounted</th>
                 </tr>
               </thead>
               <tbody>
@@ -224,12 +213,10 @@ export default async function ComparePage({
                     <td>{row.n}</td>
                     <td className="qd-product">
                       {row.product}
-                      {row.kind !== 'UNCHANGED' ? (
-                        <>
-                          <br />
-                          <span className={`qd-tag qd-tag-${row.kind.toLowerCase()}`}>{TAG[row.kind]}</span>
-                        </>
-                      ) : null}
+                      {row.kind !== 'UNCHANGED' || row.decor ? <br /> : null}
+                      {row.kind !== 'UNCHANGED' ? <span className={`qd-tag qd-tag-${row.kind.toLowerCase()}`}>{TAG[row.kind]}</span> : null}
+                      {/* Decor element (owner, 12 Dec 2026): tagged by hand, beside New / Removed / Changed. */}
+                      {row.decor ? <span className="qd-tag qd-tag-decor">Decor</span> : null}
                     </td>
                     <td>
                       {row.codeWas ? (
@@ -261,15 +248,19 @@ export default async function ComparePage({
                       )}
                     </td>
                     <td className="r">{row.kind === 'ADDED' ? '—' : n(row.wasPaise)}</td>
+                    <td className="r qd-disc">{row.kind === 'ADDED' ? '—' : n(discOf(row.wasPaise, row.codeWas ?? row.code, wasBps))}</td>
                     <td className="r">{row.kind === 'REMOVED' ? '—' : n(row.nowPaise)}</td>
-                    <td className={`r ${row.deltaPaise > 0 ? 'qd-up' : row.deltaPaise < 0 ? 'qd-down' : 'qd-same'}`}>{diff(row.deltaPaise)}</td>
+                    <td className="r qd-disc">{row.kind === 'REMOVED' ? '—' : n(discOf(row.nowPaise, row.code, nowBps))}</td>
+                    <DiffCell paise={(row.kind === 'REMOVED' ? 0 : discOf(row.nowPaise, row.code, nowBps)) - (row.kind === 'ADDED' ? 0 : discOf(row.wasPaise, row.codeWas ?? row.code, wasBps))} />
                   </tr>
                 ))}
                 <tr className="qd-sub">
                   <td colSpan={5}>{r.room} (Sub-total)</td>
                   <td className="r">{n(r.wasPaise)}</td>
+                  <td className="r qd-disc">{n(roomDisc(r.rows, 'was', wasBps))}</td>
                   <td className="r">{n(r.nowPaise)}</td>
-                  <td className="r">{diff(r.deltaPaise)}</td>
+                  <td className="r qd-disc">{n(roomDisc(r.rows, 'now', nowBps))}</td>
+                  <td className="r">{diff(roomDisc(r.rows, 'now', nowBps) - roomDisc(r.rows, 'was', wasBps))}</td>
                 </tr>
               </tbody>
             </table>
@@ -292,7 +283,17 @@ export default async function ComparePage({
               gstBps={current.gstBps}
               onSpotLabel={current.onSpotLabel}
               schedule={ctx.schedule}
+              salesTotalPaise={ctx.salesTotalPaise}
               spec={ctx.spec}
+              beside={<DesignMixPie mix={mix} />}
+              compare={{
+                initialLabel: left,
+                initialPaise: was.totalPaise,
+                initialPricePaise: was.workPaise + was.feePaise + was.gstPaise,
+                finalLabel: right,
+                finalPaise: now.totalPaise,
+                finalPricePaise: now.workPaise + now.feePaise + now.gstPaise,
+              }}
             />
           ) : null}
 

@@ -37,20 +37,28 @@ export interface ProjectCardFacts {
 }
 
 export interface ProjectKpiInput {
-  board: { design: readonly ProjectCardFacts[]; execution: readonly ProjectCardFacts[]; snags: readonly ProjectCardFacts[]; closures: readonly unknown[] } | null;
+  board: {
+    design: readonly ProjectCardFacts[];
+    execution: readonly ProjectCardFacts[];
+    snags: readonly ProjectCardFacts[];
+    /** Completed (owner, 3 Dec 2026): in warranty, warranty over, not successful. */
+    completed?: readonly (ProjectCardFacts & { phase: string })[];
+    closures: readonly unknown[];
+  } | null;
   /** The Projects page's rows: the studio's late days of them, the customer's share, decisions waiting, the next payment. */
   rows: readonly { lateDays: number; customerLateDays: number; waiting: readonly { overdue: boolean }[]; nextPayment: { amountPaise: number; toRecord: boolean } | null }[];
   money: boolean;
   /** Which lifecycle tab is on screen. */
-  tab?: 'design' | 'execution' | 'snags';
+  tab?: 'design' | 'execution' | 'snags' | 'completed';
   base?: string;
 }
 
 export function projectKpis(i: ProjectKpiInput): Kpi[] {
   const base = i.base ?? '/studio/projects';
   const b = i.board;
-  const late = i.rows.filter((r) => r.lateDays > 0);
-  const ours = late.filter((r) => r.lateDays > r.customerLateDays).length;
+  /* The client's days are not our delay (owner, 12 Nov 2026): "Running late" counts projects late on us only. */
+  const ours = i.rows.filter((r) => r.lateDays > r.customerLateDays).length;
+  const onClients = i.rows.filter((r) => r.lateDays > 0 && r.lateDays <= r.customerLateDays).length;
   const waiting = i.rows.filter((r) => r.waiting.length > 0);
   const overdueDecisions = i.rows.reduce((n, r) => n + r.waiting.filter((w) => w.overdue).length, 0);
   const due = i.rows.filter((r) => r.nextPayment?.toRecord);
@@ -76,9 +84,13 @@ export function projectKpis(i: ProjectKpiInput): Kpi[] {
         active: i.tab === 'snags',
       },
     );
+    if (b.completed) {
+      const warranty = b.completed.filter((c) => c.phase === 'WARRANTY').length;
+      out.push({ label: 'Completed', value: b.completed.length, note: `${warranty.toLocaleString('en-IN')} in warranty`, href: `${base}?tab=completed`, active: i.tab === 'completed' });
+    }
   }
   out.push(
-    { label: 'Running late', value: late.length, note: late.length ? (ours ? `${ours} on us` : 'all on the clients') : 'nothing late', tone: ours ? 'bad' : late.length ? 'warn' : 'good' },
+    { label: 'Running late', value: ours, note: ours ? 'on us' : onClients ? `nothing on us · ${plural(onClients, 'project')} waiting on clients` : 'nothing late', tone: ours ? 'bad' : 'good' },
     { label: 'Waiting on clients', value: waiting.length, note: overdueDecisions ? `${plural(overdueDecisions, 'decision')} past the date` : 'decisions open', tone: overdueDecisions ? 'warn' : undefined },
     {
       label: 'Payments due',
@@ -96,7 +108,7 @@ export function designKpis(i: {
   board: { design: readonly ProjectCardFacts[]; closures: readonly unknown[] } | null;
   designers: readonly { projects: readonly unknown[] }[] | null;
   unassigned: number;
-  tab?: 'design' | 'execution' | 'snags';
+  tab?: 'design' | 'execution' | 'snags' | 'completed';
 }): Kpi[] {
   const d = i.board?.design ?? [];
   const late = d.filter((c) => c.lateDays > 0).length;
@@ -153,12 +165,16 @@ export function documentKpis(folders: readonly { documents: number; approved: nu
 
 // ── Money ─────────────────────────────────────────────────────
 
-export function moneyKpis(i: { owedPaise: number; waitingPaise: number; disputed: number; projects: number; receivedThisMonthPaise: number; bookings: number; finals: number }): Kpi[] {
+/**
+ * Paid is what the team recorded: clients no longer confirm payments (owner,
+ * 22 Nov 2026). "Client says not paid" shows only while an older dispute is
+ * still open; no new ones can be made.
+ */
+export function moneyKpis(i: { owedPaise: number; disputed: number; projects: number; receivedThisMonthPaise: number; bookings: number; finals: number }): Kpi[] {
   return [
     { label: 'Still to come in', value: rupees(i.owedPaise), note: `across ${plural(i.projects, 'project')}`, tone: i.owedPaise ? 'acc' : undefined },
     { label: 'Received this month', value: rupees(i.receivedThisMonthPaise), note: 'recorded', tone: 'good' },
-    { label: 'Waiting to confirm', value: rupees(i.waitingPaise), note: 'the client confirms in the app', tone: i.waitingPaise ? 'warn' : undefined },
-    { label: 'Client says not paid', value: i.disputed, note: i.disputed ? 'One Interiors calls you' : 'none', tone: i.disputed ? 'bad' : 'good' },
+    ...(i.disputed ? [{ label: 'Client says not paid', value: i.disputed, note: 'One Interiors calls you', tone: 'bad' as const }] : []),
     { label: 'Bookings to record', value: i.bookings, note: 'booking advances', tone: i.bookings ? 'warn' : undefined },
     { label: 'Final payments', value: i.finals, note: 'closures to collect', tone: i.finals ? 'acc' : undefined },
   ];

@@ -150,7 +150,7 @@ export interface Project {
   decisions: Decision[];
   snags: Snag[];
   documents: Doc[];
-  /** Phase 5: money from the studio's payment entries, each to confirm. Older servers omit it. */
+  /** Phase 5: money from the studio's payment entries (paid once recorded). Older servers omit it. */
   payments?: Payments | null;
   /** Phase 5: what the home is made of, with product codes once ordered. Older servers omit it. */
   materials?: Material[];
@@ -168,6 +168,8 @@ export interface Project {
   siteMissedDays?: string[];
   /** Studio OS Phase 2: the design phase (studio-design/customer-view.ts). Older servers omit it; null with no design stage. */
   design?: Design | null;
+  /** On hold (12 Nov 2026): since when and why. Null when running; older servers omit it. */
+  hold?: { since: string; days: number; reason: 'CLIENT_NOT_RESPONDING' | 'CLIENT_NEEDS_TIME' | 'POSSESSION_LATE' | 'OTHER'; words: string } | null;
   /** The project lifecycle (portal/lifecycle-view.ts): the current step, the next, and what unlocks it. Older servers omit it. */
   lifecycle?: Lifecycle;
   /** Change orders (15 Oct 2026; project/change-order-rules.ts): extra work sent to you, newest first. Older servers omit it. */
@@ -196,6 +198,13 @@ export interface Extra {
   declineReason: string | null;
   photoUrl: string | null;
   canAnswer: boolean;
+  /** Additional scope (12 Nov 2026): extra days and the day its payment is due. Older servers omit them. */
+  daysRequired?: number | null;
+  dueOn?: string | null;
+  /** Additional scope (13 Nov 2026): what it does to the timeline. Older servers omit it. */
+  impact?: { kind: 'MOVES_PROJECT'; days: number } | { kind: 'WITHIN_TIMELINE' } | { kind: 'ITEM_ONLY'; on: string } | null;
+  /** The amounts are what you pay, GST included (no GST line). */
+  inclGst?: boolean;
 }
 
 /** A quotation to sign, or signed. Read and signed on the website's /app/signoff/:id, opened inside the app. */
@@ -223,7 +232,7 @@ export interface Lifecycle {
   next: LifecycleStep | null;
   /** What you must do to unlock the next step; null = nothing needed from you. */
   blocker: {
-    kind: 'pay' | 'confirm_payment' | 'answer_drawing' | 'your_step' | 'decide' | 'confirm_snag' | 'sign_off' | 'approve_extra' | 'pay_extra' | 'sign_design_final' | 'sign_sales_final';
+    kind: 'pay' | 'answer_drawing' | 'your_step' | 'decide' | 'confirm_snag' | 'sign_off' | 'approve_extra' | 'pay_extra' | 'sign_design_final' | 'sign_sales_final';
     label: string | null;
     amountPaise: number | null;
     count: number | null;
@@ -278,6 +287,8 @@ export interface Design {
   waitingFor?: string | null;
   /** The design's next step when it is yours to do. Older servers omit it. */
   yourStep?: string | null;
+  /** Days the design waited on you (your late approvals and answers); never the studio's own delays. Older servers omit it. */
+  clientDelayDays?: number;
   moodBoard: { shared: boolean; sharedOn: string | null; note: string | null };
   /** The requirement form (1 Nov 2026): null until the designer sends it. Older servers omit it. */
   requirementForm?: 'to-fill' | 'filled' | null;
@@ -469,7 +480,7 @@ export interface GeioTurn {
 
 // ── Phase 5: payments from entries, and the home's materials ──
 
-/** A payment the studio recorded. `waiting` asks the owner to confirm; `earlier` was recorded before confirmations started and counts as paid. */
+/** A payment the studio team marked received: `paid`. `disputed` = the client said they did not pay it, before 22 Nov 2026. */
 export interface PaymentEntry {
   id: string;
   stageIndex: number;
@@ -477,10 +488,8 @@ export interface PaymentEntry {
   amountPaise: number;
   receivedOn: string;
   mode: 'UPI' | 'BANK' | 'CHEQUE' | 'CASH' | null;
-  status: 'waiting' | 'confirmed' | 'earlier' | 'disputed';
+  status: 'paid' | 'disputed';
   receiptDocumentId: string | null;
-  /** The owner may confirm it or say they did not pay it. */
-  canAnswer: boolean;
 }
 
 export interface Payments {
@@ -488,7 +497,6 @@ export interface Payments {
   changesPaise: number;
   totalPaise: number;
   paidPaise: number;
-  waitingPaise: number;
   balancePaise: number;
   stages: {
     index: number;
@@ -496,8 +504,7 @@ export interface Payments {
     amountPaise: number;
     changesPaise: number;
     paidPaise: number;
-    waitingPaise: number;
-    state: 'paid' | 'waiting' | 'part' | 'due' | 'later';
+    state: 'paid' | 'part' | 'due' | 'later';
     dueOn: string | null;
   }[];
   entries: PaymentEntry[];

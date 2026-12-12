@@ -35,6 +35,7 @@ const primaryClass = 'btn pri sm';
 const quietClass = 'btn sec sm';
 import { buildFromPlanAction, planJobsAction } from '../../quotations/actions';
 import type { PlanJobView } from '@/modules/studio-quote/from-plan-rules';
+import { ADDRESS_MAX } from '@/modules/studio-sales/convert-rules';
 
 const box = 'card';
 const h2 = 'h';
@@ -156,6 +157,7 @@ export interface DetailValues {
   phone: string;
   email: string;
   society: string;
+  address: string;
   config: string;
   budgetPaise: number | null;
   source: string;
@@ -174,6 +176,7 @@ export function Details({ clientId, v, sources, may, fromOneInteriors }: { clien
     ['Phone', v.phone || null],
     ['Email', v.email || null],
     ['Society', v.society || v.locality],
+    ['Address', v.address || null],
     ['BHK', v.config || null],
     ['Carpet area', v.carpetSqft ? `${v.carpetSqft.toLocaleString('en-IN')} sq ft` : null],
     ['Budget', v.budgetPaise ? formatINR(v.budgetPaise) : null],
@@ -190,6 +193,7 @@ export function Details({ clientId, v, sources, may, fromOneInteriors }: { clien
           phone: get('phone'),
           email: get('email'),
           society: get('society'),
+          address: get('address'),
           config: get('config'),
           budget: get('budget'),
           source: get('source'),
@@ -258,6 +262,9 @@ export function Details({ clientId, v, sources, may, fromOneInteriors }: { clien
         <Field label="Society">
           <input name="society" defaultValue={v.society} className={inputClass} list={SOCIETY_LIST_ID} autoComplete="off" />
           <SocietyNames />
+        </Field>
+        <Field label="Address">
+          <input name="address" defaultValue={v.address} placeholder="Flat number, wing, road, area" maxLength={ADDRESS_MAX}className={inputClass} />
         </Field>
         <Field label="BHK">
           <input name="config" defaultValue={v.config} placeholder="3 BHK" className={inputClass} />
@@ -415,6 +422,8 @@ export function FilesBox({ clientId, files, may, mayReadRooms }: { clientId: str
   const [kind, setKind] = useState<'FLOOR_PLAN' | 'OTHER'>(files.some((f) => f.kind === 'FLOOR_PLAN') ? 'OTHER' : 'FLOOR_PLAN');
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
+  /* A specific requirement with the floor plan (owner, 19 Nov 2026): optional; it goes to whoever builds the quotation. */
+  const [planNote, setPlanNote] = useState('');
   const [said, setSaid] = useState<{ ok: boolean; message?: string; error?: string } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const act = useAct();
@@ -481,9 +490,11 @@ export function FilesBox({ clientId, files, may, mayReadRooms }: { clientId: str
       }
       const path = ticket.path;
       const asKind = kind;
+      const note = asKind === 'FLOOR_PLAN' ? planNote : '';
       act.run(
-        () => attachFileAction({ clientId, path, name: file.name, contentType: type, bytes: file.size, kind: asKind }),
+        () => attachFileAction({ clientId, path, name: file.name, contentType: type, bytes: file.size, kind: asKind, note }),
         (r) => {
+          if (r.ok) setPlanNote('');
           /* After the upload has answered: read the plan and build the
              first quotation from it, with the state on screen. */
           if (r.ok && asKind === 'FLOOR_PLAN') void buildFrom({ path }, 'auto', 'Reading the plan and building the first quotation…');
@@ -528,6 +539,19 @@ export function FilesBox({ clientId, files, may, mayReadRooms }: { clientId: str
             </button>
             <span className="muted sm">or drag it here · PDF or photo, up to 15 MB</span>
           </div>
+          {kind === 'FLOOR_PLAN' ? (
+            <label className="muted sm" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              Note for the quotation (optional)
+              <textarea
+                className="fld"
+                rows={4}
+                value={planNote}
+                onChange={(e) => setPlanNote(e.target.value)}
+                placeholder="Any specific requirement: e.g. no loft in the kids' room, wants a bar unit, budget near 8 lakh"
+                data-testid="plan-note-input"
+              />
+            </label>
+          ) : null}
           {kind === 'FLOOR_PLAN' ? (
             <p className="muted sm" style={{ margin: 0, lineHeight: 1.5 }}>
               {plans && !plans.canRead
@@ -634,6 +658,11 @@ function FileRow({
           {f.uploadedByName ? ` · ${f.uploadedByName}` : ''}
         </span>
       </div>
+      {f.note ? (
+        <p className="sm" style={{ margin: 0, lineHeight: 1.5, whiteSpace: 'pre-wrap' }} data-testid="file-note">
+          <b>Note:</b> {f.note}
+        </p>
+      ) : null}
       {job && job.message ? (
         <p className={`sm ${JOB_TONE[job.status]}`} style={{ margin: 0, lineHeight: 1.5 }}>
           {job.message}{' '}

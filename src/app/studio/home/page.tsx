@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/modules/auth/session';
 import { currentMember } from '@/modules/studio/access';
 import { appsFor, comingSoonApps, APPS, type AppKey, type StudioApp } from '@/modules/studio/apps';
+import { isDirector } from '@/modules/studio/roles';
 import { waitingForFullSoftware } from '@/modules/studio/pilot';
 import { quizPrompt } from '@/modules/studio/setup-quiz';
 import { crmIsOpen } from '@/modules/studio/standing';
@@ -30,6 +31,8 @@ import { crewsOnMySites } from '@/modules/studio-crews/store';
 import { closuresRemainingFor, lifecycleBoard } from '@/modules/studio/lifecycle-store';
 import { remainingLine } from '@/modules/project/lifecycle-rules';
 import { asLifeTab, LifecycleTabs } from '../design/LifecycleTabs';
+import { NewProjects } from '../design/NewProjects';
+import { newProjectsForMe } from '@/modules/studio-design/new-projects';
 import { siteWords } from '../site/words';
 import './home.css';
 import '../setup/setup.css';
@@ -56,19 +59,25 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
   /* The person's own home (profile menu): their tile order, hidden tiles and
      the "Right now" strip. Only ever a subset of `appsFor`. */
   const allApps = member ? appsFor(member) : [...APPS];
-  const prefs = member ? await myHomePrefs(member.id) : DEFAULT_HOME_PREFS;
-  const apps = homeTiles(allApps, prefs);
+  const prefs = member ? await myHomePrefs(member.id).catch(() => DEFAULT_HOME_PREFS) : DEFAULT_HOME_PREFS;
+  const tiles = homeTiles(allApps, prefs);
+  /* A director (owner, 24 Nov 2026): projects first; Leads and Quotations under More, read only. */
+  const director = member ? isDirector(member) : false;
+  /* No Team or Product master for a director (owner, 24 Nov 2026: "Remove team and product master option"). */
+  const apps = tiles.filter((a) => !a.more && !(director && (a.key === 'team' || a.key === 'rates')));
+  const moreApps = tiles.filter((a) => a.more);
   const role = member?.role ?? 'OWNER';
   /* The lower sections read through the same scoped module functions as the
      screens they summarise: a salesperson's own leads (myToday), the sites
      this member may see (mySitesToday reads through projectsVisibleTo),
      crews only for roles that may read work orders (crewsOnMySites returns
      nothing to a designer), a designer's own design steps. */
-  const [studio, today, lang, sites, crews, board, closures, work, meetingsToAnswer, { tab: rawTab }] = await Promise.all([
+  const [studio, today, lang, sites, crews, board, closures, work, meetingsToAnswer, { tab: rawTab }, fresh] = await Promise.all([
     member
       ? prisma.studio.findUnique({ where: { id: member.studioId }, select: { tradeName: true, status: true, onboardingSteps: true, setupQuiz: true } }).catch(() => null)
       : Promise.resolve(null),
-    member && ['OWNER', 'PM', 'SALES'].includes(member.role) ? myToday() : Promise.resolve(null),
+    /* A director's home is projects, not the day's calls (owner, 24 Nov 2026). */
+    member && ['OWNER', 'PM', 'SALES'].includes(member.role) && !isDirector(member) ? myToday().catch(() => null) : Promise.resolve(null),
     getLang(),
     member && ['OWNER', 'PM', 'DESIGNER'].includes(member.role) ? mySitesToday().catch(() => null) : Promise.resolve(null),
     member?.role === 'PM' ? crewsOnMySites().catch(() => []) : Promise.resolve([]),
@@ -79,8 +88,11 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
     /* My work (owner, 15 Oct 2026): Today, Next 3 days, Missed — the first thing on every home. */
     member ? workFor(member, new Date()).then((r) => r?.work ?? null).catch(() => null) : Promise.resolve(null),
     /* Office meetings (owner, 27 Oct 2026): ones asked of them, and suggested times on theirs. */
-    member ? meetingsWaiting(member) : Promise.resolve(0),
+    /* Each panel degrades to empty on its own (owner, 24 Nov 2026: protect from crashing): a failed count never takes the home down. */
+    member ? meetingsWaiting(member).catch(() => 0) : Promise.resolve(0),
     searchParams,
+    /* New projects to assign a designer to (owner, 13 Nov 2026): null for those who do not assign. */
+    member && ['OWNER', 'PM', 'DESIGNER'].includes(member.role) ? newProjectsForMe().catch(() => null) : Promise.resolve(null),
   ]);
 
   /* "Set up your studio" (owner, 14 Oct 2026): on the owner's first visit
@@ -100,7 +112,7 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
   const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const greeting = firstName ? `${hello}, ${firstName}` : hello;
   const dateLine = now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
-  const roleLine = member ? ROLE_LINE[member.role] : 'Owner and admin';
+  const roleLine = director ? 'Director' : member ? ROLE_LINE[member.role] : 'Owner and admin';
 
   const sections = today?.sections ?? [];
   const n = (id: SectionId) => sectionCount(sections, id);
@@ -163,6 +175,10 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
       </header>
 
       <main className="homemain" style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 32px 64px', display: 'flex', flexDirection: 'column', gap: 28 }}>
+        {/* Waiting for approval (owner, 13–14 Nov 2026): every converted lead's new project, at the very top for
+            the owner and the design head (whoever assigns designers), on the phone and the desk alike. */}
+        {fresh ? <NewProjects data={fresh} /> : null}
+
         <div className="hm-phone" style={{ flexDirection: 'column', gap: 16 }}>
           <HomeSearch label={member?.role === 'SALES' ? 'Find a lead' : 'Search anything'} />
           <div className="ph-grid">
@@ -188,6 +204,21 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
               </div>
             ))}
           </div>
+          {moreApps.length > 0 ? (
+            <details aria-label="More" data-testid="home-more" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700 }}>More</summary>
+              <div className="ph-grid" style={{ marginTop: 8 }}>
+                {moreApps.map((a) => (
+                  <Link key={a.key} href={a.href} className="ph-app">
+                    <span className="tico" style={{ background: a.bg, color: a.fg }}>
+                      <AppIcon name={a.icon} />
+                    </span>
+                    {a.name}
+                  </Link>
+                ))}
+              </div>
+            </details>
+          ) : null}
           {prompt === 'card' ? <SetupCard /> : null}
           {strip.length > 0 ? (
             <section className="card ph-card" aria-label="Right now">
@@ -223,12 +254,13 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
 
         {work ? <MyWork work={work} /> : null}
 
+
         <section aria-labelledby="h-apps" className="hm-desk" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="hstack" style={{ justifyContent: 'space-between' }}>
             <h2 id="h-apps" style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>
               {member && member.role !== 'OWNER' ? 'Your apps' : 'Your studio'}
             </h2>
-            {sees.has('clients') ? (
+            {sees.has('clients') && !director ? (
               <Link href="/studio/clients?add=1" className="btn pri sm">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 5v14M5 12h14" />
@@ -263,6 +295,26 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
           </div>
         </section>
 
+        {moreApps.length > 0 ? (
+          /* More opens only when clicked, with no "Read only" words (owner, 24 Nov 2026). */
+          <details className="hm-desk" style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="home-more-desk">
+            <summary id="h-more" style={{ cursor: 'pointer', fontSize: 17, fontWeight: 600, listStyle: 'revert' }}>
+              More
+            </summary>
+            <div className="lgrid few" style={{ marginTop: 14 }}>
+              {moreApps.map((a) => (
+                <Link key={a.key} href={a.href} className="tile">
+                  <span className="tico" style={{ background: a.bg, color: a.fg }}>
+                    <AppIcon name={a.icon} />
+                  </span>
+                  <b>{a.name}</b>
+                  <span className="tsub">{a.key === 'clients' ? 'Every lead' : 'Every quotation'}</span>
+                </Link>
+              ))}
+            </div>
+          </details>
+        ) : null}
+
         {prompt === 'card' ? <SetupCard /> : null}
 
         {closures && closures.count > 0 ? (
@@ -295,6 +347,9 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
 
         {role === 'DESIGNER' && board ? <LifecycleTabs board={board} tab={asLifeTab(rawTab)} base="/studio/home" mine /> : null}
         {role === 'DESIGNER' ? <ProjectsToday cards={cards} /> : null}
+
+        {/* A director's sites at the bottom (owner, 24 Nov 2026: "keep the every site today at bottom"). */}
+        {director ? <EverySite cards={cards} /> : null}
 
         <PoweredBy style={{ paddingTop: 24 }} />
       </main>
@@ -403,6 +458,8 @@ function tileFor(key: AppKey, n: (id: SectionId) => number, meetingsToAnswer = 0
       return { sub: 'Your price list', tone: '', badge: 0 };
     case 'team':
       return { sub: 'People, roles and settings', tone: '', badge: 0 };
+    case 'ask':
+      return { sub: 'Ask Claude about calls, quotes, projects, next month', tone: '', badge: 0 };
   }
 }
 

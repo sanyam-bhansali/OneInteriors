@@ -780,6 +780,11 @@
 }
 .oi-studio .hlinenote b { font-style: normal; color: var(--acc-ink); }
 .oi-studio .hlinenote.ro { cursor: default; }
+/* Decor element tag (owner, 12 Dec 2026): "+ Decor" to add, a purple tag once on; click again to remove. */
+.oi-studio .hdecor { display: inline-block; margin: 3px 0 0 6px; padding: 1px 7px; border: 0; border-radius: 4px; font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; color: var(--muted); background: transparent; cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); }
+.oi-studio .hdecor:hover { color: #7a4fa0; box-shadow: inset 0 0 0 1px #7a4fa0; }
+.oi-studio .hdecor.on { color: #fff; background: #7a4fa0; box-shadow: none; text-transform: uppercase; }
+.oi-studio span.hdecor { cursor: default; }
 .oi-studio .hnotedlg { width: min(440px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 12px; background: var(--paper); color: var(--ink); box-shadow: 0 12px 40px rgba(0, 0, 0, .25); }
 .oi-studio .hnotedlg::backdrop { background: rgba(0, 0, 0, .35); }
 .oi-studio .hnotedlg > div { display: flex; flex-direction: column; gap: 10px; padding: 18px; }
@@ -858,3 +863,15 @@
   padding-left: 18px;
   font-size: 13.5px;
 }
+
+/* The lead's floor plan in view while quoting (owner, 19 Nov 2026). */
+.oi-studio .hplan { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.oi-studio .hplannote { margin: 0; }
+.oi-studio .hplanimg { display: block; max-width: 100%; height: auto; border-radius: 10px; background: #fff; box-shadow: inset 0 0 0 1px var(--fillh); }
+.oi-studio .hplanframe { display: block; width: 100%; height: 75vh; min-height: 420px; border: 0; border-radius: 10px; background: #fff; }
+
+/* The builder full screen, with no border cut (owner, 22 Nov 2026): no width cap on the builder page, and the
+   table's scroller keeps a pixel round the table, since a collapsed border's outer half sits outside the box
+   and a scroller clips it. */
+.oi-studio .hpage.qpage { max-width: none; width: 100%; }
+.oi-studio .htable-wrap { padding: 1px; }

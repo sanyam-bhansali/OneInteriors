@@ -9,7 +9,8 @@
 
 import type { Prisma } from '@prisma/client';
 import { FILED_CONTENT_TYPE, signedQuoteDocs } from './documents';
-import { quoteToPlan, type DesignPlanInput, type PlanMaterial, type PlanPayment, type PlanQuoteLine, type PlanStage, type SignedStageInput } from './quote-to-plan';
+import { regst } from '@/modules/project/project-gst';
+import { planSpanDays, quoteToPlan, type DesignPlanInput, type PlanMaterial, type PlanPayment, type PlanQuoteLine, type PlanStage, type SignedStageInput } from './quote-to-plan';
 
 export type PlanDb = Pick<Prisma.TransactionClient, 'homeProjectStage' | 'homeMaterial' | 'homeDocument'>;
 
@@ -34,6 +35,7 @@ export async function writePlan(db: PlanDb, projectId: string, plan: { stages: P
             weightBp: it.weightBp,
             inScope: it.inScope,
             plannedOn: it.plannedOn,
+            firstPlannedOn: it.plannedOn,
             doneAt: it.doneAt ?? null,
             doneSource: it.doneAt ? (it.doneSource ?? null) : null,
             customerMilestone: it.customerMilestone === true,
@@ -135,6 +137,12 @@ export interface SignedProjectInput {
   assuredRequestedAt?: Date | null;
   /** Studio OS Phase 2: the studio's design steps and the flat size (Hauspire's steps, usual design share when left out). */
   design?: DesignPlanInput | null;
+  /**
+   * GST on this % of the value (project-gst.ts), added to the stages after the
+   * design advance and to the total, as the Payments tab's tick does. Left out
+   * or null: no GST (a past project brought in, its value already with GST).
+   */
+  gstPct?: number | null;
 }
 
 /**
@@ -147,27 +155,39 @@ export interface SignedProjectInput {
  * quote are filed in the Locker.
  */
 export async function createSignedProject(db: SignedProjectDb, input: SignedProjectInput): Promise<{ id: string; payments: PlanPayment[] }> {
+  const signed = await db.studioQuote.update({ where: { id: input.quote.id }, data: { status: 'ACCEPTED' }, select: { category: true } });
   const built = quoteToPlan({
     lines: input.quote.lines,
     startOn: input.startOn,
     totalDays: input.totalDays,
     contractPaise: input.contractPaise,
     stages: input.stages,
-    design: input.design ?? null,
+    // The quotation's category sets the design days (owner, 13 Nov 2026): Essential half of Premium's, Luxe 30% more.
+    design: input.design ? { ...input.design, category: input.design.category ?? signed?.category ?? null } : null,
   });
-  const payments = built.payments.map((s) => ({ label: s.label, pct: s.pct, amountPaise: s.amountPaise }));
-  const signed = await db.studioQuote.update({ where: { id: input.quote.id }, data: { status: 'ACCEPTED' }, select: { category: true } });
+  let payments = built.payments.map((s) => ({ label: s.label, pct: s.pct, amountPaise: s.amountPaise }));
+  let contractPaise = input.contractPaise;
+  const gstPct = input.gstPct ?? null;
+  let gstPaise = 0;
+  if (gstPct !== null) {
+    const r = regst(payments, 0, gstPct);
+    payments = r.stages.map((s) => ({ label: s.label, pct: s.pct, amountPaise: s.amountPaise }));
+    contractPaise = r.totalPaise;
+    gstPaise = r.gstPaise;
+  }
   const created = await db.homeProject.create({
     data: {
       introductionId: input.introductionId,
       // Essential, Premium or Luxe, as the quotation was priced (DESIGN-PROCESS-PLAN.md §4.3).
       category: signed?.category ?? null,
       startOn: input.startOn,
-      totalDays: input.totalDays,
+      // Start to the last stage's end: design, then execution on the sheet's days (owner, 21 Nov 2026).
+      totalDays: planSpanDays(input.startOn, built.stages) ?? input.totalDays,
       signedAt: input.signedAt,
       signedQuoteId: input.quote.id,
-      contractPaise: BigInt(input.contractPaise),
+      contractPaise: BigInt(contractPaise),
       paymentPhases: payments,
+      ...(gstPct !== null ? { gstPctOfValue: gstPct, gstPaise: BigInt(gstPaise) } : {}),
       assuredRequestedAt: input.assuredRequestedAt ?? null,
     },
     select: { id: true },

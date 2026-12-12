@@ -13,7 +13,9 @@ import { KpiRow } from '../ui/KpiRow';
 import { projectKpis } from '@/modules/studio/app-kpis';
 import { byDesigner, designerChoices, pickDesigner } from '@/modules/studio/designer-filter';
 import type { LifecycleBoard } from '@/modules/studio/lifecycle-store';
+import { maySeeClosing } from '@/modules/studio/expected-closing';
 import './projects.css';
+import { requireDoor } from '@/app/studio/door';
 
 export const metadata: Metadata = {
   title: 'Projects',
@@ -60,17 +62,19 @@ function lanesOf(rows: WorkspaceRow[]): { name: string; rows: WorkspaceRow[] }[]
 }
 
 export default async function ProjectsPage({ searchParams }: { searchParams?: Promise<{ tab?: string; deleted?: string; designer?: string }> }) {
+  /* The door on every navigation, not only a full load (owner, 24 Nov 2026; app/studio/door.ts). */
+  await requireDoor('/studio/projects');
   const now = new Date();
   const [data, score, member, fullBoard, sp] = await Promise.all([
     studioProjects(now),
-    studioUpdateScore(now), // score: Phase 2
+    studioUpdateScore(now).catch(() => null), // score: Phase 2
     currentMember(),
     lifecycleBoard().catch(() => null),
     searchParams ?? Promise.resolve<{ tab?: string; deleted?: string; designer?: string }>({}),
   ]);
   const justDeleted = sp.deleted === '1';
   /* By designer (owner, 1 Nov 2026): the owner, a PM and the design head see every project, so they can narrow it to one designer's. */
-  const allCards = fullBoard ? [...fullBoard.design, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.closed] : [];
+  const allCards = fullBoard ? [...fullBoard.design, ...fullBoard.preExecution, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.completed, ...fullBoard.cancelled] : [];
   const choices = fullBoard?.scope === 'studio' ? designerChoices(allCards) : [];
   const picked = pickDesigner(sp.designer, choices);
   const designerOf = new Map(allCards.map((c) => [c.id, c.designerId]));
@@ -80,7 +84,6 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
   const lifeTab = sp.tab ? asLifeTab(sp.tab) : undefined;
   const attention = (data?.attention ?? []).filter((a) => byDesigner(designerOf.get(a.projectId) ?? null, picked));
   const live = rows.filter((r) => r.stage !== null);
-  const own = new Set(data?.ownClientIds ?? []);
   const title = member?.role === 'DESIGNER' ? 'My projects' : member?.role === 'PM' ? 'All sites' : 'Projects';
   /* Owner or PM: one obvious way to start a project for a client of their own (OWN-CLIENTS.md). */
   const startButton = data?.canStart ? (
@@ -97,6 +100,13 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
       </Link>
     ) : null;
   const lanes = lanesOf(rows);
+  /* Expected closing (owner, 13 Nov 2026: "I have to close 35 projects by December end"): owner, design head, PM. */
+  const closingLink =
+    member && maySeeClosing(member) ? (
+      <Link href="/studio/projects/closing" className="btn ghost" data-testid="expected-closing-link">
+        Expected closing
+      </Link>
+    ) : null;
   /* Delete and restore (owner, 27 Oct 2026; studio/project-delete.ts). */
   const deletedLink = mayDeleteProjects(member) ? (
     <Link href="/studio/projects/deleted" className="btn ghost">
@@ -124,8 +134,9 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
               : ''}
           </p>
         </div>
-        {startButton || bringInButton || deletedLink ? (
+        {startButton || bringInButton || deletedLink || closingLink ? (
           <div className="hstack">
+            {closingLink}
             {deletedLink}
             {bringInButton}
             {startButton}
@@ -229,7 +240,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
                 </div>
                 <div className="lane">
                   {l.rows.map((r) => (
-                    <Card key={r.id} r={r} money={data!.seesMoney} own={own.has(r.id)} />
+                    <Card key={r.id} r={r} money={data!.seesMoney} />
                   ))}
                   {l.rows.length === 0 ? (
                     <span className="muted sm" style={{ padding: 10 }}>
@@ -246,16 +257,16 @@ export default async function ProjectsPage({ searchParams }: { searchParams?: Pr
   );
 }
 
-function Card({ r, money, own }: { r: WorkspaceRow; money: boolean; own: boolean }) {
+function Card({ r, money }: { r: WorkspaceRow; money: boolean }) {
   const handedOver = r.stage === null;
   const done = r.stages.filter((s) => s.state === 'done').length;
   const prog = r.stages.length ? Math.round((done / r.stages.length) * 100) : 0;
-  const health =
-    r.lateDays > 0
-      ? {
-          cls: r.customerLateDays === r.lateDays ? 'warn' : 'bad',
-          text: `${r.lateDays} day${r.lateDays === 1 ? '' : 's'} late`,
-        }
+  /* The client's days are never shown as our delay (owner, 12 Nov 2026): late counts our days only. */
+  const ourLate = Math.max(0, r.lateDays - r.customerLateDays);
+  const health = r.onHold
+    ? { cls: 'warn', text: 'On hold' }
+    : ourLate > 0
+      ? { cls: 'bad', text: `${ourLate} day${ourLate === 1 ? '' : 's'} late` }
       : { cls: 'good', text: handedOver ? 'Done' : 'On track' };
   const today = handedOver
     ? null
@@ -275,12 +286,12 @@ function Card({ r, money, own }: { r: WorkspaceRow; money: boolean; own: boolean
           alignItems: 'flex-start',
         }}
       >
-        <b style={{ fontSize: 14.5, fontWeight: 600 }}>{r.home}</b>
+        {/* The client's name first (owner, 3 Dec 2026: "the client's name should be shown instead of address and source"). */}
+        <b style={{ fontSize: 14.5, fontWeight: 600 }} data-testid="project-card-client">{r.clientName}</b>
         <span className={`chip ${r.plan === 'assured' ? 'oi' : ''}`}>{r.plan === 'assured' ? 'Assured' : 'Basic'}</span>
       </div>
       <span className="muted sm">
-        {r.customer}
-        {own ? ' · your own client' : ''}
+        {r.home}
         {r.stage ? (
           <>
             {' · '}
@@ -302,7 +313,7 @@ function Card({ r, money, own }: { r: WorkspaceRow; money: boolean; own: boolean
       </div>
       {r.customerLateDays > 0 ? (
         <span className="muted sm">
-          {r.customerLateDays === r.lateDays ? 'All' : r.customerLateDays} from {r.customer}, not yours
+          {r.customerLateDays} day{r.customerLateDays === 1 ? '' : 's'} waiting on {r.customer}: not counted as ours
         </span>
       ) : null}
       {r.snags.overdue.length ? (
@@ -338,8 +349,11 @@ function narrow(b: LifecycleBoard, picked: string): LifecycleBoard {
   return {
     ...b,
     design: keep(b.design),
+    preExecution: keep(b.preExecution),
     execution: keep(b.execution),
     snags: keep(b.snags),
+    completed: keep(b.completed),
+    cancelled: keep(b.cancelled),
     closed: keep(b.closed),
     closures: keep(b.closures),
   };

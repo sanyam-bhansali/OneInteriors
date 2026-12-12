@@ -21,13 +21,16 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { leadForQuote, leadInScope, mayOnLead, myLeadScope } from '@/modules/studio/lead-scope';
+import { quoteReadOnly, refusalFor } from '@/modules/studio/roles';
 import { record } from '@/modules/studio-practice/events';
-import { readLeadFile } from '@/modules/storage/lead-files';
+import { readLeadFile, signedLeadFileLinks } from '@/modules/storage/lead-files';
 import { canReadPlans } from '@/modules/floorplan/read';
 import { checkPlanFile, planReadMessage, STALE_READ_MS } from '@/modules/floorplan/plan-cache';
 import { readPlanOnce } from '@/modules/floorplan/plan-reads';
 import { applyConfiguration, createQuote, saveQuoteLines, saveQuoteTerms, type SaveLineInput } from './quotes';
 import { isConfigName } from './configure';
+import { withTitle } from './client-title';
+import { fillFromPrevious } from './from-previous';
 import { readRoomsRefusal } from './write-rules';
 import {
   fileReadingOf,
@@ -126,7 +129,7 @@ export async function buildFromPlan(clientId: string, ref: { fileId?: string; st
   if (!found) return { ok: false, error: NOT_YOURS };
   const mayRead = mayOnLead(scope, 'lead.edit', found);
   const mayQuote = mayOnLead(scope, 'quote.write', found);
-  if (!mayRead && !mayQuote) return { ok: false, error: NOT_ROLE };
+  if (!mayRead && !mayQuote) return { ok: false, error: refusalFor(scope, NOT_ROLE) };
 
   const fileId = typeof ref.fileId === 'string' && ref.fileId.length <= 64 ? ref.fileId : null;
   const path = typeof ref.storagePath === 'string' && ref.storagePath.length <= 300 ? ref.storagePath : null;
@@ -146,8 +149,10 @@ export async function buildFromPlan(clientId: string, ref: { fileId?: string; st
 
   const oneInteriors = lead.introductionId !== null || lead.source === 'ONE_INTERIORS';
   const quotes = await prisma.studioQuote.count({ where: { studioId, clientId: lead.id } });
+  /* A read-only rep gets the one automatic draft and no more (audit, 24 Nov 2026): "manual" is the automatic rule for them. */
+  const onlyAuto = mode === 'auto' || quoteReadOnly(scope.member);
   const readOnlyWhy =
-    mode === 'read' ? 'asked' : oneInteriors ? 'one-interiors' : !mayQuote ? 'no-role' : mode === 'auto' && quotes > 0 ? 'has-quote' : null;
+    mode === 'read' ? 'asked' : oneInteriors ? 'one-interiors' : !mayQuote ? 'no-role' : onlyAuto && quotes > 0 ? 'has-quote' : null;
 
   if (!(await claimJob(studioId, lead.id, file.id))) {
     return { ok: true, status: 'READING', message: planReadMessage('busy'), quoteId: null, notes: [] };
@@ -181,6 +186,8 @@ export async function buildFromPlan(clientId: string, ref: { fileId?: string; st
     config: home?.config ?? lead.config ?? undefined,
     carpetSqft: lead.carpetSqft ?? (read.ok ? read.stored.carpetAreaSqft : null) ?? undefined,
     clientId: lead.id,
+    // Made for the lead even when a sales rep attached the plan (owner, 22 Nov 2026: "created automatically").
+    fromPlan: true,
   });
   if (!created.ok) {
     const message = `${read.ok ? `Read the plan: ${readingSummary(read.stored)}. ` : ''}${created.error}`;
@@ -202,7 +209,7 @@ export async function buildFromPlan(clientId: string, ref: { fileId?: string; st
   let lines = 0;
   let notes: string[] = [];
   if (home) {
-    const built = await applyConfiguration({ quoteId: created.id, home });
+    const built = await applyConfiguration({ quoteId: created.id, home, fromPlan: true });
     if (built.ok) {
       lines = built.added;
       notes = built.notes;
@@ -249,7 +256,9 @@ export async function readRoomsForQuote(quoteId: string): Promise<{ ok: true; me
   /* Quotation requests: the builder a request was handed to reads its plan too. */
   const lead = await leadForQuote(scope, quote.clientId);
   if (!lead) return { ok: false, error: NOT_YOURS };
-  if (!mayOnLead(scope, 'quote.write', lead)) return { ok: false, error: NOT_ROLE };
+  if (!mayOnLead(scope, 'quote.write', lead)) return { ok: false, error: refusalFor(scope, NOT_ROLE) };
+  // It rewrites the draft's kitchen run and bathrooms: not for a sales rep (owner, 22 Nov 2026).
+  if (quoteReadOnly(scope.member)) return { ok: false, error: refusalFor(scope, NOT_ROLE) };
   if (!canReadPlans()) return { ok: false, error: planReadMessage('not-configured') };
 
   const file = await prisma.studioClientFile.findFirst({
@@ -325,6 +334,13 @@ export interface LeadPlan {
   name: string;
   /** Read before: its rooms are known and reading it again costs nothing. */
   read: boolean;
+  /** A short signed link to look at it (owner, 19 Nov 2026: the plan in view while quoting). Null in local development. */
+  url: string | null;
+  contentType: string;
+  /** The specific requirement typed with it. */
+  note: string | null;
+  uploadedByName: string | null;
+  createdAt: Date;
 }
 
 /** A lead's floor plans, newest first, for "1 · Floor plan". Empty when the lead is not theirs. */
@@ -336,10 +352,20 @@ export async function leadPlans(clientId: string): Promise<LeadPlan[]> {
   const rows = await prisma.studioClientFile.findMany({
     where: { studioId: scope.studioId, clientId: lead.id, kind: 'FLOOR_PLAN' },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, name: true, reading: true },
+    select: { id: true, name: true, reading: true, storagePath: true, contentType: true, note: true, uploadedByName: true, createdAt: true },
     take: 10,
   });
-  return rows.map((r) => ({ id: r.id, name: r.name, read: r.reading !== null }));
+  const links = await signedLeadFileLinks(rows.map((r) => r.storagePath));
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    read: r.reading !== null,
+    url: links.get(r.storagePath) ?? null,
+    contentType: r.contentType,
+    note: r.note,
+    uploadedByName: r.uploadedByName,
+    createdAt: r.createdAt,
+  }));
 }
 
 export type LeadPlanRead =
@@ -358,7 +384,7 @@ export async function readLeadPlan(clientId: string, ref: { fileId?: string; sto
   const studioId = scope.studioId;
   const lead = await leadForQuote(scope, clientId);
   if (!lead) return { ok: false, error: NOT_YOURS };
-  if (!mayOnLead(scope, 'quote.write', lead) && !mayOnLead(scope, 'lead.edit', lead)) return { ok: false, error: NOT_ROLE };
+  if (!mayOnLead(scope, 'quote.write', lead) && !mayOnLead(scope, 'lead.edit', lead)) return { ok: false, error: refusalFor(scope, NOT_ROLE) };
   const fileId = typeof ref.fileId === 'string' && ref.fileId.length <= 64 ? ref.fileId : null;
   const path = typeof ref.storagePath === 'string' && ref.storagePath.length <= 300 ? ref.storagePath : null;
   if (!fileId && !path) return { ok: false, error: 'Which file?' };
@@ -387,6 +413,12 @@ export interface FirstQuoteInput {
   lines: SaveLineInput[];
   onSpotPaise: number;
   onSpotLabel: string | null;
+  /** Mr / Mrs / Miss before the name on the quotation (owner, 14 Nov 2026). */
+  clientTitle?: string | null;
+  /** The previous quotation the lines were copied from (owner, 17 Nov 2026): its terms come too. */
+  fromQuoteId?: string | null;
+  /** "No discount on modular" ticked (owner, 19 Nov 2026): the modular discount is 0% on this quotation. */
+  noModularDiscount?: boolean;
 }
 
 /**
@@ -402,7 +434,7 @@ export async function saveFirstQuote(input: FirstQuoteInput): Promise<{ ok: true
   const studioId = scope.studioId;
   const found = await leadForQuote(scope, String(input?.clientId ?? ''));
   if (!found) return { ok: false, error: NOT_YOURS };
-  if (!mayOnLead(scope, 'quote.write', found)) return { ok: false, error: NOT_ROLE };
+  if (!mayOnLead(scope, 'quote.write', found)) return { ok: false, error: refusalFor(scope, NOT_ROLE) };
   const lead = await prisma.studioClient.findFirst({
     where: { AND: [scope.quoteLeads], id: found.id, studioId, deletedAt: null },
     select: { id: true, name: true, phone: true, email: true, society: true, carpetSqft: true, introductionId: true, source: true },
@@ -415,7 +447,7 @@ export async function saveFirstQuote(input: FirstQuoteInput): Promise<{ ok: true
 
   const config = isConfigName(input.config) ? input.config : undefined;
   const created = await createQuote({
-    clientName: lead.name,
+    clientName: withTitle(input.clientTitle, lead.name),
     clientPhone: lead.phone ?? undefined,
     society: lead.society ?? undefined,
     config,
@@ -451,6 +483,12 @@ export async function saveFirstQuote(input: FirstQuoteInput): Promise<{ ok: true
   const saved = await saveQuoteLines(created.id, input.lines);
   if (!saved.ok) return { ok: false, error: `The quotation was started, but its lines did not save: ${saved.error}` };
 
+  /* Started from a previous quotation: its fee, discount, GST, advance, payment stages and terms text (the lines are the ones on screen). */
+  if (typeof input.fromQuoteId === 'string' && input.fromQuoteId) {
+    const filled = await fillFromPrevious(created.id, input.fromQuoteId, false);
+    if (!filled.ok) return { ok: false, error: `The quotation was saved, but the previous quotation's terms did not copy: ${filled.error}` };
+  }
+
   const row = await prisma.studioQuote.findFirst({
     where: { id: created.id, studioId },
     select: { feeBps: true, discountBps: true, gstBps: true, bookingAdvancePaise: true },
@@ -459,7 +497,7 @@ export async function saveFirstQuote(input: FirstQuoteInput): Promise<{ ok: true
     const onSpot = Number(input.onSpotPaise);
     await saveQuoteTerms(created.id, {
       feeBps: row.feeBps,
-      discountBps: row.discountBps,
+      discountBps: input.noModularDiscount === true ? 0 : row.discountBps,
       gstOn: row.gstBps > 0,
       onSpotPaise: Number.isInteger(onSpot) && onSpot > 0 ? onSpot : 0,
       onSpotLabel: typeof input.onSpotLabel === 'string' ? input.onSpotLabel : null,

@@ -13,11 +13,11 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { currentMember } from '@/modules/studio/access';
 import { can } from '@/modules/studio/roles';
-import { dayFromDb, istDay } from '@/modules/project/working-days';
+import { calendarOf, dayFromDb, istDay } from '@/modules/project/working-days';
 import { homeLabel } from '@/modules/studio/workspace-view';
 import { daysBetween } from '@/modules/project/working-days';
 import { dedupeKey, recordEventOnce } from '@/modules/project/events';
-import { chainLocks, lateDays, reasonLabel } from './rules';
+import { chainLocks, countsAsDelay, lateDays, reasonLabel } from './rules';
 import { GATE_SELECT, gateStagesOf } from './store';
 import { RESPONSIBLE_LABEL, isResponsible } from './template';
 
@@ -32,6 +32,8 @@ export interface DelayRow {
   days: number;
   side: 'CLIENT' | 'STUDIO';
   reason: string;
+  /** False for a holiday (owner, 13 Nov 2026): nobody's delay, listed but not counted. */
+  counted: boolean;
   note: string | null;
   by: string;
   on: string;
@@ -93,6 +95,9 @@ export async function delaysList(now = new Date()): Promise<DelaysView | null> {
       project: { select: { introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true } } } } } },
     },
   });
+  // A delay voided by an untick (owner, 12 Nov 2026) is not a delay any more: an event, as the table is append-only.
+  const voided = rows.length ? await prisma.homeProjectEvent.findMany({ where: { type: 'design.delay_voided', refId: { in: rows.map((r) => r.id) } }, select: { refId: true } }) : [];
+  const voidedIds = new Set(voided.map((v) => v.refId));
   // A check is a project event (home_step_delays is append-only): the newest per delay.
   const checks = rows.length
     ? await prisma.homeProjectEvent.findMany({ where: { type: 'design.delay_checked', refId: { in: rows.map((r) => r.id) } }, select: { refId: true, actorId: true, at: true } })
@@ -101,7 +106,7 @@ export async function delaysList(now = new Date()): Promise<DelaysView | null> {
   const userIds = [...new Set([...rows.map((r) => r.byId), ...checks.map((c) => c.actorId)].filter((x): x is string => Boolean(x)))];
   const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
   const name = (id: string | null) => (id ? (users.find((u) => u.id === id)?.name?.trim() || 'Someone') : 'Someone');
-  const out: DelayRow[] = rows.map((r) => {
+  const out: DelayRow[] = rows.filter((r) => !voidedIds.has(r.id)).map((r) => {
     const from = dayFromDb(r.fromDate);
     const to = dayFromDb(r.toDate);
     return {
@@ -115,6 +120,7 @@ export async function delaysList(now = new Date()): Promise<DelaysView | null> {
       days: Math.max(0, daysBetween(from, to)),
       side: r.side,
       reason: reasonLabel(r.reason),
+      counted: countsAsDelay(r.reason),
       note: r.note,
       by: name(r.byId),
       on: istDay(r.at),
@@ -128,7 +134,8 @@ export async function delaysList(now = new Date()): Promise<DelaysView | null> {
 /** Open design steps whose day has passed, on projects still in design (a designer: their own). */
 async function lateRightNow(studioId: string, designerId: string | null, today: string): Promise<LateNowRow[]> {
   const projects = await prisma.homeProject.findMany({
-    where: { cancelledAt: null, introduction: { studioId }, stages: { some: { kind: 'DESIGN', actualEnd: null } }, ...(designerId ? { designerId } : {}) },
+    /* On hold (owner, 12 Nov 2026): not late. */
+    where: { cancelledAt: null, introduction: { studioId }, stages: { some: { kind: 'DESIGN', actualEnd: null } }, holds: { none: { status: 'ON' } }, ...(designerId ? { designerId } : {}) },
     take: 300,
     select: {
       id: true,
@@ -141,6 +148,9 @@ async function lateRightNow(studioId: string, designerId: string | null, today: 
       },
     },
   });
+  // Late in working days (owner, 13 Nov 2026: Monday off).
+  const studio = await prisma.studio.findUnique({ where: { id: studioId }, select: { workingDays: true, holidays: { select: { day: true } } } });
+  const cal = calendarOf({ workingDays: studio?.workingDays, holidays: studio?.holidays ?? [] });
   const out: LateNowRow[] = [];
   for (const p of projects) {
     const items = p.stages[0]?.items ?? [];
@@ -148,7 +158,7 @@ async function lateRightNow(studioId: string, designerId: string | null, today: 
     items.forEach((i, k) => {
       if (!i.inScope || i.doneAt || locks[k] || !i.plannedOn) return;
       const plannedOn = dayFromDb(i.plannedOn);
-      const days = lateDays({ plannedOn, done: false }, today);
+      const days = lateDays({ plannedOn, done: false }, today, cal);
       if (days <= 0) return;
       out.push({
         projectId: p.id,

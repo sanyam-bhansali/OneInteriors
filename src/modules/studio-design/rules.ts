@@ -11,8 +11,9 @@
  */
 
 import { splitAcross } from '@/lib/money';
-import { addDays, daysBetween, isDay } from '@/modules/project/working-days';
-import { DESIGN_GROUP, DESIGN_SHARE_BP, designerDaysFor, PRE_EXECUTION_GROUP, DESIGNER_MONTH_DAYS, scaledEffort, scaledGaps, type ApprovalKind, type DesignTemplateStep, type Responsible, type StepGroup } from './template';
+import { addDays, daysBetween, DEFAULT_CALENDAR, EVERY_DAY, isDay, onWorkingDay, shiftWorkingDays, workingDaysBetween, type StudioCalendar } from '@/modules/project/working-days';
+import { planMove, type MovePlan as StageMovePlan, type RuleStage } from '@/modules/project/project-rules';
+import { DESIGN_GROUP, DESIGN_SHARE_BP, DESIGNER_DAY_HOURS, HAUSPIRE_DESIGN, PRE_EXECUTION_GROUP, scaledEffort, scaledGaps, type ApprovalKind, type DesignTemplateStep, type Responsible, type StepGroup } from './template';
 
 // ── Building the steps ────────────────────────────────────────
 
@@ -21,16 +22,17 @@ import { DESIGN_GROUP, DESIGN_SHARE_BP, designerDaysFor, PRE_EXECUTION_GROUP, DE
  * the last step lands on the end of the window (`length` days after `start`).
  * Rounded on the running total, so the days never go backwards and the last
  * is exactly on the end. With no length, the gaps are used as they are.
+ * Counted in the studio's working days (owner, 13 Nov 2026: Monday off), so
+ * no step lands on a day off; every day counts without a calendar.
  */
-export function linkedDays(gaps: readonly number[], start: string, length: number | null): string[] {
+export function linkedDays(gaps: readonly number[], start: string, length: number | null, cal: StudioCalendar = EVERY_DAY): string[] {
   const clean = gaps.map((g) => (Number.isFinite(g) && g > 0 ? Math.round(g) : 0));
   const total = clean.reduce((a, b) => a + b, 0);
   let run = 0;
   return clean.map((g) => {
     run += g;
-    if (length === null) return addDays(start, run);
-    if (total === 0) return addDays(start, Math.max(0, length));
-    return addDays(start, Math.round((run * Math.max(0, length)) / total));
+    const n = length === null ? run : total === 0 ? Math.max(0, length) : Math.round((run * Math.max(0, length)) / total);
+    return onWorkingDay(shiftWorkingDays(start, n, cal), cal);
   });
 }
 
@@ -87,9 +89,18 @@ export interface DesignPlanStep {
  * DESIGN-PROCESS-PLAN.md Decision 1), days and effort scaled by the flat's
  * size, weights by effort, gates matched to its payment stages.
  */
-export function designSteps(template: readonly DesignTemplateStep[], start: string, payments: readonly { label: string }[], bhk: number | null = null, length: number | null = null): DesignPlanStep[] {
-  const gaps = scaledGaps(template.map((t) => t.days), bhk, length);
-  const days = linkedDays(gaps, start, null);
+export function designSteps(
+  template: readonly DesignTemplateStep[],
+  start: string,
+  payments: readonly { label: string }[],
+  bhk: number | null = null,
+  length: number | null = null,
+  cal: StudioCalendar = EVERY_DAY,
+  /** Premium is the base; Essential and Luxe scale the days (owner, 13 Nov 2026). Ignored when `length` is set. */
+  category: string | null = null,
+): DesignPlanStep[] {
+  const gaps = scaledGaps(template.map((t) => t.days), bhk, length, category);
+  const days = linkedDays(gaps, start, null, cal);
   const efforts = template.map((t) => scaledEffort(t.effortMin, bhk));
   const weights = designWeights(efforts);
   return template.map((t, i) => ({
@@ -117,7 +128,7 @@ export function designSteps(template: readonly DesignTemplateStep[], start: stri
 export interface GateStage {
   index: number;
   label: string;
-  state: 'paid' | 'waiting' | 'part' | 'due' | 'later';
+  state: 'paid' | 'part' | 'due' | 'later';
 }
 
 export type GateState = { open: true } | { open: false; payment: string };
@@ -125,15 +136,14 @@ export type GateState = { open: true } | { open: false; payment: string };
 /**
  * Is the step's payment gate open? Open when it has none, when the project
  * has no payment stages to check (a tracker ops started by hand), when the
- * stage is not on the project, or when the payment is RECORDED: paid, or
- * recorded and waiting for the customer's confirmation (the studio says the
- * money is in; the customer confirming it is a separate question).
+ * stage is not on the project, or when the payment is paid: recorded by the
+ * studio team in full (clients no longer confirm, owner 22 Nov 2026).
  */
 export function gateOf(gatePayment: number | null | undefined, stages: readonly GateStage[] | null): GateState {
   if (gatePayment === null || gatePayment === undefined || !stages) return { open: true };
   const st = stages.find((s) => s.index === gatePayment);
   if (!st) return { open: true };
-  return st.state === 'paid' || st.state === 'waiting' ? { open: true } : { open: false, payment: st.label };
+  return st.state === 'paid' ? { open: true } : { open: false, payment: st.label };
 }
 
 /**
@@ -168,6 +178,7 @@ export function planRedateAfterPayment(
   steps: readonly { id: string; plannedOn: string | null; done: boolean; inScope: boolean; gatePayment: number | null; gapDays: number | null }[],
   stages: readonly GateStage[] | null,
   paidOn: string,
+  cal: StudioCalendar = EVERY_DAY,
 ): { stepId: string; days: number; moves: { id: string; from: string; to: string }[] } | null {
   if (!stages || !isDay(paidOn)) return null;
   const at = steps.findIndex((s) => !s.done && s.inScope && s.gatePayment !== null && gateOf(s.gatePayment, stages).open);
@@ -176,13 +187,13 @@ export function planRedateAfterPayment(
   if (chainLocks(steps.slice(0, at), stages).some(Boolean)) return null;
   const step = steps[at]!;
   if (!step.plannedOn) return null;
-  const earliest = addDays(paidOn, Math.max(0, step.gapDays ?? 0));
-  const days = daysBetween(step.plannedOn, earliest);
+  const earliest = onWorkingDay(shiftWorkingDays(paidOn, Math.max(0, step.gapDays ?? 0), cal), cal);
+  const days = workingDaysBetween(step.plannedOn, earliest, cal);
   if (days <= 0) return null;
   const moves = steps
     .slice(at)
     .filter((s, k) => (k === 0 || (!s.done && s.inScope)) && s.plannedOn)
-    .map((s) => ({ id: s.id, from: s.plannedOn!, to: addDays(s.plannedOn!, days) }));
+    .map((s) => ({ id: s.id, from: s.plannedOn!, to: shiftWorkingDays(s.plannedOn!, days, cal) }));
   return { stepId: step.id, days, moves };
 }
 
@@ -209,14 +220,14 @@ export function designPhaseAfterTicks(items: readonly { room: string; inScope: b
  * days after; a done step keeps its day and the next counts from it. The
  * moves to make, oldest first.
  */
-export function rechainDays(steps: readonly { id: string; plannedOn: string | null; done: boolean; gapDays: number | null }[], from: number): { id: string; from: string | null; to: string }[] {
+export function rechainDays(steps: readonly { id: string; plannedOn: string | null; done: boolean; gapDays: number | null }[], from: number, cal: StudioCalendar = EVERY_DAY): { id: string; from: string | null; to: string }[] {
   const days = steps.map((s) => s.plannedOn);
   const moves: { id: string; from: string | null; to: string }[] = [];
   for (let k = Math.max(1, from); k < steps.length; k += 1) {
     const s = steps[k]!;
     const prev = days[k - 1];
     if (s.done || !prev) continue;
-    const to = addDays(prev, Math.max(0, s.gapDays ?? 0));
+    const to = onWorkingDay(shiftWorkingDays(prev, Math.max(0, s.gapDays ?? 0), cal), cal);
     if (to !== s.plannedOn) moves.push({ id: s.id, from: s.plannedOn, to });
     days[k] = to;
   }
@@ -236,6 +247,24 @@ export function checkTask(raw: unknown): { ok: true; label: string } | { ok: fal
 export type DesignCheck = { ok: true } | { ok: false; error: string };
 
 export const DONE_NOTE_MAX = 500;
+
+/** How far back a tick's done date may go (owner, 13 Nov 2026: ticking work done days ago). */
+export const DONE_ON_BACK_DAYS = 60;
+
+/**
+ * The day a step was really done (owner, 13 Nov 2026: "2D layout was done on
+ * 5th … main abhi tick karungi toh woh aaj ki date le lega"): today when
+ * left empty; never a day still to come, nor more than two months back.
+ * Late or early is counted from this day.
+ */
+export function checkDoneOn(raw: unknown, today: string): { ok: true; day: string } | { ok: false; error: string } {
+  const v = typeof raw === 'string' ? raw.trim() : '';
+  if (!v) return { ok: true, day: today };
+  if (!isDay(v)) return { ok: false, error: 'Pick the day it was done.' };
+  if (v > today) return { ok: false, error: 'The day it was done cannot be after today.' };
+  if (daysBetween(v, today) > DONE_ON_BACK_DAYS) return { ok: false, error: `Pick a day in the last ${DONE_ON_BACK_DAYS} days.` };
+  return { ok: true, day: v };
+}
 
 /** May this design step be ticked now? In scope, open, its payment recorded, and its file there when one is needed. */
 export function checkDesignTick(step: { done: boolean; inScope: boolean; needsDocument: boolean; label: string }, gate: GateState, hasFile: boolean, note = ''): DesignCheck {
@@ -287,6 +316,8 @@ export const STUDIO_REASONS = {
   DESIGNER_LEAVE: 'Designer on leave',
   STUDIO_WORKLOAD: 'Too much work at the studio',
   STUDIO_OTHER: 'Our own delay',
+  /* Owner, 13 Nov 2026 (Diwali): "Holidays na, leaves kyun?" A step moved for a holiday: the studio's side, never counted as anyone's delay. */
+  HOLIDAY: 'Holiday',
 } as const;
 
 export type DelayReasonKey = keyof typeof CLIENT_REASONS | keyof typeof STUDIO_REASONS;
@@ -294,6 +325,9 @@ export type DelaySideName = 'CLIENT' | 'STUDIO';
 
 export const isDelayReasonKey = (v: unknown): v is DelayReasonKey => typeof v === 'string' && (v in CLIENT_REASONS || v in STUDIO_REASONS);
 export const sideOfReason = (r: DelayReasonKey): DelaySideName => (r in CLIENT_REASONS ? 'CLIENT' : 'STUDIO');
+/** Reasons filed on the studio's side that are nobody's delay (owner, 13 Nov 2026: a holiday). Left out of "our delay" counts. */
+export const NOT_A_DELAY: ReadonlySet<string> = new Set<DelayReasonKey>(['HOLIDAY']);
+export const countsAsDelay = (r: string): boolean => !NOT_A_DELAY.has(r);
 export const reasonLabel = (r: string): string => (CLIENT_REASONS as Record<string, string>)[r] ?? (STUDIO_REASONS as Record<string, string>)[r] ?? 'Other';
 
 /** What the customer reads for a moved step: plain words, never the studio's note. */
@@ -308,6 +342,7 @@ export const CUSTOMER_REASON: Record<DelayReasonKey, string> = {
   DESIGNER_LEAVE: "The studio's own delay.",
   STUDIO_WORKLOAD: "The studio's own delay.",
   STUDIO_OTHER: "The studio's own delay.",
+  HOLIDAY: 'Holidays.',
 };
 
 export const DELAY_NOTE_MAX = 500;
@@ -323,8 +358,9 @@ export function lateTickCheck(
   step: { plannedOn: string | null; responsible: string | null },
   today: string,
   reason: unknown,
+  cal: StudioCalendar = EVERY_DAY,
 ): { ok: true; delay: { reason: DelayReasonKey; side: DelaySideName; days: number } | null } | { ok: false; error: string } {
-  const days = step.plannedOn ? Math.max(0, daysBetween(step.plannedOn, today)) : 0;
+  const days = step.plannedOn ? Math.max(0, workingDaysBetween(step.plannedOn, today, cal)) : 0;
   if (days === 0) return { ok: true, delay: null };
   if (isDelayReasonKey(reason)) return { ok: true, delay: { reason, side: sideOfReason(reason), days } };
   if (step.responsible === 'CLIENT') return { ok: true, delay: { reason: 'CLIENT_DELAY', side: 'CLIENT', days } };
@@ -345,26 +381,145 @@ export type MovePlan = { ok: true; days: number; moves: { id: string; from: stri
  * steps stay where they were. Refused for a ticked step or a day that is not
  * a day.
  */
-export function planStepMove(steps: readonly StepDay[], stepId: string, to: string): MovePlan {
+export function planStepMove(steps: readonly StepDay[], stepId: string, to: string, cal: StudioCalendar = EVERY_DAY): MovePlan {
   if (!isDay(to)) return { ok: false, error: 'Pick the new day.' };
   const at = steps.findIndex((s) => s.id === stepId);
   if (at < 0) return { ok: false, error: 'That step is not on this plan any more. Reload the page.' };
   const step = steps[at]!;
   if (step.done) return { ok: false, error: 'This step is done; there is nothing to move.' };
   if (!step.plannedOn) return { ok: false, error: 'This step has no planned day to move.' };
-  const days = daysBetween(step.plannedOn, to);
-  if (days === 0) return { ok: false, error: 'That is the day it is planned already.' };
+  if (daysBetween(step.plannedOn, to) === 0) return { ok: false, error: 'That is the day it is planned already.' };
+  // The step goes to the day picked; the open steps after it by the same working days (Monday off, 13 Nov 2026).
+  const days = workingDaysBetween(step.plannedOn, to, cal);
   const moves = steps
     .slice(at)
     .filter((s, k) => (k === 0 || !s.done) && s.plannedOn)
-    .map((s) => ({ id: s.id, from: s.plannedOn!, to: addDays(s.plannedOn!, days) }));
-  return { ok: true, days, moves };
+    .map((s, k) => ({ id: s.id, from: s.plannedOn!, to: k === 0 ? to : shiftWorkingDays(s.plannedOn!, days, cal) }));
+  return { ok: true, days: days === 0 ? daysBetween(step.plannedOn, to) : days, moves };
+}
+
+/**
+ * A step ticked after its day (owner, 12 Nov 2026: "when a task is ticked
+ * after delay the next steps should automatically calculate the new
+ * completion deadline and planned date both"): every later step not ticked
+ * yet moves later by the days it was late, so each keeps its gap to the one
+ * before it. Steps already ticked never move. `days` 0 and no moves when the
+ * tick is on time (or early), or the step has no planned day.
+ */
+export function lateTickShift(steps: readonly StepDay[], tickedId: string, today: string, cal: StudioCalendar = EVERY_DAY): { days: number; moves: { id: string; from: string; to: string }[] } {
+  const at = steps.findIndex((s) => s.id === tickedId);
+  const ticked = steps[at];
+  if (!ticked?.plannedOn || !isDay(today)) return { days: 0, moves: [] };
+  const days = workingDaysBetween(ticked.plannedOn, today, cal);
+  if (days <= 0) return { days: 0, moves: [] };
+  const moves = steps
+    .slice(at + 1)
+    .filter((s) => !s.done && s.plannedOn)
+    .map((s) => ({ id: s.id, from: s.plannedOn!, to: shiftWorkingDays(s.plannedOn!, days, cal) }));
+  return { days, moves };
+}
+
+/**
+ * A step ticked before its day (owner, 12 Nov 2026: "it should change
+ * according to the last task completed date"): every later step not ticked
+ * yet comes forward by the days it was early, keeping its gap. Never into
+ * the past: the move stops so no step lands before today. `days` is
+ * negative (or 0 when nothing moves).
+ */
+export function earlyTickShift(steps: readonly StepDay[], tickedId: string, doneDay: string, today: string, cal: StudioCalendar = EVERY_DAY): { days: number; moves: { id: string; from: string; to: string }[] } {
+  const at = steps.findIndex((s) => s.id === tickedId);
+  const ticked = steps[at];
+  if (!ticked?.plannedOn || !isDay(doneDay) || !isDay(today)) return { days: 0, moves: [] };
+  const later = steps.slice(at + 1).filter((s) => !s.done && s.plannedOn);
+  let days = workingDaysBetween(ticked.plannedOn, doneDay, cal);
+  if (days >= 0 || later.length === 0) return { days: 0, moves: [] };
+  // No step pulled before today.
+  for (const s of later) days = Math.max(days, workingDaysBetween(s.plannedOn!, today, cal));
+  if (days >= 0) return { days: 0, moves: [] };
+  return { days, moves: later.map((s) => ({ id: s.id, from: s.plannedOn!, to: shiftWorkingDays(s.plannedOn!, days, cal) })) };
+}
+
+/** Whose move: the client's delay, ours, or a step done early (filed as rescheduled, never anyone's delay). */
+export type ShiftSide = DelaySideName | 'EARLY';
+const reasonOfSide = (side: ShiftSide) => (side === 'CLIENT' ? 'CUSTOMER_CHANGE' : side === 'STUDIO' ? 'STUDIO' : 'OTHER');
+
+/**
+ * The plan's dates after a late tick (owner, 12 Nov 2026: design end and
+ * handover move too): the design stage's end and every later stage not
+ * finished move by the same days, recorded as the client's change or our
+ * delay, so the plan says whose days they are (project-rules.ts
+ * `overallDelay`). Null when there is no design stage or nothing to move.
+ */
+export function lateTickPlanMove(stages: readonly RuleStage[], days: number, side: ShiftSide, cal: StudioCalendar = EVERY_DAY): StageMovePlan | null {
+  // Later for a late tick; earlier (negative days) for one done early (owner, 12 Nov 2026: design end and handover too).
+  if (days === 0 || (side !== 'EARLY' && days < 0)) return null;
+  const design = stages.find((s) => s.kind === 'DESIGN');
+  if (!design) return null;
+  const r = planMove(stages, { stageId: design.id, field: 'PLANNED_END', to: shiftWorkingDays(design.plannedEnd, days, cal), reason: reasonOfSide(side), shiftLater: true }, cal);
+  return r.ok ? r.plan : null;
+}
+
+// ── Unticking a design step (owner, 12 Nov 2026) ──────────────
+
+export const UNTICK_REASON_MAX = 300;
+
+/** An untick needs a short reason (owner, 12 Nov 2026), seen by the team only. */
+export function checkUntickReason(raw: unknown): { ok: true; reason: string } | { ok: false; error: string } {
+  const reason = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+  if (reason.length < 3) return { ok: false, error: 'Say why you are unticking it, like "Ticked by mistake".' };
+  if (reason.length > UNTICK_REASON_MAX) return { ok: false, error: `Keep the reason under ${UNTICK_REASON_MAX} characters.` };
+  return { ok: true, reason };
+}
+
+/** What a late tick moved, as kept on its `design.ticked` event; null when it moved nothing (on time, on hold, or an older tick). */
+export interface TickUndo {
+  days: number;
+  side: ShiftSide;
+  delayId: string | null;
+  movedSteps: string[];
+  planMoved: boolean;
+}
+
+export function readTickUndo(payload: unknown): TickUndo | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const o = payload as Record<string, unknown>;
+  const shift = o.shift && typeof o.shift === 'object' ? (o.shift as Record<string, unknown>) : null;
+  const side = o.side === 'CLIENT' || o.side === 'STUDIO' || o.side === 'EARLY' ? o.side : null;
+  if (!side) return null;
+  const days = shift && typeof shift.days === 'number' ? shift.days : 0;
+  return {
+    days: Math.round(days),
+    side,
+    delayId: typeof o.delayId === 'string' ? o.delayId : null,
+    movedSteps: shift && Array.isArray(shift.movedSteps) ? shift.movedSteps.filter((x): x is string => typeof x === 'string') : [],
+    planMoved: shift?.planMoved === true,
+  };
+}
+
+/**
+ * Unticking puts back what the late tick moved: each step it moved that is
+ * still open goes back by the same days. A step ticked since stays where it
+ * is (its day is history now).
+ */
+export function untickStepMoves(steps: readonly StepDay[], undo: Pick<TickUndo, 'days' | 'movedSteps'>, cal: StudioCalendar = EVERY_DAY): { id: string; from: string; to: string }[] {
+  if (undo.days === 0) return [];
+  const moved = new Set(undo.movedSteps);
+  return steps.filter((s) => moved.has(s.id) && !s.done && s.plannedOn).map((s) => ({ id: s.id, from: s.plannedOn!, to: shiftWorkingDays(s.plannedOn!, -undo.days, cal) }));
+}
+
+/** The design's end and every later stage back by the late tick's days, filed with the same side so the two moves cancel out. */
+export function lateTickPlanUndo(stages: readonly RuleStage[], days: number, side: ShiftSide, cal: StudioCalendar = EVERY_DAY): StageMovePlan | null {
+  if (days === 0) return null;
+  const design = stages.find((s) => s.kind === 'DESIGN');
+  if (!design) return null;
+  const r = planMove(stages, { stageId: design.id, field: 'PLANNED_END', to: shiftWorkingDays(design.plannedEnd, -days, cal), reason: reasonOfSide(side), shiftLater: true }, cal);
+  return r.ok ? r.plan : null;
 }
 
 /** Days a step is late on `today`: past its planned day and still open. 0 when not late. */
-export function lateDays(step: { plannedOn: string | null; done: boolean }, today: string): number {
+export function lateDays(step: { plannedOn: string | null; done: boolean }, today: string, cal: StudioCalendar = EVERY_DAY): number {
   if (step.done || !step.plannedOn) return 0;
-  return Math.max(0, daysBetween(step.plannedOn, today));
+  return Math.max(0, workingDaysBetween(step.plannedOn, today, cal));
 }
 
 // ── Drawings and the client's answers ─────────────────────────
@@ -589,19 +744,82 @@ export function checkMeasurements(rows: readonly MeasureInput[]): { ok: true; ro
 // ── A designer's load ─────────────────────────────────────────
 
 export interface LoadProject {
-  bhk: number | null;
-  /** Whole percent of the design stage done. */
-  designPct: number;
+  /** Minutes of the designer's own steps still open on this project (in scope, not ticked). */
+  leftMin: number;
+  /** Of those, the minutes on steps planned up to the last day of the load window, late ones included (`designerMinutesDue`). */
+  dueMin: number;
+}
+
+/** How far ahead the load looks: the next 30 days. */
+export const LOAD_WINDOW_DAYS = 30;
+
+/** The last day of the load window: today and the 29 days after it. */
+export const loadWindowEnd = (today: string): string => addDays(today, LOAD_WINDOW_DAYS - 1);
+
+/**
+ * A designer's load (owner, 5 Dec 2026: "only calculate the hrs for the task
+ * that are due or deadlined for that timeline"). The hours of the designer's
+ * open steps planned up to the last day of the next 30 days (already late
+ * ones included: they are still to do) are added up and set against the
+ * designer's working hours in those 30 days (studio calendar ×
+ * DESIGNER_DAY_HOURS). A step waiting on a payment still counts (owner,
+ * 5 Dec 2026: "even if the payment is pending it should calculate hrs");
+ * steps planned later or with no date do not. `leftHours` is still every open hour.
+ */
+export function designerLoad(
+  projects: readonly LoadProject[],
+  today: string,
+  cal: StudioCalendar = DEFAULT_CALENDAR,
+): { open: number; leftHours: number; loadHours: number; capacityHours: number; pct: number } {
+  const from = addDays(today, -1); // workingDaysBetween counts after `from`: today is included
+  const windowDays = Math.max(1, workingDaysBetween(from, loadWindowEnd(today), cal));
+  let left = 0;
+  let due = 0;
+  for (const p of projects) {
+    left += Math.max(0, p.leftMin);
+    due += Math.max(0, p.dueMin);
+  }
+  const capacityHours = windowDays * DESIGNER_DAY_HOURS;
+  return { open: projects.length, leftHours: Math.round(left / 60), loadHours: Math.round(due / 60), capacityHours, pct: Math.round((due * 100) / (capacityHours * 60)) };
+}
+
+type LoadStep = { responsible: string | null; effortMin: number | null; inScope: boolean; done: boolean };
+
+/** Older projects' steps carry no effort: the default process's designer hours for the flat size stand in. */
+const noEffort = (steps: readonly LoadStep[]) => steps.length > 0 && steps.every((s) => s.effortMin === null);
+const fallbackMin = (bhk: number | null, designPct: number) =>
+  Math.round(HAUSPIRE_DESIGN.filter((t) => t.responsible === 'DESIGNER').reduce((a, t) => a + scaledEffort(t.effortMin, bhk), 0) * (1 - Math.min(100, Math.max(0, designPct)) / 100));
+
+/**
+ * The designer's minutes still open on one project: the effort on each
+ * in-scope, unticked designer step. Older projects whose steps carry no
+ * effort read the default process's designer hours for the flat size,
+ * less the share of design already done.
+ */
+export function designerMinutesLeft(steps: readonly LoadStep[], bhk: number | null, designPct: number): number {
+  if (noEffort(steps)) return fallbackMin(bhk, designPct);
+  return steps.reduce((a, s) => a + (s.responsible === 'DESIGNER' && s.inScope && !s.done && s.effortMin ? Math.max(0, s.effortMin) : 0), 0);
 }
 
 /**
- * A rough load: the designer-days each open design project still needs
- * (its flat size's days × what is left of design), against a month of
- * working days. Rough on purpose — it says "Meera has too much", not when.
+ * The designer's open minutes on one project that fall due by `lastDay`: steps
+ * planned on or before it (late ones too, and those waiting on a payment). Older
+ * projects with no effort on their steps: the stand-in hours, shared equally
+ * over the open steps, for those dated by `lastDay`.
  */
-export function designerLoad(projects: readonly LoadProject[]): { open: number; loadDays: number; capacityDays: number; pct: number } {
-  const loadDays = Math.round(projects.reduce((a, p) => a + designerDaysFor(p.bhk) * (1 - Math.min(100, Math.max(0, p.designPct)) / 100), 0));
-  return { open: projects.length, loadDays, capacityDays: DESIGNER_MONTH_DAYS, pct: Math.round((loadDays * 100) / DESIGNER_MONTH_DAYS) };
+export function designerMinutesDue(
+  steps: readonly (LoadStep & { plannedOn: string | null })[],
+  bhk: number | null,
+  designPct: number,
+  lastDay: string,
+): number {
+  const dueBy = (s: { plannedOn: string | null }) => s.plannedOn !== null && s.plannedOn <= lastDay;
+  if (noEffort(steps)) {
+    const open = steps.filter((s) => s.inScope && !s.done);
+    if (open.length === 0) return 0;
+    return Math.round((fallbackMin(bhk, designPct) * open.filter(dueBy).length) / open.length);
+  }
+  return steps.reduce((a, s) => a + (s.responsible === 'DESIGNER' && s.inScope && !s.done && s.effortMin && dueBy(s) ? Math.max(0, s.effortMin) : 0), 0);
 }
 
 /** Open steps due in the next 7 days (today included) and those already late. A step waiting on a payment is neither. */

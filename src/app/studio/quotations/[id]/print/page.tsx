@@ -2,15 +2,21 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getQuote, totalsFor } from '@/modules/studio-quote/quotes';
 import { quoteDocContext } from '@/modules/studio-quote/document-data';
-import { docHead, quoteFileName } from '@/modules/studio-quote/document';
+import { docHead, quoteFileName, todayDmy } from '@/modules/studio-quote/document';
 import { roomsOfLines } from '@/modules/studio-quote/rooms';
 import { PrintButton } from './PrintButton';
-import { FloorPlanView } from '@/components/floorplan/FloorPlanView';
 import { QuotationDocument } from '../../doc/QuotationDocument';
 import '../../doc/quote-doc.css';
 /* Change orders (15 Oct 2026): the approved extra work after sign-off, as its own section. */
 import { extrasOnQuote } from '@/modules/project/change-orders';
 import { ExtrasAfterSignOff } from '../../../projects/[id]/ExtrasAfterSignOff';
+import { approvedElectrical, projectOfQuote } from '@/modules/project/electrical-bill';
+import { ElectricalBillDoc } from '../../doc/ElectricalBillDoc';
+import Link from 'next/link';
+import { quotingStudioId } from '@/modules/studio/lead-scope';
+import { claimPrint } from '@/modules/studio/plan-usage';
+import { currentMember } from '@/modules/studio/access';
+import { seesGstInside } from '@/modules/studio-quote/gst-inside';
 
 export const metadata: Metadata = {
   title: 'Quotation',
@@ -50,45 +56,64 @@ export const dynamic = 'force-dynamic';
  * selectable and sharp, from the button they already know; the print styles
  * hide the studio app's header so nothing but the paper prints.
  */
-export default async function PrintPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function PrintPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ gst?: string }> }) {
+  const [{ id }, { gst }] = await Promise.all([params, searchParams]);
   const quote = await getQuote(id);
   if (!quote) notFound();
+  /* The accounts copy (owner, 12 Dec 2026): ?gst=inside, honoured only for the one member who has the tick (gst-inside.ts). */
+  const gstInside = gst === 'inside' && seesGstInside(await currentMember());
 
-  const [ctx, extras] = await Promise.all([quoteDocContext(quote), extrasOnQuote(quote.id).catch(() => [])]);
+  /* Free prints a set number of new quotations a month (owner, 24 Nov 2026;
+     studio/plan-usage.ts). A quotation printed before always prints again. */
+  const studioId = await quotingStudioId();
+  const room = studioId ? await claimPrint(quote.id, studioId) : { ok: true as const };
+  if (!room.ok) {
+    return (
+      <main className="mx-auto max-w-xl p-8" data-testid="print-limit">
+        <h1 className="m-0 mb-3 text-[20px] font-semibold">This month&apos;s quotations are printed</h1>
+        <p className="m-0 mb-4 text-[14.5px] leading-relaxed">{room.error}</p>
+        <Link href={`/studio/quotations/${quote.id}`} className="btn sec sm">
+          Back to the quotation
+        </Link>
+      </main>
+    );
+  }
+
+  const [ctx, extras, projectId] = await Promise.all([quoteDocContext(quote), extrasOnQuote(quote.id).catch(() => []), projectOfQuote(quote.id).catch(() => null)]);
+  /* The approved electrical bill joins the quotation in one PDF (owner, 22 Nov 2026). */
+  const electrical = projectId ? await approvedElectrical(projectId).catch(() => []) : [];
+  const totals = totalsFor(quote);
   const studioName = ctx.studio?.tradeName || ctx.branding?.legalName || '';
 
   return (
     <>
-      <PrintButton filename={quoteFileName(quote.clientName, studioName, quote.number, quote.quoteDate)} />
+      <PrintButton filename={quoteFileName(quote.clientName, studioName, quote.number, todayDmy())} />
       <QuotationDocument
         studio={ctx.studio}
         brandPages={ctx.brandPages}
         head={docHead(quote, ctx.branding?.city ?? null)}
         lines={quote.lines}
         roomOrder={roomsOfLines(quote.lines)}
-        totals={totalsFor(quote)}
+        totals={totals}
         feeBps={quote.feeBps}
         discountBps={quote.discountBps}
         gstBps={quote.gstBps}
         onSpotLabel={quote.onSpotLabel}
         schedule={ctx.schedule}
+        salesTotalPaise={ctx.salesTotalPaise}
         spec={ctx.spec}
         terms={ctx.terms}
         welcomeNote={quote.welcomeNote}
+        customerNotes={quote.customerNotes}
         showMark={ctx.showMark}
         markText={ctx.markText}
         validDays={ctx.validDays}
+        gstInside={gstInside}
         extra={
           <>
+            <ElectricalBillDoc bills={electrical} quotationPaise={totals.totalPaise} />
             <ExtrasAfterSignOff extras={extras} />
-            {/* Their flat, from their floor plan, when their brief came with one. */}
-            {quote.planRooms.length > 0 ? (
-              <div className="qd-keep" style={{ marginBottom: '5mm' }}>
-                <p className="qd-bandline">Your floor plan</p>
-                <FloorPlanView rooms={quote.planRooms} printable />
-              </div>
-            ) : null}
+            {/* No 2D floor plan on the quotation PDF (owner, 22 Nov 2026). */}
           </>
         }
       />

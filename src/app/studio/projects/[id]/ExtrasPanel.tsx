@@ -13,7 +13,7 @@
 
 import { useMemo, useState, useTransition } from 'react';
 import { formatINR } from '@/lib/money';
-import { checkExtraLines, extraTotals, STATUS_LABEL, type ProductForExtra } from '@/modules/project/change-order-rules';
+import { checkExtraLines, extraTotals, scopeImpactWords, scopeShortDay, STATUS_LABEL, type ProductForExtra } from '@/modules/project/change-order-rules';
 import { MODE_LABEL, PAYMENT_MODES } from '@/modules/project/payment-ledger';
 import type { StudioExtra, StudioExtras } from '@/modules/project/change-orders';
 import { UNIT_LABELS } from '@/modules/studio-quote/pricing';
@@ -293,7 +293,7 @@ function ExtraCard({ e, data, customer, onEdit }: { e: StudioExtra; data: Studio
     <li className="card flex flex-col gap-2 p-4" data-testid="extra-card" data-status={e.status}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <b>
-          Extra work {e.number}: {e.title}
+          {e.scope ? e.title : `Extra work ${e.number}: ${e.title}`}
         </b>
         <span className="flex flex-wrap items-center gap-2">
           <span className={`chip ${tone[e.status]}`}>{ready ? 'Paid · ready to release' : STATUS_LABEL[e.status]}</span>
@@ -301,6 +301,14 @@ function ExtraCard({ e, data, customer, onEdit }: { e: StudioExtra; data: Studio
         </span>
       </div>
       {e.reason ? <span className="sm">Why: {e.reason}</span> : null}
+      {e.scope ? (
+        <span className="sm" data-testid="scope-terms">
+          Additional scope · {customer} reads: &ldquo;{scopeImpactWords(e.scope.impact)}&rdquo;
+          {e.scope.dueOn ? ` · payment due ${scopeShortDay(e.scope.dueOn)}` : ''}
+          {e.scope.inclGst ? ' · amounts include GST' : ''}
+          {e.status === 'APPROVED' ? ' · the project is on hold until it is paid' : ''}
+        </span>
+      ) : null}
       <div className="tscroll">
         <table className="tbl" aria-label={`Extra work ${e.number}`}>
           <tbody>
@@ -321,10 +329,13 @@ function ExtraCard({ e, data, customer, onEdit }: { e: StudioExtra; data: Studio
                 <td className="mono text-right">− {formatINR(e.discountPaise)}</td>
               </tr>
             ) : null}
-            <tr>
-              <td>GST ({pct(e.gstBps)})</td>
-              <td className="mono text-right">{formatINR(e.gstPaise)}</td>
-            </tr>
+            {/* Simple scope (owner, 13 Nov 2026): one amount per line, GST included, so no GST line. */}
+            {e.scope?.inclGst ? null : (
+              <tr>
+                <td>GST ({pct(e.gstBps)})</td>
+                <td className="mono text-right">{formatINR(e.gstPaise)}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -341,7 +352,6 @@ function ExtraCard({ e, data, customer, onEdit }: { e: StudioExtra; data: Studio
       {['APPROVED', 'PAID', 'RELEASED'].includes(e.status) ? (
         <span className="sm">
           Recorded {formatINR(e.paid.recordedPaise)} of {formatINR(e.totalPaise)}
-          {e.paid.waiting ? ` · waiting for ${customer} to confirm` : ''}
           {e.paid.disputed ? ` · ${customer} says a payment was not made; One Interiors is looking into it` : ''}
           {e.status === 'PAID' && !e.paid.covered ? ' · a correction took the payment below the price: check it before releasing' : ''}
         </span>

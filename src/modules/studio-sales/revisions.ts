@@ -34,8 +34,10 @@ import {
 import { cleanStages, readStages, scheduleAmounts, templateOrDefault, type PaymentStage, type ScheduledStage } from './payment-template';
 import { leadFileExists, leadUploadTicket, signedLeadFileLinks } from '@/modules/storage/lead-files';
 import { pathBelongsTo } from '@/modules/studio-sales/lead-rules';
-import { checkSalesNotes, voiceExtOf } from './revision-rules';
+import { checkSalesNotes, sendRefusal, voiceExtOf } from './revision-rules';
 import { photoGate } from '@/modules/items/server';
+import { categoryRefusal } from '@/modules/studio-quote/category-rules';
+import { quoteReadOnly, refusalFor } from '@/modules/studio/roles';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -52,14 +54,14 @@ const QUOTE_FOR_REVISION = {
   studio: { select: { paymentPhases: true } },
   lines: {
     orderBy: { sortOrder: 'asc' as const },
-    select: { room: true, product: true, code: true, unit: true, details: true, widthMm: true, heightMm: true, qtyMilli: true, ratePaise: true, amountPaise: true, note: true },
+    select: { room: true, product: true, code: true, unit: true, details: true, widthMm: true, heightMm: true, qtyMilli: true, ratePaise: true, amountPaise: true, note: true, decor: true },
   },
 } satisfies Prisma.StudioQuoteSelect;
 
 type QuoteForRevisionFull = Prisma.StudioQuoteGetPayload<{ select: typeof QUOTE_FOR_REVISION }>;
 /** The note is optional: a caller selecting lines without it (the booking check) snapshots them without notes. */
 type QuoteForRevision = Omit<QuoteForRevisionFull, 'lines'> & {
-  lines: (Omit<QuoteForRevisionFull['lines'][number], 'note'> & { note?: string | null })[];
+  lines: (Omit<QuoteForRevisionFull['lines'][number], 'note' | 'decor'> & { note?: string | null; decor?: boolean })[];
 };
 
 /** The quotation as it stands, in the frozen shape. */
@@ -76,6 +78,7 @@ export function snapshotOf(q: QuoteForRevision): { lines: RevisionLine[]; terms:
     ratePaise: fromDb(l.ratePaise),
     amountPaise: fromDb(l.amountPaise),
     note: l.note ?? null,
+    ...(l.decor ? { decor: true } : {}),
   }));
   const phases = readPhases(q.phases) ?? readPhases(q.studio.paymentPhases);
   const terms: RevisionTerms = {
@@ -140,6 +143,58 @@ export async function issueRevision(input: { quoteId: string; studioId: string; 
     return null;
   }
 }
+
+/**
+ * Put the quotation back to what revision `n` said (owner, 14 Nov 2026:
+ * Convert picks any revision as the sales final, and the project is built
+ * from the quotation's lines, so they must be that revision's). Lines and
+ * terms exactly as frozen; a revision keeps every column a line has, so
+ * nothing is lost. Inside the caller's transaction. The caller has checked
+ * the quotation is theirs.
+ */
+export async function restoreRevision(tx: Prisma.TransactionClient, input: { quoteId: string; studioId: string; lines: RevisionLine[]; terms: RevisionTerms }): Promise<void> {
+  await tx.studioQuoteLine.deleteMany({ where: { quoteId: input.quoteId, quote: { studioId: input.studioId } } });
+  if (input.lines.length > 0) {
+    await tx.studioQuoteLine.createMany({
+      data: input.lines.map((l, i) => ({
+        quoteId: input.quoteId,
+        room: l.room,
+        product: l.product,
+        code: l.code as Prisma.StudioQuoteLineCreateManyInput['code'],
+        unit: l.unit as Prisma.StudioQuoteLineCreateManyInput['unit'],
+        details: l.details,
+        widthMm: l.widthMm,
+        heightMm: l.heightMm,
+        qtyMilli: l.qtyMilli,
+        ratePaise: toDb(l.ratePaise),
+        amountPaise: toDb(l.amountPaise),
+        note: l.note ?? null,
+        decor: l.decor === true,
+        sortOrder: i,
+      })),
+    });
+  }
+  const t = input.terms;
+  await tx.studioQuote.updateMany({
+    where: { id: input.quoteId, studioId: input.studioId },
+    data: {
+      feeBps: t.feeBps,
+      discountBps: t.discountBps,
+      onSpotPaise: toDb(t.onSpotPaise),
+      onSpotLabel: t.onSpotLabel,
+      bookingAdvancePaise: toDb(t.bookingAdvancePaise),
+      gstBps: t.gstBps,
+      ...(t.phases ? { phases: t.phases as unknown as Prisma.InputJsonValue } : {}),
+    },
+  });
+}
+
+/** Whether the quotation today says exactly what revision `n` said. */
+export function sameAsRevision(q: QuoteForRevision, revision: { lines: unknown; terms: unknown }): boolean {
+  return !needsNewRevision({ lines: readRevisionLines(revision.lines), terms: readRevisionTerms(revision.terms) }, snapshotOf(q));
+}
+
+export { QUOTE_FOR_REVISION };
 
 export interface RevisionView {
   id: string;
@@ -267,22 +322,38 @@ export async function quoteSalesView(quoteId: string): Promise<QuoteSalesView | 
   }
 }
 
+/** Why this sales quotation cannot be sent as it stands (no lines, or ₹0), or null. */
+export async function sendRefusalFor(quoteId: string, studioId: string): Promise<string | null> {
+  const q = await prisma.studioQuote.findFirst({ where: { id: quoteId, studioId }, select: { ...QUOTE_FOR_REVISION, stage: true, scopeForProjectId: true } });
+  if (!q) return 'That quotation is not yours.';
+  /* Sales quotations only: a design final or an additional scope (a change order can take things out) is not refused here. */
+  if (q.stage !== 'SALES' || q.scopeForProjectId !== null) return null;
+  return sendRefusal({ lineCount: q.lines.length, totalPaise: snapshotOf(q).totals.totalPaise });
+}
+
 /** Send the quotation again: the next revision, when something changed. */
 export async function sendAgain(quoteId: string): Promise<{ ok: true; n: number; created: boolean } | { ok: false; error: string }> {
   const scope = await myLeadScope();
   if (!scope) return { ok: false, error: 'Sign in as your studio first.' };
+  /* Read only (a sales rep, a director) sends nothing (audit, 24 Nov 2026). */
+  if (quoteReadOnly(scope.member)) return { ok: false, error: refusalFor(scope, 'You can read this quotation; sending it is for whoever builds quotations.') };
   const studioId = scope.studioId;
   const q = await prisma.studioQuote.findFirst({
-    where: { ...scope.quotes, id: quoteId, studioId },
-    select: { id: true, status: true, clientId: true, client: { select: { assignedToId: true, poolTeamId: true } } },
+    where: { ...scope.quotesWritable, id: quoteId, studioId },
+    select: { id: true, status: true, clientId: true, category: true, scopeForProjectId: true, client: { select: { assignedToId: true, poolTeamId: true } } },
   });
   if (!q) return { ok: false, error: 'That quotation is not yours.' };
+  /* No new revision without Essential, Premium or Luxe (owner, 13 Nov 2026). */
+  const noCategory = categoryRefusal(q);
+  if (noCategory) return { ok: false, error: noCategory };
   /* Quotation requests (owner, 22 Oct 2026): the builder a request on this lead was handed to sends it too. */
   const requestedOfMe = scope.requested !== null && q.clientId !== null && (await prisma.studioClient.findFirst({ where: { AND: [scope.requested], id: q.clientId }, select: { id: true } })) !== null;
   if (!mayOnLead(scope, 'quote.write', { assignedToId: q.client?.assignedToId ?? null, poolTeamId: q.client?.poolTeamId ?? null, requestedOfMe })) return { ok: false, error: 'That quotation is not yours.' };
-  if (q.status !== 'ISSUED') return { ok: false, error: 'Mark it as sent first.' };
+  if (q.status !== 'ISSUED') return { ok: false, error: 'Press Generate PDF on it first.' };
   const noPhoto = await photoGate({ studioId, quoteId: q.id }, 'send');
   if (noPhoto) return { ok: false, error: noPhoto };
+  const empty = await sendRefusalFor(q.id, studioId);
+  if (empty) return { ok: false, error: empty };
   const r = await issueRevision({ quoteId: q.id, studioId });
   if (!r) return { ok: false, error: 'There is nothing on this quotation to send.' };
   await completeRequestForQuote(studioId, q.id, await actingMember());
@@ -292,8 +363,8 @@ export async function sendAgain(quoteId: string): Promise<{ ok: true; n: number;
 export interface RevisionPair {
   number: string;
   clientName: string;
-  a: { n: number; lines: RevisionLine[]; totals: RevisionTotals };
-  b: { n: number; lines: RevisionLine[]; totals: RevisionTotals };
+  a: { n: number; lines: RevisionLine[]; totals: RevisionTotals; discountBps: number };
+  b: { n: number; lines: RevisionLine[]; totals: RevisionTotals; discountBps: number };
 }
 
 /** Two revisions of one quotation, for the comparison page. */
@@ -306,7 +377,7 @@ export async function revisionPair(quoteId: string, a: number, b: number): Promi
     select: {
       number: true,
       clientName: true,
-      revisions: { where: { studioId, n: { in: [a, b] } }, select: { n: true, lines: true, totals: true } },
+      revisions: { where: { studioId, n: { in: [a, b] } }, select: { n: true, lines: true, totals: true, terms: true } },
     },
   });
   const ra = q?.revisions.find((r) => r.n === a);
@@ -315,8 +386,8 @@ export async function revisionPair(quoteId: string, a: number, b: number): Promi
   return {
     number: q.number,
     clientName: q.clientName,
-    a: { n: ra.n, lines: readRevisionLines(ra.lines), totals: readRevisionTotals(ra.totals) },
-    b: { n: rb.n, lines: readRevisionLines(rb.lines), totals: readRevisionTotals(rb.totals) },
+    a: { n: ra.n, lines: readRevisionLines(ra.lines), totals: readRevisionTotals(ra.totals), discountBps: readRevisionTerms(ra.terms).discountBps },
+    b: { n: rb.n, lines: readRevisionLines(rb.lines), totals: readRevisionTotals(rb.totals), discountBps: readRevisionTerms(rb.terms).discountBps },
   };
 }
 
@@ -342,7 +413,7 @@ export async function salesVoiceTicket(quoteId: string, type: unknown, bytes: un
     select: { clientId: true, client: { select: { assignedToId: true, poolTeamId: true } } },
   });
   if (!q?.clientId) return { ok: false, error: 'That quotation is not yours.' };
-  if (!mayOnLead(scope, 'quote.salesFinal', { assignedToId: q.client?.assignedToId ?? null, poolTeamId: q.client?.poolTeamId ?? null })) return { ok: false, error: 'Your role in the studio does not include that.' };
+  if (!mayOnLead(scope, 'quote.salesFinal', { assignedToId: q.client?.assignedToId ?? null, poolTeamId: q.client?.poolTeamId ?? null })) return { ok: false, error: refusalFor(scope, 'Your role in the studio does not include that.') };
   return leadUploadTicket(scope.studioId, q.clientId, ext);
 }
 
@@ -350,7 +421,7 @@ export async function markSalesFinal(
   quoteId: string,
   n: number,
   stages: PaymentStage[],
-  extra: { notes?: unknown; voicePath?: unknown } = {},
+  extra: { notes?: unknown; voicePath?: unknown; fromConvert?: boolean } = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const scope = await myLeadScope();
   if (!scope) return { ok: false, error: 'Sign in as your studio first.' };
@@ -361,6 +432,8 @@ export async function markSalesFinal(
       id: true,
       number: true,
       stage: true,
+      category: true,
+      scopeForProjectId: true,
       clientId: true,
       briefId: true,
       introductionId: true,
@@ -373,7 +446,7 @@ export async function markSalesFinal(
   });
   if (!q) return { ok: false, error: 'That quotation is not yours.' };
   if (!mayOnLead(scope, 'quote.salesFinal', { assignedToId: q.client?.assignedToId ?? null, poolTeamId: q.client?.poolTeamId ?? null })) {
-    return { ok: false, error: 'Your role in the studio does not include that. Ask your studio owner.' };
+    return { ok: false, error: refusalFor(scope, 'Your role in the studio does not include that. Ask your studio owner.') };
   }
   const revision = q.revisions[0] ?? null;
   const booked = (await prisma.homeProject.findFirst({ where: { signedQuoteId: q.id, cancelledAt: null }, select: { id: true } })) !== null;
@@ -385,6 +458,9 @@ export async function markSalesFinal(
     alreadyMarked: q.salesFinalRevision?.n === n,
   });
   if (refusal || !revision) return { ok: false, error: refusal ?? 'That revision is not on this quotation.' };
+  /* The sales final sets the design length through its category (owner, 13 Nov 2026). */
+  const noCategory = categoryRefusal(q);
+  if (noCategory) return { ok: false, error: noCategory };
   /* The revision the client signs against: every line on it needs a photo (owner, 10 Nov 2026). */
   const noPhoto = await photoGate({ studioId, lines: readRevisionLines(revision.lines) }, 'final');
   if (noPhoto) return { ok: false, error: noPhoto };
@@ -393,7 +469,8 @@ export async function markSalesFinal(
   const fits = scheduleAmounts(cleaned.stages, fromDb(revision.totalPaise));
   if (!fits.ok) return { ok: false, error: fits.error };
   /* Notes for the design team, required (DESIGN-PROCESS-PLAN.md §4.2); a voice note kept as audio, optional. */
-  const notes = checkSalesNotes(extra.notes, q.salesFinalNotes);
+  /* Convert (owner, 14 Nov 2026): the handover written there is the notes, at any length. */
+  const notes = checkSalesNotes(extra.notes, q.salesFinalNotes, extra.fromConvert ? 1 : undefined);
   if (!notes.ok) return notes;
   let voicePath = q.salesFinalVoicePath;
   if (extra.voicePath !== undefined && extra.voicePath !== null && extra.voicePath !== '') {

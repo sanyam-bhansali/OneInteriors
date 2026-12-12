@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.oneinteriors.studio.site",
+      "sha256_cert_fingerprints": ["4A:D4:FD:25:40:F6:2F:3B:35:6C:06:7B:9B:62:FC:A2:9E:55:0E:D5:76:51:F8:24:22:E9:10:43:D5:3A:2A:D9"]
+    }
+  }
+]

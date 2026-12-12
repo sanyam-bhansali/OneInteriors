@@ -17,6 +17,7 @@ import 'server-only';
  *   (`design.workload`); a designer sees their own projects.
  */
 
+import { mayApproveHold } from '@/modules/studio-hold/rules';
 import { prisma } from '@/lib/prisma';
 import { fromDb } from '@/lib/money';
 import { currentMember, memberOnProject } from '@/modules/studio/access';
@@ -26,7 +27,7 @@ import { readSignedStages } from '@/modules/portal/payments';
 import { ledger } from '@/modules/project/payment-ledger';
 import { toLedgerRow } from '@/modules/project/payments-flow';
 import { progressOf } from '@/modules/project/step-rules';
-import { dayFromDb, istDay } from '@/modules/project/working-days';
+import { calendarOf, dayFromDb, DEFAULT_CALENDAR, istDay } from '@/modules/project/working-days';
 import { signedDocDownloads, signedDocUrls } from '@/modules/storage/project-docs';
 import { prepForBrief, type OpsPrepRoom } from '@/modules/prepare/prep';
 import { ROOM_KEYS, ROOM_LABELS } from '@/modules/prepare/rooms';
@@ -35,6 +36,9 @@ import { readDesignChanges, type CustomerDesignChanges } from './customer-view';
 import {
   dueAndLate,
   designerLoad,
+  designerMinutesDue,
+  loadWindowEnd,
+  designerMinutesLeft,
   drawingsOf,
   DESIGN_KINDS,
   formatLength,
@@ -42,6 +46,7 @@ import {
   lateDays,
   nextStep,
   reasonLabel,
+  countsAsDelay,
   reminderText,
   waitingDays,
   type DesignKind,
@@ -102,6 +107,8 @@ export interface DesignStepView {
   done: boolean;
   doneOn: string | null;
   plannedOn: string | null;
+  /** The day it was first planned for, when that is not its day now (owner, 13 Nov 2026: planned and current side by side). Team only. */
+  firstPlannedOn: string | null;
   lateDays: number;
   /** The step's share of the design phase, as a percentage. */
   sharePct: number;
@@ -110,8 +117,10 @@ export interface DesignStepView {
   /** Done before the project was brought onto One Interiors (docs/studio-os/BRING-IN-PROJECTS.md). */
   beforeJoining: boolean;
   doneFile: { id: string; title: string; url: string } | null;
+  /** Unticked before (owner, 12 Nov 2026): what was ticked, and who unticked it and why. Team only. Oldest first. */
+  history: { tickedOn: string; tickedBy: string; note: string | null; file: string | null; untickedOn: string; untickedBy: string; reason: string }[];
   /** Its moves, oldest first. */
-  moves: { from: string; to: string; side: 'CLIENT' | 'STUDIO'; reason: string; note: string | null; at: string }[];
+  moves: { from: string; to: string; side: 'CLIENT' | 'STUDIO'; reason: string; note: string | null; at: string; /** False for a holiday (nobody's delay). */ counted: boolean }[];
   /** Starred: a design milestone the client sees (docs/studio-os/CUSTOMER-MILESTONES.md). */
   milestone: boolean;
   /* The design process (owner and design team, 24 Oct 2026; DESIGN-PROCESS-PLAN.md). */
@@ -160,6 +169,10 @@ export interface FinalView extends FinalDoc {
 export interface DesignTab {
   projectId: string;
   today: string;
+  /** The studio's working days and holidays (owner, 13 Nov 2026: Monday off): how late a tick on a picked day is. */
+  calendar: { workingDays: number[]; holidays: string[] };
+  /** On hold: a tick is never late. */
+  onHold: boolean;
   customerFirst: string;
   studio: string;
   bhk: number | null;
@@ -206,6 +219,10 @@ export interface DesignTab {
   /** Sign off the design (close it): owner, and the PM or designer on the project. */
   canClose: boolean;
   canEditPlan: boolean;
+  /** May untick a design step: the owner, a PM or the design head (owner, 12 Nov 2026). */
+  canUntick: boolean;
+  /** May set the final design date: the owner or the design head (owner, 13 Nov 2026). */
+  canSetEnd: boolean;
 }
 
 export type DesignTabResult = { ok: true; tab: DesignTab } | { ok: false; error: string };
@@ -230,10 +247,12 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
       moodBoardNote: true,
       designer: { select: { id: true, user: { select: { name: true, phone: true } } } },
       ...GATE_SELECT,
+      /* On hold (owner, 12 Nov 2026): nothing counts as late. */
+      holds: { where: { status: 'ON' }, take: 1, select: { id: true } },
       introduction: {
         select: {
           studioId: true,
-          studio: { select: { tradeName: true, branding: { select: { documentName: true } } } },
+          studio: { select: { tradeName: true, workingDays: true, holidays: { select: { day: true } }, branding: { select: { documentName: true } } } },
           brief: { select: { id: true, contactName: true, propertyType: true, user: { select: { name: true } } } },
         },
       },
@@ -255,6 +274,7 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
               needsDocument: true,
               gatePayment: true,
               plannedOn: true,
+              firstPlannedOn: true,
               doneAt: true,
               doneNote: true,
               doneSource: true,
@@ -266,7 +286,7 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
               effortMin: true,
               approvalKind: true,
               tasks: { orderBy: { sortOrder: 'asc' }, select: { id: true, label: true, doneAt: true } },
-              delays: { orderBy: { at: 'asc' }, select: { fromDate: true, toDate: true, side: true, reason: true, note: true, at: true } },
+              delays: { orderBy: { at: 'asc' }, select: { id: true, fromDate: true, toDate: true, side: true, reason: true, note: true, at: true } },
             },
           },
         },
@@ -287,6 +307,8 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
   const customerFirst = firstName(brief.contactName || brief.user?.name);
   const studio = p.introduction.studio.tradeName;
   const today = istDay(now);
+  const cal = calendarOf({ workingDays: p.introduction.studio.workingDays, holidays: p.introduction.studio.holidays });
+  const onHold = (p.holds?.length ?? 0) > 0;
   const stage = p.stages[0] ?? null;
   const items = stage?.items ?? [];
   const gates = gateStagesOf(p);
@@ -299,6 +321,29 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
     ? await prisma.homeDocument.findMany({ where: { projectId, id: { in: fileIds } }, select: { id: true, title: true, storageKey: true } })
     : [];
   const designDocs = p.documents;
+  /* Unticks (owner, 12 Nov 2026): the voided delays drop out; each untick shows in its step's history. */
+  const [voided, unticks] = await Promise.all([
+    prisma.homeProjectEvent.findMany({ where: { projectId, type: 'design.delay_voided' }, select: { refId: true } }),
+    prisma.homeStepUntick.findMany({ where: { projectId }, orderBy: { at: 'asc' }, select: { stepId: true, byId: true, at: true, reason: true, tickedAt: true, tickedById: true, doneNote: true, doneDocumentId: true } }),
+  ]);
+  const voidedIds = new Set(voided.map((v) => v.refId));
+  const untickPeople = [...new Set(unticks.flatMap((u) => [u.byId, u.tickedById]).filter((x): x is string => typeof x === 'string'))];
+  const untickNames = untickPeople.length ? await prisma.user.findMany({ where: { id: { in: untickPeople } }, select: { id: true, name: true } }) : [];
+  const nameOf = (id: string | null | undefined) => (id ? untickNames.find((u) => u.id === id)?.name?.trim() || 'Someone' : 'Someone');
+  const untickDocIds = unticks.map((u) => u.doneDocumentId).filter((x): x is string => typeof x === 'string');
+  const untickDocs = untickDocIds.length ? await prisma.homeDocument.findMany({ where: { projectId, id: { in: untickDocIds } }, select: { id: true, title: true } }) : [];
+  const historyOf = (stepId: string): DesignStepView['history'] =>
+    unticks
+      .filter((u) => u.stepId === stepId)
+      .map((u) => ({
+        tickedOn: istDay(u.tickedAt),
+        tickedBy: nameOf(u.tickedById),
+        note: u.doneNote,
+        file: u.doneDocumentId ? (untickDocs.find((d) => d.id === u.doneDocumentId)?.title ?? null) : null,
+        untickedOn: istDay(u.at),
+        untickedBy: nameOf(u.byId),
+        reason: u.reason,
+      }));
   /* Project documents (DESIGN-PROCESS-PLAN.md §3): version numbers from the chain and the client's answers, names we make, finals. */
   const lastAnswer = new Map<string, 'APPROVED' | 'CHANGES'>();
   for (const r of [...p.designReviews].sort((a, b) => a.at.getTime() - b.at.getTime())) lastAnswer.set(r.documentId, r.verdict);
@@ -342,18 +387,21 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
       done,
       doneOn: i.doneAt ? istDay(i.doneAt) : null,
       plannedOn,
-      lateDays: i.inScope && !lockedBy ? lateDays({ plannedOn, done }, today) : 0,
+      firstPlannedOn: i.firstPlannedOn && dayFromDb(i.firstPlannedOn) !== (done && i.doneAt ? istDay(i.doneAt) : plannedOn) ? dayFromDb(i.firstPlannedOn) : null,
+      lateDays: i.inScope && !lockedBy && !onHold ? lateDays({ plannedOn, done }, today, cal) : 0,
       sharePct: i.inScope && stageBp > 0 ? Math.round(((progress.weights.get(i.id) ?? 0) * 1000) / stageBp) / 10 : 0,
       doneNote: i.doneNote,
       beforeJoining: i.doneSource === 'BEFORE_JOINING',
       doneFile: i.doneDocumentId ? (fileUrl.get(i.doneDocumentId) ?? null) : null,
-      moves: i.delays.map((d) => ({
+      history: historyOf(i.id),
+      moves: i.delays.filter((d) => !voidedIds.has(d.id)).map((d) => ({
         from: dayFromDb(d.fromDate),
         to: dayFromDb(d.toDate),
         side: d.side,
         reason: reasonLabel(d.reason),
         note: d.note,
         at: d.at.toISOString(),
+        counted: countsAsDelay(d.reason),
       })),
       milestone: i.customerMilestone,
       group: i.room,
@@ -362,15 +410,16 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
       payment: (() => {
         if (i.gatePayment === null) return null;
         const g = (gates ?? []).find((x) => x.index === i.gatePayment);
-        return g ? { label: g.label, recorded: g.state === 'paid' || g.state === 'waiting' } : null;
+        return g ? { label: g.label, recorded: g.state === 'paid' } : null;
       })(),
       tasks: i.tasks.map((t) => ({ id: t.id, label: t.label, done: t.doneAt !== null })),
     };
   });
   const lastOpen = [...steps].reverse().find((s) => s.inScope && !s.done && s.plannedOn);
   const stageEnd = stage ? dayFromDb(stage.plannedEnd) : null;
-  const overrunDays =
-    lastOpen?.plannedOn && stageEnd && lastOpen.plannedOn > stageEnd
+  const overrunDays = onHold
+    ? 0
+    : lastOpen?.plannedOn && stageEnd && lastOpen.plannedOn > stageEnd
       ? Math.round((Date.parse(lastOpen.plannedOn) - Date.parse(stageEnd)) / 86_400_000)
       : 0;
 
@@ -438,6 +487,8 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
     tab: {
       projectId,
       today,
+      calendar: { workingDays: [...cal.workingDays], holidays: [...cal.holidays] },
+      onHold,
       customerFirst,
       studio,
       bhk: bhkOf(brief.propertyType),
@@ -477,6 +528,8 @@ export async function designForStudio(projectId: string, now = new Date()): Prom
       canAssign,
       canClose: may('design.close'),
       canEditPlan: may('plan.edit'),
+      canUntick: !check.member.viewOnly && (may('plan.edit') || mayApproveHold(check.member)),
+      canSetEnd: !check.member.viewOnly && mayApproveHold(check.member),
     },
   };
 }
@@ -535,11 +588,13 @@ export async function designWorkload(now = new Date()): Promise<DesignWorkload |
       id: true,
       designerId: true,
       ...GATE_SELECT,
+      /* On hold (owner, 12 Nov 2026): nothing counts as late. */
+      holds: { where: { status: 'ON' }, take: 1, select: { id: true } },
       introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true, contactName: true, user: { select: { name: true } } } } } },
       stages: {
         where: { kind: 'DESIGN' },
         take: 1,
-        select: { plannedEnd: true, items: { orderBy: { sortOrder: 'asc' }, select: { id: true, label: true, weightBp: true, inScope: true, doneAt: true, plannedOn: true, gatePayment: true } } },
+        select: { plannedEnd: true, items: { orderBy: { sortOrder: 'asc' }, select: { id: true, label: true, weightBp: true, inScope: true, doneAt: true, plannedOn: true, gatePayment: true, responsible: true, effortMin: true } } },
       },
     },
   });
@@ -549,6 +604,8 @@ export async function designWorkload(now = new Date()): Promise<DesignWorkload |
     select: { id: true, user: { select: { name: true, phone: true } } },
   });
   // Money stays inside for a designer: only the gate's word is read here, and only to say a step is locked.
+  const studio = await prisma.studio.findUnique({ where: { id: member.studioId }, select: { workingDays: true, holidays: { select: { day: true } } } });
+  const cal = studio ? calendarOf(studio) : DEFAULT_CALENDAR;
   const rows = projects.map((p) => {
     const b = p.introduction.brief;
     const st = p.stages[0];
@@ -558,29 +615,34 @@ export async function designWorkload(now = new Date()): Promise<DesignWorkload |
     const steps = items.map((i, k) => ({ ...i, done: i.doneAt !== null, plannedOn: i.plannedOn ? dayFromDb(i.plannedOn) : null, lockedBy: locks[k] ?? null }));
     const progress = progressOf(steps.map((i) => ({ id: i.id, stageId: 'd', weightBp: i.weightBp, inScope: i.inScope, done: i.done })));
     const n = nextStep(steps);
-    const dl = dueAndLate(steps, today);
+    const dl = p.holds?.length ? { ...dueAndLate(steps, today), late: 0 } : dueAndLate(steps, today);
+    const bhk = bhkOf(b.propertyType);
+    const pct = progress.stages.get('d')?.pct ?? 0;
+    const endsOn = st ? dayFromDb(st.plannedEnd) : null;
     return {
       designerId: p.designerId,
+      /* On hold: no work is asked of the designer, so it adds nothing to the load. */
+      load: p.holds?.length ? { leftMin: 0, dueMin: 0 } : { leftMin: designerMinutesLeft(steps, bhk, pct), dueMin: designerMinutesDue(steps, bhk, pct, loadWindowEnd(today)) },
       row: {
         id: p.id,
         home: homeLabel(b),
         customer: firstName(b.contactName || b.user?.name),
-        bhk: bhkOf(b.propertyType),
-        pct: progress.stages.get('d')?.pct ?? 0,
+        bhk,
+        pct,
         next: n ? { label: n.label, plannedOn: n.plannedOn, lockedBy: n.lockedBy } : null,
         due: dl.due,
         late: dl.late,
-        endsOn: st ? dayFromDb(st.plannedEnd) : null,
+        endsOn,
       } satisfies DesignProjectRow,
     };
   });
   const designers: DesignerRow[] = members.map((m) => {
-    const mine = rows.filter((r) => r.designerId === m.id).map((r) => r.row);
-    return { id: m.id, name: m.user.name || m.user.phone || 'Designer', projects: mine, load: designerLoad(mine.map((r) => ({ bhk: r.bhk, designPct: r.pct }))) };
+    const mine = rows.filter((r) => r.designerId === m.id);
+    return { id: m.id, name: m.user.name || m.user.phone || 'Designer', projects: mine.map((r) => r.row), load: designerLoad(mine.map((r) => r.load), today, cal) };
   });
   if (everyone) {
     const nobody = rows.filter((r) => !r.designerId).map((r) => r.row);
-    if (nobody.length) designers.push({ id: null, name: 'No designer yet', projects: nobody, load: designerLoad([]) });
+    if (nobody.length) designers.push({ id: null, name: 'No designer yet', projects: nobody, load: designerLoad([], today, cal) });
   }
   return { everyone, today, designers };
 }

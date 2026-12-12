@@ -705,6 +705,20 @@ model Studio {
   /// sign-off starts the warranty (warranty snags). Settings, Warranty.
   snagWindowDays Int @default(30)
 
+  /// Service visits after the handover (owner, 20 Nov 2026; docs/studio-
+  /// os/AFTERCARE.md): the fixed visiting charge per category, in paise,
+  /// { "CARPENTRY": 50000, … }. A category with no charge cannot be booked.
+  /// Settings, Warranty (owner). Read only through aftercare/rules.ts
+  /// `readServiceCharges`.
+  serviceCharges    Json?
+  /// Visits the studio takes in one 2-hour slot.
+  serviceSlotVisits Int                    @default(2)
+  coverageRules     WarrantyCoverageRule[]
+  serviceRequests   ServiceRequest[]
+  clientAgreements  ClientAgreement[]
+  /// Invoice numbers, one per project payment stage (owner, 21 Nov 2026).
+  invoices          StudioInvoice[]
+
   /// The per-studio pilot switch (owner, 14 Oct 2026): the full Studio OS
   /// (projects, design, site mode, the payments desk, crews, team) is open
   /// only for pilot studios; every other studio gets Leads, Quotations, the
@@ -813,7 +827,7 @@ model Studio {
   /// only through modules/project/working-days.ts `calendarOf`, which repairs
   /// a bad value rather than trusting it. Reminders, "no update today" and
   /// delays in working days all count on it, with `holidays`.
-  workingDays Int[] @default([1, 2, 3, 4, 5, 6])
+  workingDays Int[] @default([2, 3, 4, 5, 6, 7])
 
   // Derived performance — recomputed by a job, never written by hand.
   // Null until enough completed projects exist. Do NOT default these to
@@ -872,6 +886,7 @@ model Studio {
   /// Lead intake (21 Oct 2026): Meta lead ads, Google lead forms, the
   /// studio's website and portals posting leads straight onto the board.
   studioLeadConnections StudioLeadConnection[]
+  studioMetaLogin       StudioMetaLogin?
   /// Meta Conversions API outbox (22 Oct 2026): one row per lead and event.
   conversionEvents      StudioConversionEvent[]
   studioStages          StudioStage[]
@@ -898,6 +913,11 @@ model Studio {
   /// days off that are not reminder days.
   crew     StudioCrewMember[]
   holidays StudioHoliday[]
+  /// The team's leave (owner, 13 Nov 2026: "a calendar-based leave approval system").
+  leaves   StudioLeave[]
+  /// Petty cash to site supervisors and what they spent it on (owner, 21 Nov 2026).
+  pettyCash     StudioPettyCash[]
+  pettyExpenses StudioPettyExpense[]
 
   /// Past quotations the studio sent us, for deriving their rate card.
   quotationArchives QuotationArchive[]
@@ -952,6 +972,10 @@ model StudioMember {
   /// Design head (DESIGN-PROCESS-PLAN.md §2.6): a designer who sees every
   /// designer's projects and steps. Only on a DESIGNER; set in Settings, Team.
   designHead Boolean @default(false)
+  /// Director (owner, 24 Nov 2026: Anshu Ashis, Chandraveer Kumar): an owner
+  /// whose home puts projects first, with leads and quotations under More and
+  /// read only. Only on an OWNER; set by a full owner in Settings, Team.
+  director   Boolean @default(false)
 
   /// What this person may do (modules/studio/roles.ts `can`). Defaults to
   /// OWNER because the only path that creates a member without saying —
@@ -998,6 +1022,9 @@ model StudioMember {
 
   /// Snags the PM gave this person to fix (Phase 4).
   assignedSnags HomeSnag[]
+
+  /// Their leave (owner, 13 Nov 2026). Cascade with the member.
+  leaves StudioLeave[]
 
   /// Everything this person is working. See `StudioClient.assignedTo`.
   clients StudioClient[] @relation("StudioClientAssignee")
@@ -1159,6 +1186,49 @@ model StudioHoliday {
 
   @@unique([studioId, day])
   @@map("studio_holidays")
+}
+
+/// A team member's leave (owner, 13 Nov 2026: "a calendar-based leave
+/// approval system, where people put their planned or unplanned leaves,
+/// based on approval. It should impact the projects on which they are
+/// working. Only in design; execution won't be hampered."). Anyone at the
+/// studio asks for their own; the owner or the design head approves or
+/// declines (studio-hold/rules.ts `mayApproveHold`). On approval the open
+/// design steps of the projects the member is the designer on move later
+/// by the studio's working days inside the leave (studio-leave/).
+model StudioLeave {
+  id              String       @id @default(cuid())
+  studioId        String
+  studio          Studio       @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  memberId        String
+  member          StudioMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  /// IST days, both inside the leave.
+  fromDay         DateTime     @db.Date
+  toDay           DateTime     @db.Date
+  /// PLANNED | UNPLANNED (studio-leave/rules.ts).
+  kind            String
+  /// CASUAL | SICK (owner, 21 Nov 2026: one of each a month). Null on leave
+  /// from before: read as casual when planned, sick when not.
+  type            String?
+  /// One day counted as half (owner, 21 Nov 2026); marked by the owner, the
+  /// design head or a sales head. Moves no plan.
+  halfDay         Boolean      @default(false)
+  /// Short, the team's words. Seen by the member and the approvers only.
+  reason          String
+  /// ASKED | APPROVED | DECLINED | WITHDRAWN.
+  status          String       @default("ASKED")
+  /// The user who asked (the member, or an approver entering it for them).
+  askedById       String
+  askedAt         DateTime     @default(now())
+  decidedById     String?
+  decidedAt       DateTime?
+  /// On approval: working days the plans moved, and how many projects.
+  shiftedDays     Int?
+  shiftedProjects Int?
+
+  @@index([studioId, fromDay])
+  @@index([memberId, fromDay])
+  @@map("studio_leaves")
 }
 
 // Every verification item is a row with a source and a date, because the
@@ -1733,6 +1803,12 @@ model HomeProject {
   /// When each stage was paid, by index into paymentPhases: [{ index, paidOn }].
   /// Marked by the studio or ops; read by the customer's payment view.
   paidPhases    Json?
+  /// GST on part of the project (owner, 21 Nov 2026; project/project-gst.ts): the
+  /// percentage of the value the 18% is on (30 = on 30%), null = no GST; and
+  /// the GST added, shared over the stages after the design advance and
+  /// counted in contractPaise, kept so it can be taken off exactly.
+  gstPctOfValue Int?
+  gstPaise      BigInt    @default(0)
 
   /// The customer's plan (owner, 11 Oct 2026; docs/APP-API-JOURNEY.md).
   /// BASIC is free and the default. ASSURED (paid; fee set later) adds the
@@ -1804,11 +1880,18 @@ model HomeProject {
   /// = not set); and its category, copied from the quotation it was booked on.
   priority           Int?
   category           BudgetTier?
+  /// On-site carcass (owner, 13 Nov 2026: "which projects can we take
+  /// manual?"): the carcass is built on site and only the shutters come from
+  /// the factory, to ease the factory's load. Studio-only; never in a
+  /// customer projection.
+  onSiteCarcass      Boolean            @default(false)
   designChanges      Json?
   siteVisits         HomeSiteVisit[]
   measurements       HomeMeasurement[]
   designReviews      HomeDesignReview[]
   stepDelays         HomeStepDelay[]
+  holds              HomeProjectHold[]
+  stepUnticks        HomeStepUntick[]
 
   /// Studio OS Phase 3: the site crews' work orders. Internal: never in any
   /// customer projection.
@@ -1822,6 +1905,11 @@ model HomeProject {
   /// with no open snag -> WARRANTY; past warrantyEndsOn it reads as CLOSED.
   phase                 ProjectPhase         @default(DESIGN)
   phaseAt               DateTime?
+  /// When execution was planned from the day design was complete (owner,
+  /// 21 Nov 2026: the handover is worked out and given only after design).
+  /// Null while in design: no handover date is shown anywhere. The planned
+  /// handover counts from this plan, not from moves made during design.
+  executionPlannedAt    DateTime?
   provisionalHandoverAt DateTime?
   closedOutAt           DateTime?
   handoverSignedAt      DateTime?
@@ -1829,12 +1917,21 @@ model HomeProject {
   handoverSignedById    String?
   warrantyEndsOn        DateTime?            @db.Date
   closures              HomeProjectClosure[]
+  /// After the handover (owner, 20 Nov 2026; docs/studio-os/AFTERCARE.md).
+  warrantyClaims        WarrantyClaim[]
+  serviceRequests       ServiceRequest[]
 
   /// Extra work after design sign-off (change orders) and the client's
   /// digital sign-offs of quotations (owner, 15 Oct 2026;
   /// project/change-orders.ts, project/signoffs.ts).
   changeOrders HomeChangeOrder[]
   signoffs     HomeQuoteSignoff[]
+
+  /// The client agreement, e-signed at design closure (owner, 21 Nov 2026).
+  clientAgreements ClientAgreement[]
+
+  /// One invoice number per payment stage, given the first time it is opened (owner, 21 Nov 2026).
+  invoices StudioInvoice[]
 
   /// Brought onto One Interiors while already running ("Add an existing
   /// project", owner 20 Oct 2026; docs/studio-os/BRING-IN-PROJECTS.md): when,
@@ -1843,7 +1940,20 @@ model HomeProject {
   broughtInAt   DateTime?
   broughtInFrom String?
 
+  /// How a CLOSED project ended when it did not end in a warranty (owner,
+  /// 2 Dec 2026: onboarding every past project for the money records). Null
+  /// for every other project. NOT_SUCCESSFUL: work stopped, what is still
+  /// owed is lost. CANCELLED: cancelled after booking, the token kept. Neither
+  /// gets warranty or service.
+  outcome ProjectOutcome?
+
   @@map("home_projects")
+}
+
+/// How a closed project ended, when not in a warranty (HomeProject.outcome).
+enum ProjectOutcome {
+  NOT_SUCCESSFUL
+  CANCELLED
 }
 
 /// Where a project is in its life (owner, 13 Oct 2026). CLOSED is also
@@ -1933,6 +2043,10 @@ model HomeChangeOrder {
   /// 1, 2, 3… per project: "Extra work 3".
   number          Int
   title           String
+  /// EXTRA (extra work) or ELECTRICAL (the electrical bill, owner 22 Nov 2026:
+  /// priced from the electrical rate list; once the client approves, its total
+  /// is spread over the unpaid payment stages and joins the project value).
+  kind            String            @default("EXTRA")
   /// Why it is needed, in the studio's words to the client. Crosses to the client.
   reason          String?           @db.Text
   status          ChangeOrderStatus @default(DRAFT)
@@ -1959,6 +2073,22 @@ model HomeChangeOrder {
   releasedAt      DateTime?
   releasedById    String?
   cancelledAt     DateTime?
+  /// Additional scope (owner, 12 Nov 2026): the quotation it was built in
+  /// (studio_quotes.scopeForProjectId set), the extra days the work needs
+  /// (added to the plan once paid), and the day it is due: the day it was
+  /// built and sent. Null on ordinary extra work.
+  scopeQuoteId    String?
+  daysRequired    Int?
+  dueOn           DateTime?         @db.Date
+  /// Simple additional scope (owner, 13 Nov 2026): "just a click: write the
+  /// element, write the cost, write the days, send for approval". Set on
+  /// scope sent from the project page (no quotation behind it); null on
+  /// ordinary extra work and on the 12 Nov builder-made scope (read as
+  /// MOVES_PROJECT by its daysRequired). MOVES_PROJECT moves the plan by
+  /// daysRequired once paid; WITHIN_TIMELINE moves nothing; ITEM_ONLY gives
+  /// the item its own date (itemDueOn) and moves nothing.
+  scopeImpact     ScopeImpact?
+  itemDueOn       DateTime?         @db.Date
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 
@@ -1980,6 +2110,13 @@ enum ChangeOrderStatus {
   PAID
   RELEASED
   CANCELLED
+}
+
+/// What an additional scope does to the timeline (owner, 13 Nov 2026).
+enum ScopeImpact {
+  MOVES_PROJECT
+  WITHIN_TIMELINE
+  ITEM_ONLY
 }
 
 /// One line of a change order: from the product master (sized like the
@@ -2004,6 +2141,9 @@ model HomeChangeOrderLine {
   ratePaise     BigInt          @default(0)
   amountPaise   BigInt
   sortOrder     Int             @default(0)
+  /// The designer's note on the line, and the unit word ("point", "metre") on an electrical line.
+  note          String?
+  unitLabel     String?
 
   @@index([changeOrderId])
   @@map("home_change_order_lines")
@@ -2174,22 +2314,27 @@ model HomeChecklistItem {
 
   /// The step's group inside its stage ("Execution stage 2A"); a room on
   /// the older quote-line items.
-  room        String
-  label       String
+  room           String
+  label          String
   /// The step's weight in basis points (10 000 = 100% of the project). What
   /// counts is the effective weight: in-scope weights shared so they sum to
   /// 100% (project/step-rules.ts). Never sent to the customer as stored.
-  weightBp    Int       @default(0)
+  weightBp       Int       @default(0)
   /// False = not in scope for this home: hidden from the customer, its
   /// weight shared across the in-scope steps, never needed to finish a stage.
-  inScope     Boolean   @default(true)
+  inScope        Boolean   @default(true)
   /// The planned day, spread across the stage's window from the template's
   /// sheet days; moves with the stage.
-  plannedOn   DateTime? @db.Date
+  plannedOn      DateTime? @db.Date
+  /// The day it was first planned for, never moved (owner, 13 Nov 2026: "har
+  /// case mein dikhana hai … previous date kya tha aur abhi"): the studio sees
+  /// planned and current side by side; the client never sees dates. Null on a
+  /// step made before this, where the current day stands in.
+  firstPlannedOn DateTime? @db.Date
   /// The signed quote line it came from. A snapshot reference, not a key:
   /// quote lines are copied at signing and may be edited or deleted later.
-  quoteLineId String?
-  sortOrder   Int       @default(0)
+  quoteLineId    String?
+  sortOrder      Int       @default(0)
 
   doneAt        DateTime?
   /// The user who ticked it (studio member or ops). Not a foreign key, as
@@ -2214,12 +2359,13 @@ model HomeChecklistItem {
   /// its days after the previous step. doneNote is the team's sentence: it
   /// never crosses to the customer.
   responsible    String?
-  needsDocument  Boolean         @default(false)
+  needsDocument  Boolean          @default(false)
   gatePayment    Int?
   gapDays        Int?
-  doneNote       String?         @db.Text
+  doneNote       String?          @db.Text
   doneDocumentId String?
   delays         HomeStepDelay[]
+  unticks        HomeStepUntick[]
 
   /// The design process (owner and Hauspire's design team, 24 Oct 2026;
   /// docs/studio-os/DESIGN-PROCESS-PLAN.md §1): the step's effort in minutes
@@ -2748,6 +2894,9 @@ model HomeSiteLog {
   /// The supervisor's own words, typed. Internal: NEVER crosses. What the
   /// customer reads is always `customerText`, previewed before posting.
   note      String?       @db.Text
+  /// Who was on site by trade (owner, 5 Dec 2026): [{ trade: "CARPENTER", count: 3 }]
+  /// (site-log-rules.ts TRADES); null on older posts and nobody-on-site days.
+  trades    Json?
 
   /// The "Say something else" mic, for what is not in a photo: the
   /// recording and transcript stay inside; `customerText` is the sentence
@@ -3547,6 +3696,15 @@ model StudioBranding {
   welcomeNote String? @db.Text
   terms       String? @db.Text
 
+  /// The client agreement (owner, 21 Nov 2026; docs/studio-os/CLIENT-
+  /// AGREEMENT.md): kept apart from the quotation's terms, filled with the
+  /// client's details and e-signed by the client at design closure. Same
+  /// light markup as `terms`, with {{placeholders}}. Null: not written yet.
+  clientAgreement        String? @db.Text
+  /// Who signs for the studio; printed as already signed on the PDF.
+  agreementSignatory     String?
+  agreementSignatoryRole String?
+
   /// The name printed at the top of quotations and in the builder (owner,
   /// 22 Oct 2026: Hauspire prints "HAUSPIRE"). Null: the trading name. The
   /// registered name and GSTIN in the footer are not changed by it.
@@ -3585,6 +3743,24 @@ model StudioBranding {
   /// partners — printed before every quotation (owner, 13 Oct 2026). Empty:
   /// the PDF draws a cover from the studio's details.
   brandPages String[] @default([])
+
+  /// Invoices and the statement (owner, 21 Nov 2026; modules/project/
+  /// invoice-rules.ts). Who signs them, and the stamp beside the signature:
+  /// storage paths in the private logo bucket (studio_<id>/sign/…), shown
+  /// through short signed links on the document pages only.
+  signatoryName        String?
+  signatoryDesignation String?
+  signaturePath        String?
+  stampPath            String?
+  /// "HPL" in HPL/26-27/0001. Null: the legal name's initials.
+  invoicePrefix        String?
+  /// Null: 998391.
+  sacCode              String?
+  /// Printed only when filled.
+  bankAccountName      String?
+  bankAccountNumber    String?
+  bankIfsc             String?
+  bankName             String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3803,11 +3979,18 @@ model StudioQuote {
   /// The quotation this one was made from: a Design Final points at its
   /// Sales Final, so the two can be compared line by line. Null for a
   /// quotation written fresh or copied as a template.
-  basedOnId String?
+  basedOnId         String?
+  /// Additional scope (owner, 12 Nov 2026): the project this quotation adds
+  /// to after its design final (numbered like 101-A1). Only its new items;
+  /// sent to the client as a change order with its payment due at once.
+  scopeForProjectId String?
 
   /// Their words on this document, snapshotted for the same reason.
   welcomeNote String? @db.Text
   terms       String? @db.Text
+  /// General notes for the customer on this quotation (owner, 12 Dec 2026),
+  /// typed in the builder; printed below the payment stages, above the terms.
+  customerNotes String? @db.Text
 
   issuedOn DateTime?
 
@@ -3841,6 +4024,11 @@ model StudioQuote {
   importedFrom String?
   importedAt   DateTime?
 
+  /// The first time this quotation's print page (the PDF) was opened (owner,
+  /// 24 Nov 2026): Free counts quotations first printed in a calendar month;
+  /// reprints are free. Set once, never moved (modules/studio/plan-usage.ts).
+  firstPrintedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -3849,11 +4037,16 @@ model StudioQuote {
   @@unique([studioId, number])
   @@unique([studioId, importedFrom])
   @@index([studioId, status, updatedAt])
+  @@index([studioId, firstPrintedAt])
   /// The leads board loads up to 400 clients and includes their
   /// quotes, so Postgres runs `WHERE clientId IN (400 ids)` on every
   /// render. Without this it is 400 sequential scans of the studio's
   /// whole quotation history.
   @@index([clientId])
+  @@index([scopeForProjectId])
+  /// Speed (owner, 24 Nov 2026): Design Finals and sign-offs look quotations up by the one they came from; My Quotations orders by updatedAt with no status.
+  @@index([basedOnId])
+  @@index([studioId, updatedAt])
   @@map("studio_quotes")
 }
 
@@ -3895,6 +4088,12 @@ model StudioQuoteLine {
   /// in the builder, printed under the line's details on the quotation PDF
   /// and the Final PDF like a margin comment. Client-facing.
   note String? @db.Text
+
+  /// A decor element (owner, 12 Dec 2026: "in design quotation I need a tag
+  /// of decor element like the added, removed ones and manually addable"):
+  /// ticked by hand in the builder, shown as a tag on the line in the builder,
+  /// the comparison and the PDFs. Carried into revisions and copies.
+  decor Boolean @default(false)
 
   sortOrder Int @default(0)
 
@@ -4117,6 +4316,9 @@ model StudioClient {
   city       String  @default("Pune")
   config     String?
   carpetSqft Int?
+  /// The property's address: flat, wing, road, area. Required, with the
+  /// building (`society`), to convert the lead (owner, 20 Nov 2026).
+  address    String?
 
   source     ClientSource @default(OTHER)
   sourceNote String?
@@ -4322,6 +4524,8 @@ model StudioClient {
   /// "By campaign" on lead analytics (20261022100000_lead_routing_attribution).
   @@index([studioId, campaignId])
   @@index([studioId, poolTeamId])
+  /// Speed (owner, 24 Nov 2026): a board column is one stage, newest first.
+  @@index([studioId, stageId, createdAt])
   @@map("studio_clients")
 }
 
@@ -4398,6 +4602,10 @@ model StudioClientFile {
   /// What "Read rooms" found on a floor plan (floorplan/reading.ts shape),
   /// only after somebody pressed it. Never read automatically.
   reading Json?
+
+  /// What the salesperson typed with a floor plan (owner, 19 Nov 2026): a
+  /// specific requirement for whoever builds the quotation. Optional.
+  note String?
 
   createdAt DateTime @default(now())
 
@@ -4727,6 +4935,21 @@ model StudioLeadConnection {
   createdById String?
   createdAt   DateTime @default(now())
 
+  /// "Connect Facebook" (owner, 12 Nov 2026): the Page's access token, sealed
+  /// with AES-256-GCM (studio-intake/meta-token.ts). Never logged, never sent
+  /// to a browser. Null: the token comes from env STUDIO_META_PAGE_TOKENS.
+  metaTokenSealed   String?
+  metaPageName      String?
+  metaConnectedAt   DateTime?
+  /// Which campaigns (owner, 12 Nov 2026): false takes every campaign; true
+  /// only `metaCampaignIds`, and a lead from any other is SKIPPED, not landed.
+  metaOnlyCampaigns Boolean   @default(false)
+  metaCampaignIds   String[]  @default([])
+  /// The picked campaigns' names for the screen: [{ "id": "…", "name": "…" }].
+  metaCampaigns     Json?
+  /// When past leads (Meta keeps 90 days) were last brought in.
+  metaBackfillAt    DateTime?
+
   events StudioLeadIntakeEvent[]
 
   @@index([studioId])
@@ -4743,6 +4966,9 @@ enum LeadIntakeStatus {
   FAILED
   /// The phone was already on the board: added to that lead's timeline instead.
   DUPLICATE
+  /// From a campaign the studio did not pick (owner, 12 Nov 2026): not landed.
+  /// Picking the campaign later brings it in.
+  SKIPPED
 }
 
 /// One incoming lead, once (lead intake, 21 Oct 2026). Unique on the
@@ -4768,12 +4994,35 @@ model StudioLeadIntakeEvent {
   /// Google's "Send test data": recorded here, not put on the board.
   isTest   Boolean          @default(false)
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  /// The Meta campaign it came from, when Graph said (owner, 12 Nov 2026):
+  /// the campaign picker lists these, and picking one lands its SKIPPED leads.
+  campaignId   String?
+  campaignName String?
 
   @@unique([connectionId, externalId])
   @@index([connectionId, createdAt])
   @@map("studio_lead_intake_events")
+}
+
+/// "Connect Facebook" (owner, 12 Nov 2026): the Facebook login that picked a
+/// studio's Pages, kept so the owner can add another Page and list the ad
+/// account's campaigns without logging in again. The long-lived user token
+/// (about 60 days) is sealed like a Page token. One per studio, replaced on
+/// each login.
+model StudioMetaLogin {
+  studioId String @id
+  studio   Studio @relation(fields: [studioId], references: [id], onDelete: Cascade)
+
+  tokenSealed String
+  fbUserName  String?
+  expiresAt   DateTime?
+  /// The member who logged in (StudioMember id), plain text.
+  createdById String?
+  updatedAt   DateTime  @updatedAt
+
+  @@map("studio_meta_logins")
 }
 
 /// Who gets a lead that arrives by itself (owner, 22 Oct 2026).
@@ -5807,6 +6056,72 @@ model HomeStepDelay {
   @@map("home_step_delays")
 }
 
+/// A design step unticked (owner, 12 Nov 2026: "add an option to untick
+/// ticked steps in design"): who unticked it and why, and what the tick was
+/// (its day, who ticked it, the team's sentence, its file and photo), so
+/// the history keeps them after the step lets go. Written once, never
+/// edited. Team only: NEVER crosses to the customer.
+model HomeStepUntick {
+  id             String            @id @default(cuid())
+  projectId      String
+  project        HomeProject       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stepId         String
+  step           HomeChecklistItem @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  reason         String            @db.Text
+  tickedAt       DateTime
+  tickedById     String?
+  doneNote       String?           @db.Text
+  doneDocumentId String?
+  donePhotoId    String?
+  /// Days the late tick had moved the plan, put back by this untick.
+  undoneDays     Int               @default(0)
+  byId           String
+  at             DateTime          @default(now())
+
+  @@index([projectId, at])
+  @@index([stepId])
+  @@map("home_step_unticks")
+}
+
+/// A project on hold (owner, 12 Nov 2026: "if the client ghosts or needs
+/// time or possession is late"): a designer (or anyone doing design work)
+/// asks with a reason; the design head or the owner approves (or declines).
+/// While it is on, nothing on the project counts as late. When it is taken
+/// off (the one who asked, the design head or the owner), every open step,
+/// stage and handover moves later by the days it was on hold, filed as the
+/// client's side (home_project_date_changes), never our delay. `status`:
+/// ASKED → ON → ENDED, or ASKED → DECLINED / WITHDRAWN. One open (ASKED or
+/// ON) per project at a time. The customer sees "on hold" and the reason in
+/// plain words, never `note`.
+model HomeProjectHold {
+  id            String      @id @default(cuid())
+  projectId     String
+  project       HomeProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  status        String      @default("ASKED")
+  /// CLIENT_NOT_RESPONDING | CLIENT_NEEDS_TIME | POSSESSION_LATE | OTHER (studio-hold/rules.ts).
+  reason        String
+  /// The team's words. Internal: NEVER crosses.
+  note          String?     @db.Text
+  askedById     String
+  askedAt       DateTime    @default(now())
+  /// Who approved or declined, and when.
+  decidedById   String?
+  decidedAt     DateTime?
+  /// The IST day the hold started (approved) and ended (taken off).
+  startedOn     DateTime?   @db.Date
+  endedOn       DateTime?   @db.Date
+  endedById     String?
+  /// Days the plan moved when it ended.
+  shiftedDays   Int?
+  /// Additional scope (owner, 12 Nov 2026): the change order whose payment
+  /// this hold waits on; it starts when the client approves and ends when
+  /// the payment is recorded. Null on a hold someone asked for.
+  changeOrderId String?
+
+  @@index([projectId, askedAt])
+  @@map("home_project_holds")
+}
+
 // ─────────────────────────────────────────────────────────────
 // STUDIO OS PHASE 3 — SITE CREWS (docs/studio-os/PHASE-3-EXECUTION.md)
 //
@@ -6009,8 +6324,12 @@ model HomeCrewPayment {
 /// The studio software plans (owner, 19 Oct 2026). Pro: Leads, Quotations,
 /// the product master, settings, Today and Calendar. Max: the full Studio OS.
 enum StudioSoftwarePlan {
-  /// Pro for a one-person company (owner, 21 Oct 2026): one login.
+  /// The old Pro Solo (owner, 21 Oct 2026): one login. Reads as Free with its
+  /// limits waived until the founding-studio script moves these to FREE
+  /// (modules/studio/software-plan.ts).
   SOLO
+  /// Free (owner, 24 Nov 2026): one person, leads and quotations, with limits.
+  FREE
   PRO
   MAX
 }
@@ -6317,6 +6636,10 @@ model StudioSociety {
   /// Lower-case letters and digits of the name: "Life Republic R-10" and
   /// "life republic r10" are one society.
   key      String
+  /// Other ways leads type it (owner, 11 Nov 2026; studio-practice/society-match.ts
+  /// keys): "Godrej Medow" for Godrej Meadows. A lead typed with one links here,
+  /// on every import and every time the list is opened.
+  aliases  String[] @default([])
   locality String?
   builder  String?
 
@@ -6333,6 +6656,12 @@ model StudioSociety {
   /// The sheet it came in on, and when.
   sourceSheet      String?
   sourceImportedAt DateTime?
+
+  /// Done (owner, 17 Nov 2026): possession was long ago, nothing more to work
+  /// here. Marking it done sends its New and Calling leads back to the pool;
+  /// Effective Lead and later stay with their salesperson.
+  doneAt     DateTime?
+  doneByName String?
 
   wings   StudioSocietyWing[]
   notes   StudioSocietyNote[]
@@ -6383,4 +6712,364 @@ model StudioSocietyNote {
 
   @@index([societyId, createdAt])
   @@map("studio_society_notes")
+}
+
+/// What the warranty covers, as data (owner, 20 Nov 2026; docs/studio-os/
+/// AFTERCARE.md, aftercare/rules.ts). An area the client picks and the photo
+/// reader names; `covered` decides. Rows with no studio are One Interiors'
+/// default list, used by every studio that has no active rows of its own.
+/// Seeded by migration 20261120120000_aftercare; changed as rows, not code.
+model WarrantyCoverageRule {
+  id              String   @id @default(cuid())
+  studioId        String?
+  studio          Studio?  @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  key             String
+  /// What the client reads.
+  label           String
+  /// What the area looks like, for the photo reader.
+  examples        String   @db.Text
+  covered         Boolean
+  /// Where a not-covered claim is sent: a service category (rules.ts).
+  serviceCategory String?
+  sortOrder       Int      @default(0)
+  /// One more line for the client when not covered ("Hinges carry their
+  /// manufacturer's warranty…").
+  clientNote      String?  @db.Text
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([studioId, active])
+  @@map("warranty_coverage_rules")
+}
+
+/// A client's warranty claim, decided automatically (owner, 20 Nov 2026).
+/// Only a claim past the payment gate and in the warranty is written. COVERED
+/// opens a warranty snag (`snagId`) for the design head to assign; NOT_COVERED
+/// is kept for the record only: nobody is asked to answer it.
+model WarrantyClaim {
+  id            String      @id @default(cuid())
+  projectId     String
+  project       HomeProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  raisedById    String
+  description   String      @db.Text
+  /// Keys in the private `site-photos` bucket; signed links only.
+  photoPaths    String[]    @default([])
+  /// The area the client picked, and the one that decided (rule keys).
+  clientRuleKey String?
+  ruleKey       String
+  covered       Boolean
+  /// 'reader' (the photo reader's area) or 'client' (the reader gave no answer).
+  decidedBy     String
+  readerModel   String?
+  /// The reader's one line on what decided it. Internal.
+  readerReason  String?     @db.Text
+  /// Why the reader gave no answer (not-configured, reader-failed, …).
+  readerFailure String?
+  /// The warranty snag it opened, when covered.
+  snagId        String?     @unique
+  createdAt     DateTime    @default(now())
+
+  @@index([projectId, createdAt])
+  @@map("warranty_claims")
+}
+
+/// HELD while the client pays (until `holdUntil`; past it, read as expired,
+/// never written), BOOKED once paid (or free), DONE when the studio marks the
+/// visit done, CANCELLED (a new pick let go of the hold, or the studio
+/// cancelled it; a paid one is refunded).
+enum ServiceRequestStatus {
+  HELD
+  BOOKED
+  DONE
+  CANCELLED
+}
+
+/// A paid service visit after the handover (owner, 20 Nov 2026): a category,
+/// its fixed visiting charge, a 2-hour slot from 5 days ahead. Booked only
+/// when the charge is paid; that is the only way to book a visit.
+model ServiceRequest {
+  id          String               @id @default(cuid())
+  projectId   String
+  project     HomeProject          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  studioId    String
+  studio      Studio               @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  raisedById  String
+  /// aftercare/rules.ts SERVICE_CATEGORIES.
+  category    String
+  description String               @db.Text
+  photoPaths  String[]             @default([])
+  /// The visiting charge when it was booked.
+  chargePaise BigInt
+  slotDay     DateTime             @db.Date
+  /// "10:00" | "12:00" | "14:00" | "16:00" (IST).
+  slotStart   String
+  status      ServiceRequestStatus @default(HELD)
+  holdUntil   DateTime
+  /// Razorpay's payment link and payment.
+  payLinkId   String?              @unique
+  payUrl      String?
+  paymentId   String?              @unique
+  paidAt      DateTime?
+  /// The studio's line to the client when it moved, cancelled or finished the visit.
+  studioNote  String?              @db.Text
+  doneAt      DateTime?
+  /// Razorpay's refund, when the studio cancelled a paid visit.
+  refundId    String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([studioId, slotDay, slotStart])
+  @@index([projectId, createdAt])
+  @@map("service_requests")
+}
+
+/// SENT: filled, made into a PDF and out for the client's eSign. SIGNED: the
+/// signed copy is in the client's Locker (eSign, or a signed copy the studio
+/// uploaded). CANCELLED: replaced by a newer one, or withdrawn.
+enum ClientAgreementStatus {
+  SENT
+  SIGNED
+  CANCELLED
+}
+
+/// One client agreement on a project (owner, 21 Nov 2026; docs/studio-os/
+/// CLIENT-AGREEMENT.md): the studio's template filled with this client's
+/// details, signed by the client only (the studio's side is printed as
+/// signed). The eSign provider is pluggable (agreement/provider.ts); until one
+/// is connected the studio uploads the signed copy.
+model ClientAgreement {
+  id                String                @id @default(cuid())
+  projectId         String
+  project           HomeProject           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  studioId          String
+  studio            Studio                @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  /// The design quotation it was filled from, when there is one.
+  quoteId           String?
+  status            ClientAgreementStatus @default(SENT)
+  /// The details the studio confirmed ({ clientName, relation, address, pan, siteAddress, date }).
+  fields            Json
+  /// The agreement as filled, exactly as the PDF prints it.
+  text              String                @db.Text
+  /// The unsigned PDF, then the signed one (private `project-docs`, signed links only).
+  pdfPath           String?
+  signedPath        String?
+  /// The Locker document filed when it was signed.
+  documentId        String?
+  /// 'esign:<provider>' or 'upload'.
+  signedVia         String?
+  provider          String?
+  providerRequestId String?               @unique
+  signUrl           String?               @db.Text
+  /// The signer's name as the eSign returned it (from Aadhaar).
+  signerName        String?
+  sentById          String
+  sentAt            DateTime              @default(now())
+  signedAt          DateTime?
+  cancelledAt       DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  @@index([projectId, status])
+  @@index([studioId, status])
+  @@map("client_agreements")
+}
+
+/// One invoice per project payment stage (owner, 21 Nov 2026; modules/
+/// project/invoice-rules.ts). Only the number is kept: the figures are read
+/// from the payment ledger each time it is opened. The number is given the
+/// first time the stage's invoice is opened, counting up within the studio
+/// and the Indian financial year (April to March) it was issued in.
+model StudioInvoice {
+  id         String      @id @default(cuid())
+  studioId   String
+  studio     Studio      @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  projectId  String
+  project    HomeProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stageIndex Int
+  /// "HPL/26-27/0001", as printed.
+  number     String
+  /// The financial year's first calendar year: 2026 for April 2026 to March 2027.
+  fyStart    Int
+  seq        Int
+  issuedAt   DateTime    @default(now())
+
+  @@unique([projectId, stageIndex])
+  @@unique([studioId, fyStart, seq])
+  @@map("studio_invoices")
+}
+
+/// An employee's record (owner, 21 Nov 2026): designation, joining day, address.
+/// Owner and accounts only. One per team member.
+model StudioStaffRecord {
+  id          String    @id @default(cuid())
+  studioId    String
+  /// StudioMember.id.
+  memberId    String    @unique
+  designation String?
+  joinedOn    DateTime? @db.Date
+  address     String?
+  updatedAt   DateTime  @updatedAt
+  updatedById String?
+
+  @@index([studioId])
+  @@map("studio_staff_records")
+}
+
+/// An employee's documents (owner, 21 Nov 2026: Aadhaar, offer letter, PAN,
+/// address proof, photo; up to 50 MB a person). In the private crew-kyc bucket
+/// under `studio_<id>/staff_<memberId>/`. Removing one sets `removedAt`.
+model StudioStaffDoc {
+  id           String    @id @default(cuid())
+  studioId     String
+  memberId     String
+  /// AADHAAR | PAN | OFFER_LETTER | ADDRESS_PROOF | PHOTO | OTHER (staff/rules.ts).
+  kind         String
+  fileName     String
+  path         String
+  bytes        Int
+  contentType  String
+  uploadedById String
+  createdAt    DateTime  @default(now())
+  removedAt    DateTime?
+
+  @@index([studioId, memberId])
+  @@map("studio_staff_docs")
+}
+
+/// Salary from a day on (owner, 21 Nov 2026). Append-only: a raise is a new row; the latest that has started is the salary.
+model StudioStaffSalary {
+  id           String   @id @default(cuid())
+  studioId     String
+  memberId     String
+  monthlyPaise BigInt
+  fromDay      DateTime @db.Date
+  note         String?
+  byId         String
+  createdAt    DateTime @default(now())
+
+  @@index([studioId, memberId])
+  @@map("studio_staff_salaries")
+}
+
+/// An incentive earned for a month, and when it was paid out (owner, 21 Nov 2026).
+model StudioStaffIncentive {
+  id          String    @id @default(cuid())
+  studioId    String
+  memberId    String
+  /// YYYY-MM.
+  month       String
+  amountPaise BigInt
+  reason      String
+  byId        String
+  createdAt   DateTime  @default(now())
+  paidOn      DateTime? @db.Date
+  paidById    String?
+
+  @@index([studioId, memberId])
+  @@map("studio_staff_incentives")
+}
+
+/// A device given to an employee (laptop, phone, SIM…) and when it came back (owner, 21 Nov 2026).
+model StudioStaffDevice {
+  id         String    @id @default(cuid())
+  studioId   String
+  memberId   String
+  kind       String
+  model      String
+  serial     String?
+  givenOn    DateTime  @db.Date
+  returnedOn DateTime? @db.Date
+  note       String?
+  byId       String
+  createdAt  DateTime  @default(now())
+
+  @@index([studioId, memberId])
+  @@map("studio_staff_devices")
+}
+
+/// Petty cash given to a site supervisor (owner, 21 Nov 2026): the money goes
+/// to their bank account; the value lives here. Entered by the owner or
+/// accounts; the supervisor marks it received. Append-only: a mistake is a
+/// negative row with a note, never an edit.
+model StudioPettyCash {
+  id          String    @id @default(cuid())
+  studioId    String
+  studio      Studio    @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  /// The supervisor (StudioMember.id) it was given to.
+  memberId    String
+  amountPaise BigInt
+  givenOn     DateTime  @db.Date
+  note        String?
+  byId        String
+  byName      String
+  createdAt   DateTime  @default(now())
+  /// When the supervisor marked it received in the app.
+  receivedAt  DateTime?
+
+  @@index([studioId, memberId])
+  @@map("studio_petty_cash")
+}
+
+/// What a supervisor spent from petty cash, on a project, with the bill
+/// (owner, 21 Nov 2026: bill photo mandatory). It shows in that project's
+/// money with who paid. Flags (petty-cash/rules.ts) carry their reasons for
+/// accounts to review: spent on a site the person is not on, an amount far
+/// off the usual, the same bill twice, the same bill from two people, a photo
+/// the reader does not take for a bill or whose amount differs.
+model StudioPettyExpense {
+  id             String    @id @default(cuid())
+  studioId       String
+  studio         Studio    @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  /// Who spent it (StudioMember.id).
+  memberId       String
+  memberName     String
+  homeProjectId  String
+  amountPaise    BigInt
+  spentOn        DateTime  @db.Date
+  note           String
+  /// The bill photo in the private site-photos bucket, and its sha256.
+  billPath       String
+  billHash       String
+  /// What the photo reader read off the bill, when it could.
+  readAmountPaise BigInt?
+  readDay        String?
+  readVendor     String?
+  readSummary    String?
+  /// [{ code, reason }]: why it needs a look. Empty when nothing is off.
+  flags          Json      @default("[]")
+  /// Accounts cleared the flags (with a note), or rejected the expense
+  /// (then it does not count: the money is still with the person).
+  reviewedAt     DateTime?
+  reviewedById   String?
+  reviewNote     String?
+  rejected       Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+
+  @@index([studioId, createdAt])
+  @@index([studioId, billHash])
+  @@index([homeProjectId])
+  @@index([memberId])
+  @@map("studio_petty_expenses")
+}
+
+/// The electrical rate list (owner, 22 Nov 2026): items the designer picks for
+/// a project's electrical bill, with the unit, description and rate set by the
+/// owner or the design head. The rate is copied onto the bill's line when used.
+model StudioElectricalItem {
+  id        String   @id @default(cuid())
+  studioId  String
+  name      String
+  /// The unit word: point, metre, nos, set.
+  unit      String
+  details   String?
+  ratePaise BigInt
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([studioId, name])
+  @@index([studioId, isActive])
+  @@map("studio_electrical_items")
 }

@@ -4,10 +4,13 @@ import Link from 'next/link';
 import { useActionState, useState } from 'react';
 import { CONFIGS, standardRunFor, type ConfigName } from '@/modules/studio-quote/configure';
 import { createQuoteAction } from './actions';
+import { CLIENT_TITLES } from '@/modules/studio-quote/client-title';
 import { searchAction } from '../search-actions';
 import type { FoundClient } from '@/modules/studio-practice/clients';
 import { IDLE } from '../form-state';
 import { LineIcon } from '../ui/icons';
+import { CATEGORY_WORDS, QUOTE_CATEGORIES } from '@/modules/studio-quote/category-rules';
+import { PreviousQuotePicker, type PickedQuote } from './PreviousQuotePicker';
 
 /**
  * Starting a quotation — which means building one.
@@ -45,7 +48,10 @@ export function StartQuote({
   total,
   compact,
   leadRequired = false,
+  initialFrom,
 }: {
+  /** "Use as template" (owner, 22 Nov 2026): opened with this quotation already picked to copy. */
+  initialFrom?: { quote: PickedQuote; label: string };
   /** Products with a rate. */
   priced: number;
   /** Products ticked into the standard build. */
@@ -58,8 +64,10 @@ export function StartQuote({
 }) {
   const [open, setOpen] = useState(!compact);
   const [state, action, pending] = useActionState(createQuoteAction, IDLE);
-  const [config, setConfig] = useState<ConfigName>('3 BHK');
-  const [build, setBuild] = useState(true);
+  const preset = initialFrom?.quote;
+  const [config, setConfig] = useState<ConfigName>(preset?.config && (CONFIGS as readonly string[]).includes(preset.config) ? (preset.config as ConfigName) : '3 BHK');
+  const [build, setBuild] = useState(!preset);
+  const [category, setCategory] = useState<string>(preset?.category ?? '');
   /* Who it is for (Studio OS Phase 1): an existing lead, found by name or
      phone, or a new person (added to the leads unless unticked). */
   const [lead, setLead] = useState<FoundClient | null>(null);
@@ -68,6 +76,9 @@ export function StartQuote({
   const [society, setSociety] = useState('');
   const [found, setFound] = useState<FoundClient[]>([]);
   const [addLead, setAddLead] = useState(true);
+  /* Start from a previous quotation (owner, 17 Nov 2026). */
+  const [copying, setCopying] = useState(!!preset);
+  const [from, setFrom] = useState<PickedQuote | null>(preset ?? null);
 
   async function look(text: string) {
     setName(text);
@@ -95,6 +106,7 @@ export function StartQuote({
           checkbox would post nothing when unticked, which is exactly the
           value we need to send. */}
       <input type="hidden" name="build" value={build ? 'yes' : 'no'} />
+      <input type="hidden" name="fromQuoteId" value={copying && from ? from.id : ''} />
 
       <div className="chead">
         <div>
@@ -113,17 +125,29 @@ export function StartQuote({
           <label htmlFor="nq-name" className="lbl">
             Who is it for — a lead&apos;s name or phone, or someone new
           </label>
-          <input
-            id="nq-name"
-            name="clientName"
-            required
-            autoFocus
-            autoComplete="off"
-            value={name}
-            onChange={(e) => void look(e.target.value)}
-            placeholder="Mrs Kothari"
-            className="fld"
-          />
+          <div style={{ display: 'flex', gap: 6 }}>
+            {/* Mr / Mrs / Miss (owner, 14 Nov 2026): goes before the name on the quotation, not on the lead. */}
+            <select name="clientTitle" aria-label="Title" defaultValue="" className="fld" style={{ flex: '0 0 auto', width: 'auto' }}>
+              <option value="">—</option>
+              {CLIENT_TITLES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <input
+              id="nq-name"
+              name="clientName"
+              required
+              autoFocus
+              autoComplete="off"
+              value={name}
+              onChange={(e) => void look(e.target.value)}
+              placeholder="Kothari"
+              className="fld"
+              style={{ flex: '1 1 auto', minWidth: 0 }}
+            />
+          </div>
           {lead ? (
             <p className="qok">
               For the lead {lead.name}
@@ -184,25 +208,29 @@ export function StartQuote({
           </select>
         </label>
 
-        <label className="qfield" style={{ width: '8.5rem' }}>
-          <span className="lbl">Kitchen run mm</span>
-          <input name="kitchenRunMm" inputMode="numeric" placeholder={String(standardRunFor(config))} className="fld num" />
-        </label>
+        {copying ? null : (
+          <>
+            <label className="qfield" style={{ width: '8.5rem' }}>
+              <span className="lbl">Kitchen run mm</span>
+              <input name="kitchenRunMm" inputMode="numeric" placeholder={String(standardRunFor(config))} className="fld num" />
+            </label>
 
-        <label className="qfield" style={{ width: '6rem' }}>
-          <span className="lbl">Bathrooms</span>
-          <input name="bathrooms" inputMode="numeric" defaultValue="2" className="fld num" />
-        </label>
+            <label className="qfield" style={{ width: '6rem' }}>
+              <span className="lbl">Bathrooms</span>
+              <input name="bathrooms" inputMode="numeric" defaultValue="2" className="fld num" />
+            </label>
 
-        <label className="qcheck">
-          <input type="checkbox" name="study" value="yes" />
-          Study or office
-        </label>
+            <label className="qcheck">
+              <input type="checkbox" name="study" value="yes" />
+              Study or office
+            </label>
 
-        <label className="qcheck">
-          <input type="checkbox" name="balcony" value="yes" defaultChecked />
-          Dry balcony
-        </label>
+            <label className="qcheck">
+              <input type="checkbox" name="balcony" value="yes" defaultChecked />
+              Dry balcony
+            </label>
+          </>
+        )}
 
         <label className="qfield" style={{ width: '8.5rem' }}>
           <span className="lbl">Carpet sq ft — optional</span>
@@ -210,21 +238,72 @@ export function StartQuote({
         </label>
       </div>
 
-      <p className="muted sm" style={{ margin: 0, lineHeight: 1.5 }}>
-        Leave the kitchen run blank and a {config} is assumed at <span className="mono">{standardRunFor(config)}</span>mm — it is
-        the one measurement that moves the total, so it is worth taking. Every size and rate is editable afterwards.
-      </p>
+      {/* Mandatory (owner, 13 Nov 2026): "If it is not there, you cannot make a quotation." It sets the design length. */}
+      <fieldset className="qrow" style={{ border: 0, padding: 0, margin: 0, alignItems: 'center' }}>
+        <legend className="lbl" style={{ marginBottom: 6 }}>
+          Category — required
+        </legend>
+        {QUOTE_CATEGORIES.map((c) => (
+          <label key={c} className="qcheck">
+            <input type="radio" name="category" value={c} required checked={category === c} onChange={() => setCategory(c)} />
+            {CATEGORY_WORDS[c]}
+          </label>
+        ))}
+      </fieldset>
+
+      <div className="qrow" style={{ display: 'block' }}>
+        <label className="qcheck" style={{ minHeight: 0 }}>
+          <input
+            type="checkbox"
+            checked={copying}
+            onChange={(e) => {
+              setCopying(e.target.checked);
+              if (!e.target.checked) setFrom(null);
+            }}
+          />
+          Start from a previous quotation — copy its rooms, items, rates and terms for this client
+        </label>
+        {copying ? (
+          <div style={{ marginTop: 8 }}>
+            <PreviousQuotePicker
+              picked={from}
+              pickedLabel={from && preset && from.id === preset.id ? initialFrom?.label : undefined}
+              onPick={(q) => {
+                setFrom(q);
+                if (q.config && (CONFIGS as readonly string[]).includes(q.config)) setConfig(q.config as ConfigName);
+                if (q.category) setCategory(q.category);
+              }}
+              onClear={() => setFrom(null)}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {copying ? null : (
+        <p className="muted sm" style={{ margin: 0, lineHeight: 1.5 }}>
+          Leave the kitchen run blank and a {config} is assumed at <span className="mono">{standardRunFor(config)}</span>mm — it is
+          the one measurement that moves the total, so it is worth taking. Every size and rate is editable afterwards.
+        </p>
+      )}
 
       <div className="hstack" style={{ paddingTop: 14, borderTop: '1px solid var(--fill2)' }}>
-        <button type="submit" disabled={pending} onClick={() => setBuild(true)} className="btn pri">
-          {pending ? 'Building…' : `Build the ${config}`}
-        </button>
+        {copying ? (
+          <button type="submit" disabled={pending || !from} onClick={() => setBuild(false)} className="btn pri">
+            {pending ? 'Copying…' : from ? `Copy ${from.number} for this client` : 'Pick a quotation to copy'}
+          </button>
+        ) : (
+          <>
+            <button type="submit" disabled={pending} onClick={() => setBuild(true)} className="btn pri">
+              {pending ? 'Building…' : `Build the ${config}`}
+            </button>
 
-        {/* Same form, same submit. The flag decides, so there is no second
-            code path to keep in step with the first. */}
-        <button type="submit" disabled={pending} onClick={() => setBuild(false)} className="btn sec">
-          Start it blank
-        </button>
+            {/* Same form, same submit. The flag decides, so there is no second
+                code path to keep in step with the first. */}
+            <button type="submit" disabled={pending} onClick={() => setBuild(false)} className="btn sec">
+              Start it blank
+            </button>
+          </>
+        )}
 
         {compact ? (
           <button type="button" onClick={() => setOpen(false)} className="btn ghost">

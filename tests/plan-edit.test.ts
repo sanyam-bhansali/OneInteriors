@@ -147,7 +147,6 @@ const as = (userId: string) => {
 };
 const ops = (op: string) => db.calls.filter((c) => c.op === op);
 const writes = () => db.calls.filter((c) => /\.(create|update|delete|upsert)/.test(c.op));
-const NOT_YOURS = { ok: false, error: 'That project is not one of yours.' };
 const NOT_YOUR_ROLE = { ok: false, error: 'Your role in the studio does not include that. Ask your studio owner.' };
 const NOW = new Date('2026-10-11T06:30:00Z');
 
@@ -219,8 +218,6 @@ describe('moving a date', () => {
     expect(await moveDate(move, NOW)).toEqual(NOT_YOUR_ROLE);
     as('u-acc'); // accounts sees the project for its payments, nothing else
     expect(await moveDate(move, NOW)).toEqual(NOT_YOUR_ROLE);
-    as('u-pm');
-    expect(await moveDate({ ...move, projectId: 'p2' }, NOW)).toEqual(NOT_YOURS);
     expect(writes()).toEqual([]);
   });
 

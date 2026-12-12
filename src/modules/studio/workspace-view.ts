@@ -47,12 +47,29 @@ export function homeLabel(b: { society: string | null; locality: string | null; 
   return [b.society?.trim() || null, localityLabel(b.locality), bhkLabel(b.propertyType)].filter(Boolean).join(', ') || 'A home';
 }
 
+/**
+ * What the site team calls a project (owner, 5 Dec 2026: "named on the
+ * client's name, not A home or address"): the client's full name, and the
+ * home's label when there is no name.
+ */
+export function clientName(b: { contactName?: string | null; user?: { name: string | null } | null }): string | null {
+  return b.contactName?.trim() || b.user?.name?.trim() || null;
+}
+
+/** The home's label, or null when nothing is known of it ("A home"). */
+export function placeLabel(b: { society: string | null; locality: string | null; propertyType: string | null }): string | null {
+  const h = homeLabel(b);
+  return h === 'A home' ? null : h;
+}
+
 export const firstName = (name: string | null | undefined): string => name?.trim().split(/\s+/)[0] || 'Your customer';
 
 export interface WorkspaceInput {
   id: string;
   home: string;
   customer: string;
+  /** The client's full name, for the Projects card's title (owner, 3 Dec 2026); else `customer`. */
+  clientName?: string;
   startOn: Date;
   totalDays: number;
   doneStages: string[];
@@ -68,10 +85,15 @@ export interface WorkspaceInput {
   planStages?: { id: string; kind: string; name: string; plannedStart: Date; plannedEnd: Date; actualEnd: Date | null }[];
   dateChanges?: { stageId: string | null; field: string; fromDate: Date; toDate: Date; reason: string; decisionId: string | null; at: Date }[];
   calendar?: { workingDays?: unknown; holidays?: { day: Date }[] };
+  /** Null while in design: no handover yet (owner, 21 Nov 2026). Left out: as before. */
+  executionPlannedAt?: Date | null;
 }
 
 /** Planned vs forecast handover, and the customer's share of the delay (project-rules.ts `overallDelay`); null without a plan. */
-export function overallOf(p: Pick<WorkspaceInput, 'planStages' | 'dateChanges' | 'calendar'>, now: Date): { lateDays: number; customerDays: number } | null {
+export function overallOf(
+  p: Pick<WorkspaceInput, 'planStages' | 'dateChanges' | 'calendar' | 'executionPlannedAt'>,
+  now: Date,
+): { lateDays: number; customerDays: number; plannedHandover: string | null; forecastHandover: string | null; handedOver: boolean } | null {
   if (!p.planStages || p.planStages.length === 0 || p.planStages.some((s) => !s.id || !s.plannedEnd)) return null;
   const o = overallDelay(
     p.planStages.map((s) => ({
@@ -93,14 +115,17 @@ export function overallOf(p: Pick<WorkspaceInput, 'planStages' | 'dateChanges' |
     })),
     istDayOf(now),
     calendarOf({ workingDays: p.calendar?.workingDays, holidays: p.calendar?.holidays ?? [] }),
+    p.executionPlannedAt,
   );
-  return { lateDays: o.lateDays, customerDays: o.customerDays };
+  return { lateDays: o.lateDays, customerDays: o.customerDays, plannedHandover: o.plannedHandover, forecastHandover: o.forecastHandover, handedOver: o.handedOver };
 }
 
 export interface WorkspaceRow {
   id: string;
   home: string;
   customer: string;
+  /** The client's full name (owner, 3 Dec 2026: "the client's name should be shown instead of address and source"). */
+  clientName: string;
   plan: PlanName;
   stages: StageView[];
   /** Null once every stage is done. */
@@ -108,6 +133,8 @@ export interface WorkspaceRow {
   started: boolean;
   /** Today's latest update, or null when nothing is posted yet today. */
   postedToday: Date | null;
+  /** On hold (owner, 12 Nov 2026): shown as on hold, never late. */
+  onHold?: boolean;
   lateDays: number;
   /** Of `lateDays`, the customer's (their changes, late decisions): shown, not counted against the studio. */
   customerLateDays: number;
@@ -130,6 +157,7 @@ export function workspaceRow(p: WorkspaceInput, now: Date): WorkspaceRow {
     id: p.id,
     home: p.home,
     customer: p.customer,
+    clientName: p.clientName?.trim() || p.customer,
     plan: planName(p.plan),
     stages,
     stage: current ? { label: current.label, day, of } : null,

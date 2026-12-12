@@ -93,11 +93,12 @@ import {
 } from './money-locker-view';
 import type { CustomerChoice } from '@/modules/project/decision-rules';
 import { CUSTOMER_DESIGN_SELECT, toCustomerDesign, type CustomerDesign } from '@/modules/studio-design/customer-view';
+import { toCustomerHold, type CustomerHold } from '@/modules/studio-hold/rules';
 import { effectivePhase, isPhase } from '@/modules/project/lifecycle-rules';
 import { windowFromLedger } from '@/modules/project/snag-window';
 import { dayFromDb, istDay } from '@/modules/project/working-days';
 import { customerLifecycle, type CustomerLifecycle } from './lifecycle-view';
-import { toCustomerExtra, type CustomerExtra, type ChangeOrderStatusName } from '@/modules/project/change-order-rules';
+import { scopeImpactOf, toCustomerExtra, type CustomerExtra, type ChangeOrderStatusName } from '@/modules/project/change-order-rules';
 import { toCustomerSignoff, type CustomerSignoff } from '@/modules/project/signoff-rules';
 import { fromDb } from '@/lib/money';
 
@@ -161,6 +162,12 @@ export interface CustomerProject {
   plan: PlanName;
   studio: string;
   startOn: string;
+  /**
+   * False while design is under way: execution is planned, and the handover
+   * given, only once design is complete (owner, 21 Nov 2026). The app then
+   * shows no handover date and no execution dates, only "After design".
+   */
+  handoverKnown: boolean;
   stages: StageView[];
   /** The payment plan as signed; the studio's filed one only on a project never signed in the app. */
   phases: PaymentPhase[] | null;
@@ -191,6 +198,8 @@ export interface CustomerProject {
   siteMissedDays: string[];
   /* Studio OS Phase 2 — design (studio-design/customer-view.ts): % done, the starred milestones, the next one and the payment that opens the next step, mood board, visits, measurements, drawings to approve, what changed at closing. Null with no DESIGN stage. */
   design: CustomerDesign | null;
+  /* On hold (owner, 12 Nov 2026; studio-hold/rules.ts): since when and why, in plain words. Null when running. */
+  hold?: CustomerHold | null;
   /* The project lifecycle (portal/lifecycle-view.ts): the current step, the next, and what the customer must do to unlock it. */
   lifecycle: CustomerLifecycle;
   /* Change orders (15 Oct 2026; project/change-order-rules.ts): extra work sent to the customer, newest first. Never a draft, a cancelled one, who made it or a rate. */
@@ -239,6 +248,8 @@ export const CUSTOMER_PROJECT_SELECT = {
   plan: true,
   /* The project lifecycle: the phase and the warranty's end. Never who signed off (handoverSignedById) or the closure's lines and notes. */
   phase: true,
+  /* The handover is given only once design is complete (owner, 21 Nov 2026). */
+  executionPlannedAt: true,
   warrantyEndsOn: true,
   /* The snag window (project/snag-window.ts): the closure day only, to place the window; never sent. */
   closedOutAt: true,
@@ -319,6 +330,8 @@ export const CUSTOMER_PROJECT_SELECT = {
   },
   /* Studio OS Phase 2: the design card's columns (studio-design/customer-view.ts names them). */
   ...CUSTOMER_DESIGN_SELECT,
+  /* On hold (owner, 12 Nov 2026): status, reason key and days only. Never `note`, `askedById` or who decided. */
+  holds: { where: { status: { in: ['ON', 'ENDED'] } }, select: { status: true, reason: true, startedOn: true, endedOn: true } },
   /* Change orders: only those sent to the customer. Never `createdById`, `decidedById`, `releasedById`, `quoteId`, a line's rate or product id beyond saying it has a size. */
   changeOrders: {
     where: { status: { in: ['SENT_TO_CLIENT', 'APPROVED', 'DECLINED', 'PAID', 'RELEASED'] } },
@@ -327,6 +340,7 @@ export const CUSTOMER_PROJECT_SELECT = {
       id: true,
       number: true,
       title: true,
+      kind: true,
       reason: true,
       status: true,
       workPaise: true,
@@ -337,6 +351,11 @@ export const CUSTOMER_PROJECT_SELECT = {
       sentAt: true,
       decidedAt: true,
       declineReason: true,
+      daysRequired: true,
+      dueOn: true,
+      /* Simple additional scope (owner, 13 Nov 2026): what it does to the timeline. */
+      scopeImpact: true,
+      itemDueOn: true,
       photoDocumentId: true,
       lines: { orderBy: { sortOrder: 'asc' }, select: { product: true, room: true, details: true, unit: true, widthMm: true, heightMm: true, qtyMilli: true, productId: true, amountPaise: true } },
     },
@@ -391,9 +410,10 @@ export function customerPhases(signedRaw: unknown, studioRaw: unknown): PaymentP
 /** One project, as the customer (or their family) sees it. Field by field; never a spread row. */
 export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Date, links: CustomerProjectLinks = NO_LINKS): CustomerProject {
   const names = new Map(p.family.map((f) => [f.userId, f.name]));
-  const stages = projectStages(p, now);
+  /* While design is under way, execution has no dates yet (owner, 21 Nov 2026): none of its stages reads as late. */
+  const stages = projectStages(p, now).map((s) => (p.executionPlannedAt !== null || s.key === 'DESIGN' ? s : { ...s, late: false }));
   const ledgerOf = customerLedger(p);
-  const tracked = customerTracker({ stages: p.stages, dateChanges: p.dateChanges, studio: p.introduction.studio }, stages, now);
+  const tracked = customerTracker({ stages: p.stages, dateChanges: p.dateChanges, studio: p.introduction.studio, executionPlannedAt: p.executionPlannedAt }, stages, now);
   const owner = p.introduction.brief.userId === userId;
   const snags: CustomerSnag[] = p.snags.map((s, i) => ({
     id: s.id,
@@ -410,13 +430,16 @@ export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Da
     progress: customerSnagProgress(s, owner, now),
     warranty: s.warranty === true,
   }));
-  const payments = customerPayments(ledgerOf, p.paidPhases, owner, new Set(p.documents.map((d) => d.id)));
-  const design = toCustomerDesign(
+  const payments = customerPayments(ledgerOf, p.paidPhases, new Set(p.documents.map((d) => d.id)));
+  const designOnly = toCustomerDesign(
     (p.stages ?? []).find((s) => s.kind === 'DESIGN') ?? null,
     p,
     p.documents ?? [],
     ledgerOf ? ledgerOf.stages.map((s) => ({ index: s.index, label: s.label, state: s.state })) : null,
   );
+  /* Days on hold are days waited on the client (owner, 12 Nov 2026): added to "Waited on you so far". */
+  const holds = toCustomerHold((p.holds ?? []).map((h) => ({ status: h.status, reason: h.reason, startedOn: h.startedOn ? dayFromDb(h.startedOn) : null, endedOn: h.endedOn ? dayFromDb(h.endedOn) : null })), istDay(now));
+  const design = designOnly ? { ...designOnly, clientDelayDays: designOnly.clientDelayDays + holds.totalDays } : null;
   const warrantyEndsOn = p.warrantyEndsOn ? dayFromDb(p.warrantyEndsOn) : null;
   const decisions = p.decisions.map((d) => ({ title: d.title, state: decisionState(d, now) }));
   /* Change orders: each one's payments with their ledger status (a correction or a dispute counts as the ledger says). */
@@ -439,10 +462,16 @@ export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Da
           sentAt: c.sentAt ? istDay(c.sentAt) : null,
           decidedAt: c.decidedAt ? istDay(c.decidedAt) : null,
           declineReason: c.declineReason,
+          daysRequired: c.daysRequired,
+          dueOn: c.dueOn ? dayFromDb(c.dueOn) : null,
+          /* The 12 Nov builder-made scope has a due day and no impact stored: it moved the plan by its days. */
+          impact: scopeImpactOf({ scopeImpact: c.scopeImpact, daysRequired: c.daysRequired, itemDueOn: c.itemDueOn ? dayFromDb(c.itemDueOn) : null, builderScope: c.dueOn !== null }),
+          inclGst: c.scopeImpact !== null,
+          inStages: c.kind === 'ELECTRICAL',
           lines: c.lines.map((l) => ({ ...l, amountPaise: fromDb(l.amountPaise) })),
           payments: (p.payments ?? [])
             .filter((r) => r.changeOrderId === c.id)
-            .map((r) => ({ amountPaise: fromDb(r.amountPaise), status: rowStatus.get(r.id)?.status ?? 'waiting' })),
+            .map((r) => ({ amountPaise: fromDb(r.amountPaise), status: rowStatus.get(r.id)?.status ?? 'recorded' })),
         },
         owner,
         c.photoDocumentId && docIndex.has(c.photoDocumentId) ? links.docUrls[docIndex.get(c.photoDocumentId)!] || null : null,
@@ -485,10 +514,12 @@ export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Da
   });
   return {
     id: p.id,
+    hold: holds.now,
     role: owner ? 'owner' : 'family',
     plan: planName(p.plan),
     studio: p.introduction.studio.tradeName,
     startOn: p.startOn.toISOString(),
+    handoverKnown: p.executionPlannedAt !== null,
     stages,
     phases: customerPhases(p.paymentPhases, p.introduction.studio.paymentPhases),
     /* Phase 5: from the payment rows and the recorded quote changes, never from what was marked. */

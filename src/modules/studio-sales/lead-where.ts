@@ -12,8 +12,57 @@ import { istDayEnd, istDayStart, rangeBounds } from './ist-range';
 import { istDay } from '@/modules/project/working-days';
 import { QUIET_AFTER_DAYS, type ClientSourceName } from '@/modules/studio-practice/vocabulary';
 import { NOT_SET, salesOwner, type Cursor, type LeadFilters, type SortKey } from './lead-filters';
+import { phoneSearchDigits } from '@/modules/studio/phone-search';
 
 const OPEN_STAGE: Prisma.StudioClientWhereInput = { stage: { kind: { in: ['OPEN', 'WON'] } } };
+
+/**
+ * The "Society" field (owner, 12 Nov 2026: the filter showed only "Not set"):
+ * a lead's society lives in its own column and, once linked, in its society
+ * record (Leads → Societies, typos merged), never in `fields`. So the filter
+ * reads the society record's name, else the society as typed.
+ */
+export const SOCIETY_FIELD_KEY = 'society';
+
+/** One word of a search: in the name, society (as typed or its record), area, address or email; digits also in the phone. */
+function wordWhere(word: string): Prisma.StudioClientWhereInput {
+  const or: Prisma.StudioClientWhereInput[] = [
+    { name: { contains: word, mode: 'insensitive' } },
+    { society: { contains: word, mode: 'insensitive' } },
+    { locality: { contains: word, mode: 'insensitive' } },
+    { address: { contains: word, mode: 'insensitive' } },
+    { email: { contains: word, mode: 'insensitive' } },
+    { societyRecord: { name: { contains: word, mode: 'insensitive' } } },
+  ];
+  const digits = phoneSearchDigits(word, 3);
+  if (digits) or.push({ phone: { contains: digits } });
+  return { OR: or };
+}
+
+/**
+ * The search box (owner, 3 Dec 2026: "search should work properly"). The
+ * whole text was one `contains`, so "Asha Baner" or "Lodha Panache 2 BHK"
+ * found nobody. Now:
+ * - no letters ("98765 43210", "+91 98765-43210"): the phone, from 3 digits;
+ * - otherwise every word must match somewhere (name, society, area, address,
+ *   email, or the phone for a word of digits), so words can be in any order
+ *   and across fields. At most 6 words.
+ */
+export function searchWhere(q: string): Prisma.StudioClientWhereInput[] {
+  const text = q.trim();
+  if (!text) return [];
+  if (!/[a-z]/i.test(text)) {
+    const digits = phoneSearchDigits(text, 3);
+    if (digits) return [{ OR: [{ phone: { contains: digits } }, { name: { contains: text, mode: 'insensitive' } }] }];
+  }
+  const words = [...new Set(text.split(/\s+/).map((w) => w.replace(/^[,.;:]+|[,.;:]+$/g, '')).filter(Boolean))].slice(0, 6);
+  return words.map(wordWhere);
+}
+
+export function societyWhere(value: string): Prisma.StudioClientWhereInput {
+  if (value === NOT_SET) return { societyId: null, OR: [{ society: null }, { society: '' }] };
+  return { OR: [{ societyRecord: { name: value } }, { societyId: null, society: value }] };
+}
 
 /** The clock every rule reads, resolved once (AxLeads `clockNow`), in India days. */
 export interface Clock {
@@ -84,16 +133,7 @@ export function leadWhere(f: LeadFilters, now: Date, meId: string | null = null)
   const start = c.startOfToday;
   const end = c.endOfToday;
 
-  if (f.q) {
-    const digits = f.q.replace(/\D/g, '');
-    const or: Prisma.StudioClientWhereInput[] = [
-      { name: { contains: f.q, mode: 'insensitive' } },
-      { society: { contains: f.q, mode: 'insensitive' } },
-      { locality: { contains: f.q, mode: 'insensitive' } },
-    ];
-    if (digits.length >= 3) or.push({ phone: { contains: digits.length > 10 ? digits.slice(-10) : digits } });
-    and.push({ OR: or });
-  }
+  if (f.q) and.push(...searchWhere(f.q));
   if (f.source?.length) {
     and.push({
       OR: f.source.map((s): Prisma.StudioClientWhereInput => (s.startsWith('own:') ? { leadSourceId: s.slice(4) } : { source: s as ClientSourceName, leadSourceId: null })),
@@ -155,6 +195,10 @@ export function leadWhere(f: LeadFilters, now: Date, meId: string | null = null)
   if (f.tags?.length) and.push({ tags: { hasSome: f.tags } });
   for (const [key, values] of Object.entries(f.custom ?? {})) {
     if (!values.length) continue;
+    if (key === SOCIETY_FIELD_KEY) {
+      and.push({ OR: values.map(societyWhere) });
+      continue;
+    }
     const parts = values.map(
       (value): Prisma.StudioClientWhereInput =>
         value === NOT_SET

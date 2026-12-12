@@ -86,12 +86,12 @@ export default async function ClientPage({
     client.fromMarketplace ? marketplaceContextFor(id) : Promise.resolve(null),
     mayMerge ? duplicatesOf(id) : Promise.resolve([]),
     client.fromMarketplace ? introStateForClient(id) : Promise.resolve(null),
-    page.bookableQuoteId && page.may.book ? bookingDraft(member, page.bookableQuoteId) : Promise.resolve(null),
+    page.bookableQuoteId && page.may.book ? bookingDraft(member, page.bookableQuoteId).catch(() => null) : Promise.resolve(null),
     tasksForLead(id),
     taskPeople(),
     myStages(),
     myFields(),
-    leadTags(id),
+    leadTags(id).catch(() => []),
     studioTags(),
     callAttempts(id),
     /* Quotation requests (owner, 22 Oct 2026): "Quotation being built by Khushi", Request quotation. */
@@ -223,7 +223,7 @@ export default async function ClientPage({
               {
                 key: 'tasks',
                 label: openTasks ? `Tasks (${openTasks})` : 'Tasks',
-                content: <LeadTasks leadId={client.id} tasks={tasks} people={taskWho} seesAll={seesAll} meId={member?.id ?? null} may={page.may.edit} />,
+                content: <LeadTasks leadId={client.id} tasks={tasks} people={taskWho} seesAll={seesAll} meId={member?.id ?? null} ownerId={client.assignedToId} may={page.may.edit} />,
               },
             ]}
           />
@@ -242,6 +242,7 @@ export default async function ClientPage({
               phone: client.phone ?? '',
               email: client.email ?? '',
               society: client.society ?? '',
+              address: client.address ?? '',
               config: client.config ?? '',
               budgetPaise: client.budgetPaise,
               source: client.source,

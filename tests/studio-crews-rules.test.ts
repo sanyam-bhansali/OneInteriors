@@ -83,7 +83,7 @@ describe('the PM sees quantities only', () => {
   it('the roles: PM builds on their projects but never sees or moves money; accounts pays; supervisor reads', () => {
     const m = (role: StudioRoleName) => ({ role, status: 'ACTIVE' as const });
     expect(can(m('PM'), 'workorder.build', { assigned: true })).toBe(true);
-    expect(can(m('PM'), 'workorder.build', { assigned: false })).toBe(false);
+    expect(can(m('PM'), 'workorder.build', { assigned: false })).toBe(true); // every project (8 Dec 2026)
     expect(can(m('PM'), 'workorder.money', { assigned: true })).toBe(false);
     expect(can(m('PM'), 'crew.pay', { assigned: true })).toBe(false);
     expect(can(m('PM'), 'crew.edit')).toBe(false);
@@ -193,11 +193,11 @@ describe('execution payment locks for the client', () => {
     expect(execGateIndex({ label: 'Shutters delivered', gatePayment: 1 }, DEFAULT_EXEC_GATES, payments)).toBe(1);
     expect(execGateIndex({ label: 'Shutters delivered', gatePayment: null }, DEFAULT_EXEC_GATES, [{ label: 'Advance' }])).toBeNull();
   });
-  it('locked until the payment is recorded (paid, or waiting for the client’s yes)', () => {
+  it('locked until the payment is recorded in full (recorded is paid: owner, 22 Nov 2026)', () => {
     const step = { label: 'Shutters delivered', gatePayment: null };
-    const st = (state: 'paid' | 'waiting' | 'due' | 'later') => payments.map((p, index) => ({ index, label: p.label, state: index === 4 ? state : ('paid' as const) }));
+    const st = (state: 'paid' | 'part' | 'due' | 'later') => payments.map((p, index) => ({ index, label: p.label, state: index === 4 ? state : ('paid' as const) }));
     expect(execGate(step, DEFAULT_EXEC_GATES, payments, st('due'))).toEqual({ open: false, payment: 'Material dispatch' });
-    expect(execGate(step, DEFAULT_EXEC_GATES, payments, st('waiting'))).toEqual({ open: true });
+    expect(execGate(step, DEFAULT_EXEC_GATES, payments, st('part'))).toEqual({ open: false, payment: 'Material dispatch' });
     expect(execGate(step, DEFAULT_EXEC_GATES, payments, st('paid'))).toEqual({ open: true });
     expect(execGate(step, DEFAULT_EXEC_GATES, payments, null)).toEqual({ open: true });
   });

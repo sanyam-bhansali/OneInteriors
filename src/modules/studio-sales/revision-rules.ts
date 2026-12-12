@@ -29,6 +29,8 @@ export interface RevisionLine {
   amountPaise: number;
   /** The note for the client printed under the line (15 Oct 2026). Absent on revisions kept before notes existed. */
   note?: string | null;
+  /** A decor element, tagged by hand (owner, 12 Dec 2026). Absent (= no) on revisions kept before the tag existed. */
+  decor?: boolean;
 }
 
 /** The terms a revision was priced on. */
@@ -64,7 +66,7 @@ export function contentKey(lines: readonly RevisionLine[], terms: RevisionTerms)
   return JSON.stringify({
     /* The note prints on the client's PDF, so a changed note is a changed
        quotation; a line without one keys as before notes existed. */
-    l: lines.map((l) => [l.room, l.product, l.code, l.unit, l.details ?? '', l.widthMm, l.heightMm, l.qtyMilli, l.ratePaise, l.amountPaise, ...(l.note ? [l.note] : [])]),
+    l: lines.map((l) => [l.room, l.product, l.code, l.unit, l.details ?? '', l.widthMm, l.heightMm, l.qtyMilli, l.ratePaise, l.amountPaise, ...(l.note ? [l.note] : []), ...(l.decor ? ['decor'] : [])]),
     t: [terms.feeBps, terms.discountBps, terms.onSpotPaise, terms.onSpotLabel ?? '', terms.bookingAdvancePaise, terms.gstBps, terms.phases ?? null],
   });
 }
@@ -86,10 +88,10 @@ export const SALES_NOTES_MAX = 3000;
  * wants, the budget, what was promised. Empty keeps the notes already there
  * (changing the payment stages of the same sales final).
  */
-export function checkSalesNotes(raw: unknown, existing: string | null): { ok: true; notes: string } | { ok: false; error: string } {
+export function checkSalesNotes(raw: unknown, existing: string | null, min: number = SALES_NOTES_MIN): { ok: true; notes: string } | { ok: false; error: string } {
   const text = typeof raw === 'string' ? raw.replace(/\r\n/g, '\n').trim() : '';
   const notes = text || (existing ?? '').trim();
-  if (notes.length < SALES_NOTES_MIN) return { ok: false, error: 'Write the notes for the design team: what the client wants, the budget, what was promised.' };
+  if (notes.length < Math.max(1, min)) return { ok: false, error: 'Write the notes for the design team: what the client wants, the budget, what was promised.' };
   if (notes.length > SALES_NOTES_MAX) return { ok: false, error: `Keep the notes under ${SALES_NOTES_MAX} characters.` };
   return { ok: true, notes };
 }
@@ -121,6 +123,7 @@ export function readRevisionLines(raw: unknown): RevisionLine[] {
       ratePaise: num(r.ratePaise) ?? 0,
       amountPaise: amount,
       ...(typeof r.note === 'string' && r.note.trim() ? { note: r.note } : {}),
+      ...(r.decor === true ? { decor: true } : {}),
     });
   }
   return out;
@@ -204,3 +207,21 @@ export function sameLinesAs(revision: readonly RevisionLine[], current: readonly
 }
 
 const ZERO_TERMS: RevisionTerms = { feeBps: 0, discountBps: 0, onSpotPaise: 0, onSpotLabel: null, bookingAdvancePaise: 0, gstBps: 0, phases: null };
+
+/**
+ * Why this quotation cannot go to the client yet, or null (sales walkthrough,
+ * 19 Nov 2026): a draft built from a lead with no rates on its lines totals
+ * ₹0, was marked sent, and then could never be the sales final ("There is no
+ * total to split yet").
+ */
+export function sendRefusal(m: { lineCount: number; totalPaise: number }): string | null {
+  if (m.lineCount === 0) return 'There is nothing on this quotation to send. Add its lines first.';
+  if (!(m.totalPaise > 0)) return 'This quotation totals ₹0. Put a rate on its lines before you send it.';
+  return null;
+}
+
+/** The revision the sales-final picker starts on: the latest one sent (the highest number), or null. */
+export function latestRevision(revisions: readonly { n: number }[]): number | null {
+  return revisions.reduce<number | null>((best, r) => (best === null || r.n > best ? r.n : best), null);
+}
+

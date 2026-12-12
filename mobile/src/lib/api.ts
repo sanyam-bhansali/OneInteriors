@@ -164,6 +164,28 @@ export interface ChatThread {
 }
 const chatPath = (projectId: string, kind: ChatKind) => `/chats/${encodeURIComponent(projectId)}/${kind.toLowerCase()}`;
 
+/** GET /aftercare (src/modules/aftercare/store.ts `AftercareView`). */
+export interface Aftercare {
+  projectId: string;
+  studio: string;
+  owner: boolean;
+  warranty: { open: boolean; message: string | null; endsOn: string | null; areas: { key: string; label: string }[] };
+  service: { ready: boolean; free?: boolean; freeUntil?: string | null; categories: { key: string; label: string; chargePaise: number; listPaise?: number | null }[]; days: { date: string; label: string; slots: { start: string; label: string; left: number }[] }[] };
+  requests: { id: string; category: string; when: string; chargePaise: number; listPaise?: number | null; state: 'held' | 'booked' | 'done' | 'expired' | 'cancelled'; payUrl: string | null; note?: string | null; refunded?: boolean }[];
+  claims: { id: string; at: string; covered: boolean; area: string; snagId: string | null }[];
+}
+
+/** GET /agreement (src/modules/agreement/store.ts `ClientAgreementView`). */
+export interface AgreementView {
+  state: 'none' | 'sent' | 'signed';
+  studio: string;
+  owner: boolean;
+  pdfUrl: string | null;
+  signedUrl: string | null;
+  signUrl: string | null;
+  signedAt: string | null;
+}
+
 export const api = {
   /** A booked site visit or meeting: "I'll be there", or ask for another day with why (1 Nov 2026). */
   answerVisit: (visitId: string, answer: 'confirm' | 'move', reason?: string) => call<{ message?: string | null }>('POST', `/visits/${encodeURIComponent(visitId)}`, { answer, reason: reason ?? '' }),
@@ -212,10 +234,6 @@ export const api = {
   pick: (decisionId: string, optionId: string) => call<{ message?: string | null }>('POST', `/decisions/${encodeURIComponent(decisionId)}`, { optionId }),
   /** A family member's vote; the owner's pick decides. */
   vote: (decisionId: string, optionId: string) => call<object>('POST', `/decisions/${encodeURIComponent(decisionId)}/vote`, { optionId }),
-  /** "Yes, I paid this." */
-  confirmPayment: (paymentId: string) => call<object>('POST', `/payments/${encodeURIComponent(paymentId)}/confirm`),
-  /** "I didn't pay this": goes to One Interiors' team, with the customer's words. */
-  disputePayment: (paymentId: string, note: string) => call<object>('POST', `/payments/${encodeURIComponent(paymentId)}/dispute`, { note }),
   /** Multipart: projectId, title, room?, photos. */
   raiseSnag: (form: FormData) => call<{ id: string }>('POST', '/snags', form),
   /** The studio's fix looks right (or the customer agrees with its reason): the snag closes. Owner only. */
@@ -225,11 +243,20 @@ export const api = {
   /** Studio OS Phase 2: approve a shared drawing, or ask for changes with what to change. Owner only. */
   answerDrawing: (documentId: string, verdict: 'APPROVED' | 'CHANGES', comment: string) =>
     call<{ id: string }>('POST', `/design/${encodeURIComponent(documentId)}/answer`, { verdict, comment }),
+  /** After the handover (owner, 20 Nov 2026; docs/studio-os/AFTERCARE.md): the warranty's areas, service categories and slots, the client's claims and visits. */
+  aftercare: (projectId: string) => call<Aftercare>('GET', `/aftercare?projectId=${encodeURIComponent(projectId)}`),
+  /** Multipart: projectId, area, description, photos. 402 with the payment gate's sentence when the project is not 100% paid. */
+  warrantyClaim: (form: FormData) =>
+    call<{ covered: true; snagId: string; message: string } | { covered: false; message: string; serviceCategory: string | null }>('POST', '/aftercare/warranty', form),
+  /** Multipart: projectId, category, description, day, start. The slot is held while the client pays at `payUrl`. */
+  bookService: (form: FormData) => call<{ id: string; payUrl: string | null; booked?: boolean; chargePaise: number; when: string }>('POST', '/aftercare/service', form),
   /** The project lifecycle: the owner signs off the handover once every snag is closed; the warranty starts. */
   signOffHandover: (projectId: string) => call<{ warrantyEndsOn: string }>('POST', `/project/${encodeURIComponent(projectId)}/handover`, {}),
   /** Change orders (15 Oct 2026): approve extra work, or decline it with a reason. Owner only. */
   answerExtra: (extraId: string, approve: boolean, reason?: string) =>
     call<{ message?: string | null }>('POST', `/extras/${encodeURIComponent(extraId)}`, approve ? { approve: true } : { approve: false, reason: reason ?? '' }),
+  /** The client agreement e-signed at design closure (owner, 21 Nov 2026). */
+  agreement: (projectId: string) => call<AgreementView>('GET', `/agreement?projectId=${encodeURIComponent(projectId)}`),
   registerDevice: (token: string, platform: 'ios' | 'android') => call<object>('POST', '/devices', { token, platform }),
   removeDevice: (token: string) => call<object>('DELETE', '/devices', { token }),
   notifications: () => call<{ unread: number; notifications: Notice[] }>('GET', '/notifications'),

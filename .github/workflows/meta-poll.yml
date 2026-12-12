@@ -1,0 +1,22 @@
+# Pull new Meta lead-ad leads every 15 minutes (owner, 1 Dec 2026): the
+# webhook should bring each lead at once, and this catches any it missed.
+# Vercel Hobby runs crons once a day only, so GitHub calls the route instead.
+# Needs the repository secret CRON_SECRET (the same value as on Vercel).
+name: Meta leads pull
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call the pull
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "CRON_SECRET is not set in the repository secrets"; exit 1; fi
+          curl -sS --fail-with-body --max-time 90 -H "Authorization: Bearer $CRON_SECRET" https://studio.oneinteriors.in/api/cron/meta-poll

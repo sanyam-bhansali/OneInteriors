@@ -117,7 +117,7 @@ describe('the pilot switch: off', () => {
   });
 
   it('the apps menu shows only open apps; the owner sees the rest as coming soon', () => {
-    expect(appsFor(m('OWNER', false)).map((a) => a.key)).toEqual(['clients', 'quotes', 'today', 'calendar', 'rates', 'team']);
+    expect(appsFor(m('OWNER', false)).map((a) => a.key)).toEqual(['clients', 'quotes', 'today', 'calendar', 'rates', 'ask', 'team']);
     /* Pro (owner, 21 Oct 2026): the Team app opens the team, where the owner adds salespeople. */
     const team = appsFor(m('OWNER', false)).find((a) => a.key === 'team')!;
     expect(team.href).toBe('/studio/settings/team');
@@ -137,5 +137,17 @@ describe('the pilot switch: off', () => {
 
   it('the setup quiz is the owner’s alone', () => {
     for (const role of ROLES) expect(mayOpen(m(role), SETUP_PATH), role).toBe(role === 'OWNER');
+  });
+});
+
+describe('a site supervisor opening a project notice (owner, 6 Dec 2026)', () => {
+  it('goes to that project in site mode, not home', () => {
+    expect(mayOpen(m('SUPERVISOR'), '/studio/projects/p1')).toBe(false);
+    expect(doorFor(m('SUPERVISOR'), '/studio/projects/p1?tab=extras')).toEqual({ kind: 'home', to: '/studio/site/project/p1' });
+    expect(doorFor(m('SUPERVISOR'), '/studio/projects/p1/statement')).toEqual({ kind: 'home', to: '/studio/site/project/p1' });
+    /* Without the full software site mode is closed: their home, which says why. */
+    expect(doorFor(m('SUPERVISOR', false), '/studio/projects/p1')).toEqual({ kind: 'home', to: '/studio/home' });
+    /* Nobody else is moved. */
+    expect(doorFor(m('SALES'), '/studio/projects/p1')).toEqual({ kind: 'home', to: '/studio/home' });
   });
 });

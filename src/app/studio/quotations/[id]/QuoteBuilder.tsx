@@ -19,8 +19,12 @@ import { DocumentPreview, type DocPreviewStatics } from './QuotePanels';
 import { pctToBps, rupeesToPaiseText, type TermsDraft } from './TermsPanel';
 import { QuoteTable } from './QuoteTable';
 import { TotalsTable } from './HTotals';
+import { CustomerNotes } from './CustomerNotes';
 import { AddLine, DiscountPicker, FinalCompare, ProposeForm, Sec } from './HPanels';
 import { FloorPlanView } from '@/components/floorplan/FloorPlanView';
+import { CLIENT_TITLES, titleOf, withTitle, withoutTitle } from '@/modules/studio-quote/client-title';
+import { docStages } from '@/modules/studio-quote/document';
+import { QuotePlanUpload } from './QuotePlanUpload';
 
 /**
  * The quotation builder, in the layout of Hauspire's own builder
@@ -54,12 +58,14 @@ export function QuoteBuilder({
   logoUrl,
   planReader,
   mayAddProducts = false,
+  gstInside = false,
   locked = false,
   sentLabel = null,
   finalHref = null,
   extras,
   doc = null,
   salesFinalLines = null,
+  studioDiscountBps = 0,
 }: {
   quote: QuoteRow;
   products: ProductRow[];
@@ -79,6 +85,8 @@ export function QuoteBuilder({
   logoUrl: string | null;
   planReader?: { canRead: boolean; leadHasPlan: boolean };
   mayAddProducts?: boolean;
+  /** The "GST inside the total" accounts tick (gst-inside.ts): one member only, a view that changes nothing. */
+  gstInside?: boolean;
   /** A project runs on it: lines and terms are shut (the server refuses too). */
   locked?: boolean;
   /** "R2", the revision the client last received; null before the first send. */
@@ -89,6 +97,8 @@ export function QuoteBuilder({
   extras?: React.ReactNode;
   /** The PDF's brand pages, stages, specification and terms (server, `quoteDocContext`). */
   doc?: DocPreviewStatics | null;
+  /** The studio's usual modular discount, put back when "No discount on modular" is unticked. */
+  studioDiscountBps?: number;
   /** A Design Final: its Sales Final's frozen lines, the Final tab's "Original" (DESIGN-PROCESS-PLAN.md §4.1). */
   salesFinalLines?: { room: string; product: string; code: WorkCodeName; unit: QuoteUnitName; widthMm: number | null; heightMm: number | null; qtyMilli: number | null; amountPaise: number; details?: string | null }[] | null;
 }) {
@@ -104,10 +114,12 @@ export function QuoteBuilder({
   const [renameTo, setRenameTo] = useState('');
   const [newRoom, setNewRoom] = useState('');
   const [addRoom, setAddRoom] = useState('');
-  const [tab, setTab] = useState<'quote' | 'final' | 'pdf'>('quote');
+  const [tab, setTab] = useState<'quote' | 'plan' | 'final' | 'pdf'>('quote');
+  /* "No discount on modular" (owner, 19 Nov 2026): the % it had before the tick, to put back on untick. */
+  const discountBefore = useRef<string | null>(null);
   const [banner, setBanner] = useState<string>(() =>
     locked
-      ? `${quote.number} — ${STAGE_LABELS[quote.stage]}. A project is running on this quotation, so it is read-only. Make the Design Final from it to change what is built.`
+      ? `${quote.number} — ${STAGE_LABELS[quote.stage]}. A project is running on this quotation, so it is read-only. To change what is built, open the project and press Revise from the sales final (Design tab): that makes the Design Final you edit.`
       : quote.lines.length === 0
         ? ''
         : `Editing ${quote.number} — ${STAGE_LABELS[quote.stage]}. Saving overrides this quotation.`,
@@ -132,6 +144,9 @@ export function QuoteBuilder({
   useEffect(() => {
     if (server === saved.current) return;
     if (JSON.stringify(onScreen.current) !== saved.current) return; // unsaved work wins
+    /* The same lines as on screen, only keyed by id now (a save just landed):
+       keep the screen's, so no row is re-keyed and a box being typed in keeps its cursor. */
+    if (sameButKeys(JSON.parse(server) as EditableLine[], onScreen.current)) return;
     saved.current = server;
     const next = JSON.parse(server) as EditableLine[];
     setLines(next);
@@ -139,6 +154,8 @@ export function QuoteBuilder({
   }, [server]);
 
   useEffect(() => {
+    /* Generate PDF (StatusBar) waits for unsaved changes, so the revision it keeps is what is on screen (owner, 22 Nov 2026). */
+    document.body.dataset.quoteDirty = dirty ? '1' : '0';
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
@@ -196,6 +213,12 @@ export function QuoteBuilder({
         phases: live.phases,
       }),
     [priced, live],
+  );
+  /* A design quotation's stages as the PDF prints them and the project is
+     restaged on it (owner, 21 Nov 2026): the Design Final rule. */
+  const designStages = useMemo(
+    () => (doc?.schedule && doc.salesTotalPaise ? docStages(doc.schedule, totals, doc.salesTotalPaise).map((s) => ({ label: s.label, amountPaise: s.amountPaise })) : null),
+    [doc, totals],
   );
   /* Hauspire's "Original" for the Final tab: the quotation as it was
      opened, until "Snapshot current as Original" (22 Oct 2026). A Design
@@ -413,6 +436,7 @@ export function QuoteBuilder({
       ratePaise: l.ratePaise,
       agreedPaise: l.agreedPaise,
       note: l.note ?? null,
+      decor: l.decor === true,
     }));
     if (sentClient !== savedClient.current) {
       const carpet = Number(client.carpet);
@@ -432,42 +456,109 @@ export function QuoteBuilder({
       savedClient.current = sentClient;
     }
     const result = await saveLinesAction(quote.id, payload, termsIn);
-    if (result && 'ok' in result && !result.ok) {
+    if (!result.ok) {
       setError(result.error);
       return false;
     }
+    /* A new line now has its id: put it on the line on screen (by its key), so
+       the next save updates it rather than adding it again, even when it was
+       edited while this save was in flight (autosave, 21 Nov 2026). */
+    const idOf = new Map<string, string>();
+    lines.forEach((l, i) => {
+      const id = result.ids[i];
+      if (!l.id && id) idOf.set(l.key, id);
+    });
+    const withIds = (list: EditableLine[]) => list.map((l) => (!l.id && idOf.has(l.key) ? { ...l, id: idOf.get(l.key)! } : l));
+    if (idOf.size > 0) setLines(withIds);
     /* Saved from what was SENT: a figure typed while it was in flight is still unsaved. */
-    saved.current = sentLines;
+    saved.current = idOf.size > 0 ? JSON.stringify(withIds(JSON.parse(sentLines) as EditableLine[])) : sentLines;
     savedTerms.current = sentTerms;
     return true;
   }
 
+  /* One save at a time (owner, 13 Nov 2026: saving twice made an extra copy). `saving` only turns true on the next
+     render, so a quick double click got in twice; this ref is set at once and the second press is ignored. */
+  const inFlight = useRef(false);
+
+  /* Autosave (owner, 21 Nov 2026): a few seconds after the last change, the
+     quotation is saved as "Save" would (no copy is made, nothing is sent).
+     On unless turned off; the choice is remembered in this browser. A save
+     that fails is not retried until something changes. */
+  const [autosave, setAutosave] = useState(true);
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(AUTOSAVE_KEY) === 'off') setAutosave(false);
+    } catch {
+      /* no storage: stays on */
+    }
+  }, []);
+  function chooseAutosave(on: boolean) {
+    setAutosave(on);
+    try {
+      window.localStorage.setItem(AUTOSAVE_KEY, on ? 'on' : 'off');
+    } catch {
+      /* no storage: for this visit only */
+    }
+  }
+  const autoFailed = useRef<string | null>(null);
+  const onScreenNow = JSON.stringify([lines, terms, client]);
+  useEffect(() => {
+    if (!autosave || !dirty || locked || saving || !termsIn) return;
+    if (autoFailed.current === onScreenNow) return;
+    const timer = window.setTimeout(() => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      startSave(async () => {
+        try {
+          if (!(await persist())) autoFailed.current = onScreenNow;
+        } finally {
+          inFlight.current = false;
+        }
+      });
+    }, AUTOSAVE_MS);
+    return () => window.clearTimeout(timer);
+    // persist reads this render's lines, terms and client, which onScreenNow stands for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autosave, dirty, locked, saving, termsIn, onScreenNow]);
+
   function saveAs(stage: 'SALES' | 'DESIGN') {
+    if (inFlight.current) return;
+    inFlight.current = true;
     startSave(async () => {
-      const ok = await persist();
-      if (!ok) return;
-      if (stage === 'DESIGN' && quote.stage === 'SALES') {
-        setBanner(`Saved ✓ ${quote.number} · Sales Final. Making the Design Final from it…`);
-        const r = await copyQuoteAction(quote.id, 'design-final');
-        if (r && 'ok' in r && !r.ok) setBanner(`Saved ✓ ${quote.number} · Sales Final. ${r.error}`);
-        return;
+      try {
+        const ok = await persist();
+        if (!ok) return;
+        if (stage === 'DESIGN' && quote.stage === 'SALES') {
+          setBanner(`Saved ✓ ${quote.number} · Sales Final. Making the Design Final from it…`);
+          const r = await copyQuoteAction(quote.id, 'design-final');
+          if (r && 'ok' in r && !r.ok) setBanner(`Saved ✓ ${quote.number} · Sales Final. ${r.error}`);
+          return;
+        }
+        setBanner(`Saved ✓ ${quote.number} · ${STAGE_LABELS[quote.stage]} (overrides previous).`);
+      } finally {
+        inFlight.current = false;
       }
-      setBanner(`Saved ✓ ${quote.number} · ${STAGE_LABELS[quote.stage]} (overrides previous).`);
     });
   }
 
   function saveAndOpen(href: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     /* Opened now, inside the press, so a popup blocker lets it through; it
        goes to the page once the save has answered. */
     const w = window.open('about:blank', '_blank');
     startSave(async () => {
-      const ok = await persist();
-      if (ok) {
-        setBanner(`Saved ✓ ${quote.number} · ${STAGE_LABELS[quote.stage]}. The PDF opened in a new tab: choose “Save as PDF” in the print dialog.`);
-        if (w) w.location.href = href;
-        else window.location.href = href;
-      } else if (w) {
-        w.close();
+      try {
+        const ok = await persist();
+        if (ok) {
+          setBanner(`Saved ✓ ${quote.number} · ${STAGE_LABELS[quote.stage]}. The PDF opened in a new tab: choose “Save as PDF” in the print dialog.`);
+          if (w) w.location.href = href;
+          else window.location.href = href;
+        } else if (w) {
+          w.close();
+        }
+      } finally {
+        inFlight.current = false;
       }
     });
   }
@@ -481,7 +572,24 @@ export function QuoteBuilder({
       <aside className="hside" aria-label="Quotation details">
         <fieldset disabled={locked} className="hfs">
           <Sec first>Project</Sec>
-          <input className="fld hfld" placeholder="Client name" aria-label="Client name" maxLength={120} value={client.clientName} onChange={(e) => setClient({ ...client, clientName: e.target.value })} />
+          <div style={{ display: 'flex', gap: 6 }}>
+            {/* Mr / Mrs / Miss (owner, 14 Nov 2026): kept as the start of the client name on the quotation. */}
+            <select
+              className="fld hfld"
+              aria-label="Title"
+              value={titleOf(client.clientName)}
+              onChange={(e) => setClient({ ...client, clientName: e.target.value ? withTitle(e.target.value, client.clientName) : withoutTitle(client.clientName) })}
+              style={{ flex: '0 0 auto', width: 'auto' }}
+            >
+              <option value="">—</option>
+              {CLIENT_TITLES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <input className="fld hfld" placeholder="Client name" aria-label="Client name" maxLength={120} value={client.clientName} onChange={(e) => setClient({ ...client, clientName: e.target.value })} style={{ flex: '1 1 auto', minWidth: 0 }} />
+          </div>
           <div className="hgrid2">
             <input className="fld hfld" placeholder="Mobile" aria-label="Mobile" inputMode="tel" maxLength={20} value={client.clientPhone} onChange={(e) => setClient({ ...client, clientPhone: e.target.value })} />
             <input className="fld hfld" placeholder="Location" aria-label="Location" maxLength={80} value={client.locality} onChange={(e) => setClient({ ...client, locality: e.target.value })} />
@@ -592,6 +700,24 @@ export function QuoteBuilder({
           <ProposeForm mayAddProducts={mayAddProducts} busy={proposing} onPropose={propose} />
 
           <Sec>Discount</Sec>
+          <label className="hcheck">
+            <input
+              type="checkbox"
+              data-testid="no-modular-discount"
+              checked={pctToBps(terms.discountPct) === 0}
+              onChange={(e) => {
+                if (e.target.checked) {
+                  discountBefore.current = terms.discountPct;
+                  setTerms({ ...terms, discountPct: '0' });
+                } else {
+                  const back = discountBefore.current && pctToBps(discountBefore.current) ? discountBefore.current : String((studioDiscountBps || 0) / 100);
+                  setTerms({ ...terms, discountPct: back });
+                }
+              }}
+            />
+            No discount on modular
+          </label>
+          <p className="hhelp">Ticked: modular is quoted at full price (0%). Untick to put the discount back.</p>
           <DiscountPicker
             label={terms.onSpotLabel}
             amount={terms.onSpotRupees}
@@ -623,6 +749,13 @@ export function QuoteBuilder({
           {quote.number} · editing {STAGE_LABELS[quote.stage]}
         </p>
         <div className="hgrid2">
+          {quote.scopeForProjectId ? (
+            /* Additional scope (owner, 12 Nov 2026): one save; it is sent from the project. */
+            <button type="button" className="btn sec" disabled={locked || saving} onClick={() => saveAs('DESIGN')} style={{ gridColumn: '1 / -1' }}>
+              Save additional scope
+            </button>
+          ) : (
+          <>
           <button
             type="button"
             className="btn sec"
@@ -639,23 +772,39 @@ export function QuoteBuilder({
             onClick={() => saveAs('DESIGN')}
             title={
               quote.stage === 'DESIGN'
-                ? 'Save this design revision (a draft until you mark it as the design final)'
+                ? 'Save this design revision (a draft until you press Generate PDF, which makes it the design final)'
                 : 'Save, then start the design revision from this Sales Final (a copy; the Sales Final stays as sent)'
             }
           >
             {quote.stage === 'DESIGN' ? 'Save design draft' : 'Revise for design'}
           </button>
+          </>
+          )}
         </div>
-        <p className={`hsaved ${saving ? 'muted' : dirty ? 'warn-t' : 'good-t'}`} role="status">
-          {saving ? 'Saving…' : dirty ? 'Unsaved changes — figures on screen are live; the stored copy is not.' : 'Saved. Everything on screen is stored.'}
-        </p>
+        <div className="hstack" style={{ gap: 12, alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <p className={`hsaved ${saving ? 'muted' : dirty ? 'warn-t' : 'good-t'}`} role="status" style={{ flex: '1 1 auto' }}>
+            {saving
+              ? 'Saving…'
+              : dirty
+                ? autosave && !locked && termsIn && autoFailed.current !== onScreenNow
+                  ? 'Unsaved changes — saving in a moment.'
+                  : 'Unsaved changes — figures on screen are live; the stored copy is not.'
+                : 'Saved. Everything on screen is stored.'}
+          </p>
+          {locked ? null : (
+            <label className="hstack sm" style={{ gap: 6, alignItems: 'center', whiteSpace: 'nowrap' }} title="Save a few seconds after each change. Making the Design Final or sending still needs its own button.">
+              <input type="checkbox" checked={autosave} onChange={(e) => chooseAutosave(e.target.checked)} />
+              Autosave
+            </label>
+          )}
+        </div>
         {error ? (
           <p role="alert" className="qerr">
             {error}
           </p>
         ) : null}
         <p className="hhelp">
-          Two quotations per project — the <b>Sales Final</b>, and the design revision of it. Save the design revision as often as you like; it becomes the <b>Design Final</b> when you mark it, and each copy the client gets is kept (R1, R2…). It is always compared with the Sales Final.
+          Two quotations per project — the <b>Sales Final</b>, and the design revision of it. Save the design revision as often as you like; it becomes the <b>Design Final</b> when you press <b>Generate PDF</b> (the project’s payment stages then move to its total), and each copy the client gets is kept (R1, R2…). It is always compared with the Sales Final.
         </p>
 
         <details className="hmore">
@@ -677,6 +826,10 @@ export function QuoteBuilder({
             <Tab on={tab === 'quote'} onClick={() => setTab('quote')}>
               Quotation
             </Tab>
+            {/* The lead's floor plan while the quotation is made (owner, 19 Nov 2026). */}
+            <Tab on={tab === 'plan'} onClick={() => setTab('plan')}>
+              Floor plan
+            </Tab>
             <Tab on={tab === 'final'} onClick={() => setTab('final')}>
               Final (Original vs Revised)
             </Tab>
@@ -686,9 +839,7 @@ export function QuoteBuilder({
           </div>
           {lines.length > 0 ? (
             <div className="hpdf">
-              <button type="button" className="btn pri sm" disabled={saving} onClick={() => saveAndOpen(`/studio/quotations/${quote.id}/print`)} title="Saves this quotation, then opens the PDF">
-                ⬇ Save &amp; Quotation PDF
-              </button>
+              {/* "Save & Quotation PDF" removed (owner, 22 Nov 2026): Generate PDF at the top does it. */}
               <button
                 type="button"
                 className="btn sec sm"
@@ -703,7 +854,7 @@ export function QuoteBuilder({
         </div>
 
         {lines.length === 0 && tab === 'quote' ? (
-          <p className="muted hempty">Add products from the panel, or open a first quote via “Revise in Full Builder”.</p>
+          <p className="muted hempty">Add products from the panel, or build it from the floor plan on the Quotation builder tab.</p>
         ) : tab === 'quote' ? (
           <>
             <div className="hdochead">
@@ -741,6 +892,7 @@ export function QuoteBuilder({
                 mayAddProducts={mayAddProducts}
                 quoteId={quote.id}
                 readOnly={locked}
+                decorTag={quote.stage === 'DESIGN'}
               />
               <TotalsTable
                 totals={totals}
@@ -754,12 +906,21 @@ export function QuoteBuilder({
                 onDiscountPct={(v) => setTerms({ ...terms, discountPct: v })}
                 ownSchedule={(quote.phases?.length ?? 0) > 0}
                 readOnly={locked}
+                stages={designStages}
+                gstInside={gstInside}
+                quoteId={quote.id}
               />
+              <CustomerNotes quoteId={quote.id} initial={quote.customerNotes} readOnly={locked} />
             </fieldset>
+          </>
+        ) : tab === 'plan' ? (
+          <>
+            {/* The plan itself, its note, and Upload floor plan (owner, 14 Nov 2026); kept on the lead. */}
+            <QuotePlanUpload clientId={quote.clientId ?? null} leadName={quote.clientName} />
             {quote.planRooms.length > 0 ? (
-              <section className="card" aria-label="Their floor plan" style={{ marginTop: 16 }}>
+              <section className="card" aria-label="Rooms read from the plan" style={{ marginTop: 16 }}>
                 <div className="chead">
-                  <h2>Their floor plan</h2>
+                  <h2>Rooms read from the plan</h2>
                 </div>
                 <FloorPlanView rooms={quote.planRooms} />
               </section>
@@ -866,6 +1027,17 @@ function freshKey(): string {
   return `new-${counter}`;
 }
 
+/** Autosave waits this long after the last change, and remembers on/off in this browser under this key. */
+const AUTOSAVE_MS = 3000;
+const AUTOSAVE_KEY = 'oi.quote.autosave';
+
+/** The same lines, ignoring the on-screen keys (and an agreed figure written as null or absent). */
+function sameButKeys(a: readonly EditableLine[], b: readonly EditableLine[]): boolean {
+  const plain = (l: EditableLine) =>
+    JSON.stringify([l.id ?? null, l.room, l.product, l.code, l.unit, l.details ?? null, l.widthMm ?? null, l.heightMm ?? null, l.qtyMilli ?? null, l.ratePaise, l.agreedPaise ?? null, l.note ?? null, l.decor === true]);
+  return a.length === b.length && a.every((l, i) => plain(l) === plain(b[i]!));
+}
+
 function toEditable(line: QuoteRow['lines'][number]): EditableLine {
   return {
     key: line.id,
@@ -880,6 +1052,7 @@ function toEditable(line: QuoteRow['lines'][number]): EditableLine {
     qtyMilli: line.qtyMilli,
     ratePaise: line.ratePaise,
     note: line.note,
+    decor: line.decor,
     /* An agreed figure is recognised, not remembered: a stored amount that is
        not rate × quantity can only have been typed, and stays an override
        across a reload. */

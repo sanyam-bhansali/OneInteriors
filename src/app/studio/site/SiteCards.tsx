@@ -49,6 +49,7 @@ function clock(iso: string, lang: Lang) {
 function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; lang: Lang; online: boolean; queued: QueuedPost[] }) {
   const [nobody, setNobody] = useState(false);
   const [reason, setReason] = useState<NobodyReasonName | null>(null);
+  const [note, setNote] = useState('');
   const pending = queued.find((p) => p.status !== 'sent') ?? null;
   const posted = c.today !== null || queued.length > 0;
 
@@ -82,6 +83,7 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
       home: c.home,
       kind: 'NOBODY',
       reason,
+      note: reason === 'OTHER' ? note.trim() : null,
       postedAt: new Date().toISOString(),
       photos: [],
       voice: null,
@@ -93,12 +95,18 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
 
   return (
     <li className="st-card">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-        <span className="st-title">{c.home}</span>
-        <span className="st-line">
-          {c.stage ? t('card.line', { customer: c.customerFirst, stage: c.stage, day: c.day, of: c.of }) : t('card.lineNoStage', { customer: c.customerFirst, day: c.day, of: c.of })}
+      <Link href={`/studio/site/project/${c.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 3, color: 'inherit', textDecoration: 'none' }}>
+        <span className="st-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          {c.home}
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: 'var(--muted)', flexShrink: 0 }}>
+            <path d="m9 6 6 6-6 6" />
+          </svg>
         </span>
-      </div>
+        <span className="st-line">
+          {c.place ? `${c.place} · ` : ''}
+          {c.stage ? t('card.line', { stage: c.stage, day: c.day, of: c.of }) : t('card.lineNoStage', { day: c.day, of: c.of })}
+        </span>
+      </Link>
 
       <p role="status" className={`st-status ${status.tone}`} style={{ margin: 0 }}>
         <i aria-hidden="true" />
@@ -152,13 +160,21 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
               </button>
             ))}
           </div>
+          {reason === 'OTHER' ? (
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="st-label" style={{ fontSize: 14 }}>
+                {t('nobody.noteQ')}
+              </span>
+              <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 500))} rows={3} className="st-textarea" placeholder={t('nobody.notePh')} />
+            </label>
+          ) : null}
           {reason ? (
             <span className="st-hint">
               {countsAgainstStudio(reason) ? t('nobody.counts', { customer: c.customerFirst }) : t('nobody.free', { customer: c.customerFirst })}
             </span>
           ) : null}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8 }}>
-            <button type="button" disabled={!reason} onClick={() => void saveNobody()} className="st-big" style={{ minHeight: 52, fontSize: 15 }}>
+            <button type="button" disabled={!reason || (reason === 'OTHER' && !note.trim())} onClick={() => void saveNobody()} className="st-big" style={{ minHeight: 52, fontSize: 15 }}>
               {t('nobody.save')}
             </button>
             <button type="button" onClick={() => setNobody(false)} className="st-link">

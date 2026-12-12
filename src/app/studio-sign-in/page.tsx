@@ -10,10 +10,12 @@ import { THEME_SCRIPT } from '../studio/ui/theme-script';
 import { Splash } from '../studio/home/HomeBits';
 import { StudioSignInForm } from './StudioSignInForm';
 import { studioSignInMode } from '@/modules/auth/studio-password-rules';
+import { STUDIO_APP_METADATA } from '@/modules/studio/site-app';
 import '../studio/studio-ui.css';
 import './sign-in.css';
 
-export const metadata: Metadata = { title: 'Studio sign in', robots: { index: false, follow: false } };
+/* The supervisors start here on the phone: "Install app" adds the studio's Site app (studio/site-app.ts). */
+export const metadata: Metadata = { title: 'Studio sign in', robots: { index: false, follow: false }, ...STUDIO_APP_METADATA };
 export const dynamic = 'force-dynamic';
 
 /**

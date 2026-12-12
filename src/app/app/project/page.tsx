@@ -12,6 +12,7 @@ import { dayLabel, daysLate, pickDecision, shortDate } from '@/modules/app/proje
 import { formatINR, formatINRCompact } from '@/lib/money';
 import { projectFocus, type Block } from '@/modules/app/project-focus';
 import { DesignCard } from './DesignCard';
+import { AgreementRow } from './AgreementRow';
 import { PaymentEntries } from './PaymentEntries';
 import { LifecycleCard } from './LifecycleCard';
 import { ExtrasCard, SignoffsCard } from './ExtrasCard';
@@ -119,7 +120,6 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
     phase: project.lifecycle?.phase,
     designRunning: Boolean(design && !design.done),
     snags: project.snags.length,
-    paymentToConfirm: (project.payments?.waitingPaise ?? 0) > 0,
   });
   const inDesign = layout.focus === 'design';
 
@@ -140,6 +140,12 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
                 ? `Goes up as ${project.studio} finishes each design step${design?.designer ? ` with ${design.designer}` : ''}.`
                 : `Goes up as ${project.studio} ticks off each step, with a photo you can see in Site.`}
             </p>
+            {/* On hold (owner, 12 Nov 2026): since when and why, in plain words; never the team's note. */}
+            {project.hold ? (
+              <p className="oa-note" role="status" style={{ margin: 0, padding: '10px 12px', borderRadius: 10, background: 'var(--line)', color: 'var(--ink)' }} data-testid="hold-note">
+                <b>On hold since {holdDay(project.hold.since)}</b> · {project.hold.words}. The plan picks up from here when it restarts.
+              </p>
+            ) : null}
             {/* Days the design waited on them (owner, 27 Oct 2026); never the studio's own delays. */}
             {inDesign && design && design.clientDelayDays > 0 ? (
               <span className="oa-meta">
@@ -169,7 +175,8 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
             </div>
             <div>
               <span className="oa-meta">Handover</span>
-              <b>{handover ? shortDate(handover.targetOn) : '—'}</b>
+              {/* Given once design is complete (owner, 21 Nov 2026). */}
+              <b>{project.handoverKnown === false ? 'After design' : handover ? shortDate(handover.targetOn) : '—'}</b>
             </div>
           </div>
         );
@@ -198,7 +205,13 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
           </div>
         ) : null;
       case 'design':
-        return design ? <DesignCard design={design} studio={project.studio} owner={project.role === 'owner'} docs={project.documents} onChanged={reload} hideProgress={inDesign} /> : null;
+        return (
+          <>
+            {design ? <DesignCard design={design} studio={project.studio} owner={project.role === 'owner'} docs={project.documents} onChanged={reload} hideProgress={inDesign} /> : null}
+            {/* The client agreement, once the studio sends it at design closure (owner, 21 Nov 2026). */}
+            <AgreementRow projectId={project.id} />
+          </>
+        );
       case 'site':
         return (
           <div className="oa-list">
@@ -224,12 +237,22 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
               </span>
               <span aria-hidden>→</span>
             </Link>
+            {/* After the handover (owner, 20 Nov 2026; docs/studio-os/AFTERCARE.md). */}
+            {project.lifecycle?.phase === 'warranty' || project.lifecycle?.phase === 'closed' ? (
+              <Link href="/app/aftercare" className="oa-row" style={{ textDecoration: 'none' }}>
+                <span>
+                  <span className="oa-row-title">Warranty and service</span>
+                  <span className="oa-row-sub">Raise a warranty claim, or book a paid service visit</span>
+                </span>
+                <span aria-hidden>→</span>
+              </Link>
+            ) : null}
           </div>
         );
       case 'nextPayment':
         return <NextPayment money={money} phases={project.phases} studio={project.studio} />;
       case 'payments':
-        return money ? <Payments money={money} studio={project.studio} payments={project.payments} owner={project.role === 'owner'} onChanged={reload} /> : null;
+        return money ? <Payments money={money} studio={project.studio} payments={project.payments} /> : null;
       case 'changes':
         return project.changes.items.length ? <Changes changes={project.changes} contractPaise={money?.contractPaise ?? null} /> : null;
       case 'stages':
@@ -243,7 +266,7 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
                 <li key={s.key} className={`oa-tl ${s.state === 'done' ? 'done' : s.state === 'now' ? 'now' : 'next'}`}>
                   <h3 style={s.state === 'next' || s.state === 'later' ? { color: 'var(--ink-2)' } : undefined}>{s.state === 'now' ? `${s.label}, now` : s.label}</h3>
                   <p style={MONO}>
-                    {s.state === 'done' ? 'Done' : `Planned ${shortDate(s.targetOn)}`}
+                    {s.state === 'done' ? 'Done' : project.handoverKnown === false && s.key !== 'DESIGN' ? 'Planned once design is complete' : `Planned ${shortDate(s.targetOn)}`}
                     {s.state === 'now' ? (s.late ? ' · running late' : ' · on track') : ''}
                     {tracked?.[i] ? ` · ${tracked[i]!.progressPct}% done` : ''}
                   </p>
@@ -369,18 +392,12 @@ function Payments({
   money,
   studio,
   payments,
-  owner,
-  onChanged,
 }: {
   money: NonNullable<MyProject['money']>;
   studio: string;
-  /** The recorded payments (studio workspace Phase 5): what waits on the customer's yes. */
+  /** The payments the studio team marked received (studio workspace Phase 5). */
   payments: MyProject['payments'];
-  owner: boolean;
-  onChanged: () => void;
 }) {
-  // A stage the studio recorded money on that the customer has not confirmed yet.
-  const waitingOn = new Set((payments?.stages ?? []).filter((s) => s.waitingPaise > 0).map((s) => s.index));
   const R = 52;
   const C = 2 * Math.PI * R;
   const total = Math.max(1, money.contractPaise);
@@ -444,11 +461,7 @@ function Payments({
               <small>
                 {s.paidOn
                   ? `Paid ${shortDate(s.paidOn)}`
-                  : waitingOn.has(s.index)
-                    ? owner
-                      ? 'Recorded by the studio — please confirm'
-                      : 'Recorded by the studio — waiting for the owner to confirm'
-                    : s.dueOn
+                  : s.dueOn
                     ? `Due ${shortDate(s.dueOn)}`
                     : s.state === 'next'
                       ? /* Plain for a project brought in mid-way (owner, 1 Nov 2026): money paid before the app may not be recorded yet. */
@@ -463,7 +476,7 @@ function Payments({
           </li>
         ))}
       </ol>
-      {payments ? <PaymentEntries payments={payments} onChanged={onChanged} /> : null}
+      {payments ? <PaymentEntries payments={payments} /> : null}
       <p className="oa-note">
         You pay {studio} directly. We remind you two days before each payment is due, and keep every receipt in your Home locker.
       </p>
@@ -500,6 +513,9 @@ function Changes({ changes, contractPaise }: { changes: MyProject['changes']; co
     </section>
   );
 }
+
+/** "12 Nov" for a day. */
+const holdDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 export default function AppProject() {
   const mine = useMyProject();

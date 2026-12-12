@@ -34,9 +34,10 @@ import { dayToDb } from '@/modules/project/working-days';
 import { record } from '@/modules/studio-practice/events';
 import { stageSummary } from '@/modules/studio-practice/event-copy';
 import { readRevisionLines, readRevisionTotals, revisionLabel, sameLinesAs } from './revision-rules';
-import { readStages, refundDaysOf, scheduleAmounts, templateOrDefault } from './payment-template';
+import { projectStages, readStages, refundDaysOf, scheduleAmounts, templateOrDefault } from './payment-template';
 import { snapshotOf } from './revisions';
 import { queueConversions } from './conversions';
+import { categoryRefusal } from '@/modules/studio-quote/category-rules';
 import {
   bookedSummary,
   bookingRefusal,
@@ -55,11 +56,13 @@ export interface RecordBookingInput extends BookingInput {
 
 export type BookingResult = { ok: true; projectId: string; clientId: string | null; invitedBy: string[] } | { ok: false; error: string };
 
-const BOOKING_QUOTE = {
+export const BOOKING_QUOTE = {
   id: true,
   number: true,
   status: true,
   stage: true,
+  category: true,
+  scopeForProjectId: true,
   studioId: true,
   briefId: true,
   introductionId: true,
@@ -131,7 +134,7 @@ export async function bookingDraft(member: StudioMemberRef | null, quoteId: stri
 
 type BookingQuote = Prisma.StudioQuoteGetPayload<{ select: typeof BOOKING_QUOTE }>;
 
-async function factsFor(q: BookingQuote, amountPaise: number) {
+export async function factsFor(q: BookingQuote, amountPaise: number) {
   const schedule = readStages(q.salesFinalSchedule) ?? templateOrDefault(q.studio.paymentTemplate);
   const final = q.salesFinalRevision;
   const total = final ? fromDb(final.totalPaise) : 0;
@@ -145,6 +148,7 @@ async function factsFor(q: BookingQuote, amountPaise: number) {
     hasSalesFinal: final !== null,
     alreadyBooked: live !== null || Boolean(q.client?.bookedIntroductionId),
     changedSinceFinal: changed,
+    noCategory: categoryRefusal(q) !== null,
     fromOneInteriors: q.briefId !== null || q.introductionId !== null || q.client?.source === 'ONE_INTERIORS' || q.client?.introductionId != null,
     leadDeleted: q.client?.deletedAt != null,
     bookingStagePaise: amounts?.ok ? (amounts.stages[0]?.amountPaise ?? 0) : 0,
@@ -153,7 +157,7 @@ async function factsFor(q: BookingQuote, amountPaise: number) {
 }
 
 /** The first WON column, in the studio's order — where a booked lead goes. */
-async function firstWonStage(studioId: string): Promise<{ id: string; name: string } | null> {
+export async function firstWonStage(studioId: string): Promise<{ id: string; name: string } | null> {
   return prisma.studioStage.findFirst({ where: { studioId, kind: 'WON' }, orderBy: { sortOrder: 'asc' }, select: { id: true, name: true } });
 }
 
@@ -199,7 +203,7 @@ export async function recordBooking(input: RecordBookingInput, now = new Date())
     {
       action: 'booking.record',
       contractPaise: contract,
-      stages: amounts.stages.map((s) => ({ label: s.label, pct: null, amountPaise: s.amountPaise })),
+      stages: projectStages(amounts.stages),
       onCreated: async (tx, project) => {
         await lockProject(tx, project.id);
         const row = await tx.homeProjectPayment.create({

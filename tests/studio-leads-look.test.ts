@@ -148,7 +148,7 @@ describe('a card and a row read as AxLeads’ do', () => {
     expect(readColumns(['cf:wing', 'evil', 'created'], choices)).toEqual(['cf:wing', 'notes', 'created']);
     expect(columnValue(lead(), 'timeline', NOW)).toBe('Mar 2027');
     expect(columnValue(lead(), 'cf:wing', NOW)).toBe('B');
-    expect(columnValue(lead(), 'source', NOW)).toBe('Instagram');
+    expect(columnValue(lead(), 'source', NOW)).toBe('Meta (Instagram)');
     expect(columnValue(lead(), 'lastactive', NOW)).toBe('24 Sep');
     expect(relTime(new Date(NOW.getTime() - 3 * 3_600_000), NOW)).toBe('3h ago');
     expect(dayLabel(ist('2026-10-01', '00:30'))).toBe('1 Oct');
