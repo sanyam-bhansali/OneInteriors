@@ -12,6 +12,8 @@ import { extrasOnQuote } from '@/modules/project/change-orders';
 import { ExtrasAfterSignOff } from '../../../projects/[id]/ExtrasAfterSignOff';
 import { approvedElectrical, projectOfQuote } from '@/modules/project/electrical-bill';
 import { ElectricalBillDoc } from '../../doc/ElectricalBillDoc';
+import { currentMember } from '@/modules/studio/access';
+import { seesGstInside } from '@/modules/studio-quote/gst-inside';
 
 export const metadata: Metadata = {
   title: 'Quotation',
@@ -51,10 +53,12 @@ export const dynamic = 'force-dynamic';
  * selectable and sharp, from the button they already know; the print styles
  * hide the studio app's header so nothing but the paper prints.
  */
-export default async function PrintPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function PrintPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ gst?: string }> }) {
+  const [{ id }, { gst }] = await Promise.all([params, searchParams]);
   const quote = await getQuote(id);
   if (!quote) notFound();
+  /* The accounts copy (owner, 12 Dec 2026): ?gst=inside, honoured only for the one member who has the tick (gst-inside.ts). */
+  const gstInside = gst === 'inside' && seesGstInside(await currentMember());
 
   const [ctx, extras, projectId] = await Promise.all([quoteDocContext(quote), extrasOnQuote(quote.id).catch(() => []), projectOfQuote(quote.id).catch(() => null)]);
   /* The approved electrical bill joins the quotation in one PDF (owner, 22 Nov 2026). */
@@ -84,6 +88,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
         showMark={ctx.showMark}
         markText={ctx.markText}
         validDays={ctx.validDays}
+        gstInside={gstInside}
         extra={
           <>
             <ElectricalBillDoc bills={electrical} quotationPaise={totals.totalPaise} />
