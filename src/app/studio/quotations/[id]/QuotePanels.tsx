@@ -107,6 +107,7 @@ export function DocumentPreview({
         spec={doc?.spec ?? []}
         terms={doc?.terms ?? null}
         welcomeNote={quote.welcomeNote}
+        customerNotes={quote.customerNotes}
         showMark={showMark}
         markText={markText}
         validDays={doc?.validDays}

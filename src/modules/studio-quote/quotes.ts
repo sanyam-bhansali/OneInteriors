@@ -126,6 +126,8 @@ export interface QuoteRow {
   planRooms: PlanRoomSize[];
   welcomeNote: string | null;
   terms: string | null;
+  /** General notes for the customer, printed below the payment stages (owner, 12 Dec 2026). */
+  customerNotes: string | null;
   issuedOn: Date | null;
   updatedAt: Date;
   /** "hauspire:<row id>" when brought in from the Hauspire quotation app (22 Oct 2026), else null. */
@@ -298,6 +300,7 @@ async function loadQuote(id: string, studioId: string, scope: Prisma.StudioQuote
       planRooms,
       welcomeNote: row.welcomeNote,
       terms: row.terms,
+      customerNotes: row.customerNotes,
       issuedOn: row.issuedOn,
       updatedAt: row.updatedAt,
       importedFrom: row.importedFrom,
@@ -694,6 +697,40 @@ export async function saveQuoteTerms(quoteId: string, input: QuoteTermsInput): P
   }
 }
 
+/** The longest customer notes we keep: a page of the PDF, not a document. */
+export const CUSTOMER_NOTES_MAX = 3000;
+
+/** Customer notes as typed → what we keep: trimmed, runs of blank lines folded, capped; empty is null. */
+export function cleanCustomerNotes(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const text = v
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/[ \t]+/g, ' ').trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, CUSTOMER_NOTES_MAX);
+  return text || null;
+}
+
+/**
+ * General notes for the customer on this quotation (owner, 12 Dec 2026):
+ * printed below the payment stages, above the terms. Locked like the lines
+ * and terms once a project runs on the quotation.
+ */
+export async function saveQuoteNotes(quoteId: string, notes: unknown): Promise<ActionResult> {
+  const writable = await writableQuote(quoteId);
+  if (!writable.ok) return writable;
+  try {
+    await prisma.studioQuote.update({ where: { id: quoteId }, data: { customerNotes: cleanCustomerNotes(notes) } });
+    return { ok: true };
+  } catch (error) {
+    console.error('[studio-quote] saveQuoteNotes failed', error);
+    return { ok: false, error: 'That did not save.' };
+  }
+}
+
 export interface QuoteClientInput {
   clientName: string;
   clientPhone: string;
@@ -845,6 +882,7 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
         phases: (source.phases ?? undefined) as Prisma.InputJsonValue | undefined,
         welcomeNote: source.welcomeNote,
         terms: source.terms,
+        customerNotes: source.customerNotes,
         lines: {
           create: fromSnap
             ? fromSnap.lines.map((l) => ({
