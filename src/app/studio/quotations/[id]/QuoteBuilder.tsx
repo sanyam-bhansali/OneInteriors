@@ -19,6 +19,7 @@ import { DocumentPreview, type DocPreviewStatics } from './QuotePanels';
 import { pctToBps, rupeesToPaiseText, type TermsDraft } from './TermsPanel';
 import { QuoteTable } from './QuoteTable';
 import { TotalsTable } from './HTotals';
+import { CustomerNotes } from './CustomerNotes';
 import { AddLine, DiscountPicker, FinalCompare, ProposeForm, Sec } from './HPanels';
 import { FloorPlanView } from '@/components/floorplan/FloorPlanView';
 import { CLIENT_TITLES, titleOf, withTitle, withoutTitle } from '@/modules/studio-quote/client-title';
@@ -909,6 +910,7 @@ export function QuoteBuilder({
                 gstInside={gstInside}
                 quoteId={quote.id}
               />
+              <CustomerNotes quoteId={quote.id} initial={quote.customerNotes} readOnly={locked} />
             </fieldset>
           </>
         ) : tab === 'plan' ? (

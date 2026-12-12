@@ -12,6 +12,7 @@ import {
   applyConfiguration,
   clearQuoteLines,
   saveQuoteTerms,
+  saveQuoteNotes,
   saveQuoteClient,
   copyQuote,
   deleteQuote,
@@ -211,6 +212,16 @@ export async function saveLinesAction(
   refresh(quoteId);
   return { ok: true, ids: result.ids };
 });
+}
+
+/** General notes for the customer (owner, 12 Dec 2026): printed below the payment stages, above the terms. */
+export async function saveNotesAction(quoteId: string, notes: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  return guarded('saveNotesAction', { ok: false, error: SAVE_FAILED }, async () => {
+    const saved = await saveQuoteNotes(quoteId, notes);
+    if (!saved.ok) return saved;
+    refresh(quoteId);
+    return { ok: true };
+  });
 }
 
 export type BuildState =

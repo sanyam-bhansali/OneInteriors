@@ -88,6 +88,8 @@ export interface QuotationDocProps {
   itemRefs?: Record<string, ItemRef | null>;
   /** The accounts copy (owner, 12 Dec 2026; gst-inside.ts): the totals end on value + GST + round off. */
   gstInside?: boolean;
+  /** General notes for the customer (owner, 12 Dec 2026): below the payment stages, above the terms. */
+  customerNotes?: string | null;
 }
 
 /** "3,813.48": rupees with paise, for the accounts copy's GST split. */
@@ -305,7 +307,7 @@ export function QuotationDocument(props: QuotationDocProps) {
           </div>
         ))}
 
-        <DocSummary rooms={rooms} studio={studio} totals={totals} feeBps={props.feeBps} discountBps={props.discountBps} gstBps={props.gstBps} onSpotLabel={props.onSpotLabel} schedule={props.schedule} salesTotalPaise={props.salesTotalPaise ?? null} spec={props.spec} gstInside={props.gstInside ?? false} />
+        <DocSummary rooms={rooms} studio={studio} totals={totals} feeBps={props.feeBps} discountBps={props.discountBps} gstBps={props.gstBps} onSpotLabel={props.onSpotLabel} schedule={props.schedule} salesTotalPaise={props.salesTotalPaise ?? null} spec={props.spec} gstInside={props.gstInside ?? false} customerNotes={props.customerNotes ?? null} />
 
         {props.extra}
 
@@ -349,6 +351,7 @@ export function DocSummary({
   spec,
   compare = null,
   gstInside = false,
+  customerNotes = null,
 }: {
   rooms: DocRoom[];
   studio: DocStudio | null;
@@ -364,6 +367,8 @@ export function DocSummary({
   compare?: { initialLabel: string; initialPaise: number; finalLabel: string; finalPaise: number; initialPricePaise: number; finalPricePaise: number } | null;
   /** The accounts copy (gst-inside.ts): the total split with GST inside it. */
   gstInside?: boolean;
+  /** General notes for the customer, after the payment stages. */
+  customerNotes?: string | null;
 }) {
   const shares = roomShares(rooms);
   const palette = donutPalette(studio?.accentHex ?? null, shares.length);
@@ -493,6 +498,16 @@ export function DocSummary({
             </tbody>
           </table>
           <p className="qd-note">{STAGES_NOTE}</p>
+        </div>
+      ) : null}
+
+      {/* General notes for the customer (owner, 12 Dec 2026): below the payment stages, above the terms. */}
+      {customerNotes?.trim() ? (
+        <div className="qd-keep qd-section" data-testid="customer-notes">
+          <div className="qd-roomhdr">Notes</div>
+          <p className="qd-customer-notes" style={{ whiteSpace: 'pre-line', margin: '8px 0 0', fontSize: 12.5, lineHeight: 1.5 }}>
+            {customerNotes.trim()}
+          </p>
         </div>
       ) : null}
 

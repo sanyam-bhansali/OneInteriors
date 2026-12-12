@@ -3944,6 +3944,9 @@ model StudioQuote {
   /// Their words on this document, snapshotted for the same reason.
   welcomeNote String? @db.Text
   terms       String? @db.Text
+  /// General notes for the customer on this quotation (owner, 12 Dec 2026),
+  /// typed in the builder; printed below the payment stages, above the terms.
+  customerNotes String? @db.Text
 
   issuedOn DateTime?
 
