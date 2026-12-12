@@ -15,7 +15,7 @@ import 'server-only';
 import type { ChangeOrderStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { fromDb } from '@/lib/money';
-import { currentMember } from '@/modules/studio/access';
+import { currentMember, type StudioMemberRef } from '@/modules/studio/access';
 import { projectsVisibleTo } from '@/modules/studio/roles';
 import { siteLabel } from '@/modules/studio/team-rules';
 import { dueAtClosure, type ClosureDue, type DueExtra } from './closure-due';
@@ -176,8 +176,9 @@ export interface MoneyDueView {
 }
 
 /** Who owes how much, across the running projects (not cancelled, not closed out and fully paid). Null when this member may not see it. */
-export async function moneyDueList(): Promise<MoneyDueView | null> {
-  const member = await currentMember();
+/* `given`: the member already read (Ask, studio-ask/tools.ts), so the read needs no request cookies. */
+export async function moneyDueList(given?: StudioMemberRef): Promise<MoneyDueView | null> {
+  const member = given ?? (await currentMember());
   if (!member || !seesMoneyDue(member)) return null;
   const rows = await prisma.homeProject.findMany({
     where: { ...projectsVisibleTo(member, 'payments'), cancelledAt: null },

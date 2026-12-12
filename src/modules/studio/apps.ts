@@ -12,13 +12,13 @@
  */
 
 import { asSeenBy, can, isDirector, type MemberRole, type StudioRoleName } from './roles';
-import { CREWS_HOME, DESIGN_HOME, DOCUMENTS_HOME, LEAD_SETTINGS_PATHS, PAYMENTS_HOME, SERVICE_VISITS_PATH, SITE_HOME, STUDIO_HOME, TEAM_PATH, TODAY_HOME, mayOpen } from './surfaces';
+import { ASK_PATH, CREWS_HOME, DESIGN_HOME, DOCUMENTS_HOME, LEAD_SETTINGS_PATHS, PAYMENTS_HOME, SERVICE_VISITS_PATH, SITE_HOME, STUDIO_HOME, TEAM_PATH, TODAY_HOME, mayOpen } from './surfaces';
 
 export { STUDIO_HOME };
 
 export type AppKey =
   | 'today' | 'clients' | 'quotes' | 'projects' | 'documents' | 'site' | 'money'
-  | 'vendors' | 'calendar' | 'chats' | 'intros' | 'rates' | 'team';
+  | 'vendors' | 'calendar' | 'chats' | 'intros' | 'rates' | 'team' | 'ask';
 
 export type AppIconName =
   | 'home' | 'users' | 'file' | 'layers' | 'camera' | 'rupee'
@@ -166,6 +166,12 @@ export const APPS: readonly StudioApp[] = [
     owns: ['/studio/rates'],
   },
   {
+    /* Ask (owner, 12 Dec 2026): questions about the studio's numbers, answered by Claude. Owner only (surfaces.ts). */
+    key: 'ask', name: 'Ask', href: ASK_PATH, icon: 'chat', bg: 'var(--acc-soft)', fg: 'var(--acc-ink)',
+    tabs: [],
+    owns: [ASK_PATH],
+  },
+  {
     key: 'team', name: 'Team', href: TEAM_PATH, icon: 'gear', bg: 'var(--fill)', fg: 'var(--text2)',
     tabs: [T('Team', TEAM_PATH), T('Settings', '/studio/settings')],
     owns: ['/studio/settings'],
@@ -177,7 +183,7 @@ export const APPS: readonly StudioApp[] = [
  * project manager keeps the office they had). Shown in the `APPS` order.
  */
 const ROLE_APPS: Record<StudioRoleName, readonly AppKey[]> = {
-  OWNER: ['today', 'clients', 'quotes', 'projects', 'chats', 'documents', 'site', 'money', 'vendors', 'calendar', 'intros', 'rates', 'team'],
+  OWNER: ['today', 'clients', 'quotes', 'projects', 'chats', 'documents', 'site', 'money', 'vendors', 'calendar', 'intros', 'rates', 'ask', 'team'],
   /* Sales roles (owner, 22 Oct 2026): Team / Settings shows only when their sales role opens it (`mayOpen`). */
   SALES: ['clients', 'quotes', 'calendar', 'team'],
   /* The design meeting (24 Oct 2026): a designer reaches the design final from the project, not a Quotations tile. */

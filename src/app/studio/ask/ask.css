@@ -1,0 +1,61 @@
+/* Ask (owner, 12 Dec 2026): the chat. Uses the studio's colour tokens, so it follows light and dark. */
+.oi-studio .ask {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 860px;
+}
+.oi-studio .ask-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.oi-studio .ask-starters .btn {
+  text-align: left;
+  white-space: normal;
+  height: auto;
+  padding: 10px 14px;
+}
+.oi-studio .ask-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.oi-studio .ask-turn {
+  padding: 12px 14px;
+  border-radius: 12px;
+  line-height: 1.55;
+}
+.oi-studio .ask-turn.user {
+  align-self: flex-end;
+  max-width: 80%;
+  background: var(--acc-soft);
+  color: var(--acc-ink);
+}
+.oi-studio .ask-turn.assistant {
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text2);
+}
+.oi-studio .ask-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.oi-studio .ask-error {
+  color: var(--bad);
+  margin-top: 4px;
+}
+.oi-studio .ask-box {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  position: sticky;
+  bottom: 12px;
+}
+.oi-studio .ask-box textarea {
+  flex: 1;
+  resize: vertical;
+}
+.oi-studio .ask-new {
+  align-self: flex-start;
+}
