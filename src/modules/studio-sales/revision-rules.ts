@@ -29,6 +29,8 @@ export interface RevisionLine {
   amountPaise: number;
   /** The note for the client printed under the line (15 Oct 2026). Absent on revisions kept before notes existed. */
   note?: string | null;
+  /** A decor element, tagged by hand (owner, 12 Dec 2026). Absent (= no) on revisions kept before the tag existed. */
+  decor?: boolean;
 }
 
 /** The terms a revision was priced on. */
@@ -64,7 +66,7 @@ export function contentKey(lines: readonly RevisionLine[], terms: RevisionTerms)
   return JSON.stringify({
     /* The note prints on the client's PDF, so a changed note is a changed
        quotation; a line without one keys as before notes existed. */
-    l: lines.map((l) => [l.room, l.product, l.code, l.unit, l.details ?? '', l.widthMm, l.heightMm, l.qtyMilli, l.ratePaise, l.amountPaise, ...(l.note ? [l.note] : [])]),
+    l: lines.map((l) => [l.room, l.product, l.code, l.unit, l.details ?? '', l.widthMm, l.heightMm, l.qtyMilli, l.ratePaise, l.amountPaise, ...(l.note ? [l.note] : []), ...(l.decor ? ['decor'] : [])]),
     t: [terms.feeBps, terms.discountBps, terms.onSpotPaise, terms.onSpotLabel ?? '', terms.bookingAdvancePaise, terms.gstBps, terms.phases ?? null],
   });
 }
@@ -121,6 +123,7 @@ export function readRevisionLines(raw: unknown): RevisionLine[] {
       ratePaise: num(r.ratePaise) ?? 0,
       amountPaise: amount,
       ...(typeof r.note === 'string' && r.note.trim() ? { note: r.note } : {}),
+      ...(r.decor === true ? { decor: true } : {}),
     });
   }
   return out;

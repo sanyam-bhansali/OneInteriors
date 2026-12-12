@@ -4036,6 +4036,12 @@ model StudioQuoteLine {
   /// and the Final PDF like a margin comment. Client-facing.
   note String? @db.Text
 
+  /// A decor element (owner, 12 Dec 2026: "in design quotation I need a tag
+  /// of decor element like the added, removed ones and manually addable"):
+  /// ticked by hand in the builder, shown as a tag on the line in the builder,
+  /// the comparison and the PDFs. Carried into revisions and copies.
+  decor Boolean @default(false)
+
   sortOrder Int @default(0)
 
   @@index([quoteId, sortOrder])

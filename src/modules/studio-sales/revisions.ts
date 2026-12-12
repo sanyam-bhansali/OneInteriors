@@ -54,14 +54,14 @@ const QUOTE_FOR_REVISION = {
   studio: { select: { paymentPhases: true } },
   lines: {
     orderBy: { sortOrder: 'asc' as const },
-    select: { room: true, product: true, code: true, unit: true, details: true, widthMm: true, heightMm: true, qtyMilli: true, ratePaise: true, amountPaise: true, note: true },
+    select: { room: true, product: true, code: true, unit: true, details: true, widthMm: true, heightMm: true, qtyMilli: true, ratePaise: true, amountPaise: true, note: true, decor: true },
   },
 } satisfies Prisma.StudioQuoteSelect;
 
 type QuoteForRevisionFull = Prisma.StudioQuoteGetPayload<{ select: typeof QUOTE_FOR_REVISION }>;
 /** The note is optional: a caller selecting lines without it (the booking check) snapshots them without notes. */
 type QuoteForRevision = Omit<QuoteForRevisionFull, 'lines'> & {
-  lines: (Omit<QuoteForRevisionFull['lines'][number], 'note'> & { note?: string | null })[];
+  lines: (Omit<QuoteForRevisionFull['lines'][number], 'note' | 'decor'> & { note?: string | null; decor?: boolean })[];
 };
 
 /** The quotation as it stands, in the frozen shape. */
@@ -78,6 +78,7 @@ export function snapshotOf(q: QuoteForRevision): { lines: RevisionLine[]; terms:
     ratePaise: fromDb(l.ratePaise),
     amountPaise: fromDb(l.amountPaise),
     note: l.note ?? null,
+    ...(l.decor ? { decor: true } : {}),
   }));
   const phases = readPhases(q.phases) ?? readPhases(q.studio.paymentPhases);
   const terms: RevisionTerms = {
@@ -168,6 +169,7 @@ export async function restoreRevision(tx: Prisma.TransactionClient, input: { quo
         ratePaise: toDb(l.ratePaise),
         amountPaise: toDb(l.amountPaise),
         note: l.note ?? null,
+        decor: l.decor === true,
         sortOrder: i,
       })),
     });

@@ -47,6 +47,8 @@ export interface FinalRow {
   deltaPaise: number;
   /** The note for the client: the revised line's, else the original's. '' when none. */
   note: string;
+  /** A decor element (owner, 12 Dec 2026): as tagged on the revised line, else on the original. */
+  decor: boolean;
 }
 
 export interface FinalRoom {
@@ -126,6 +128,7 @@ function rowOf(n: number, was: FinalLineInput | null, now: FinalLineInput | null
     nowPaise,
     deltaPaise: nowPaise - wasPaise,
     note: clean(now?.note) || clean(was?.note),
+    decor: now ? now.decor === true : was?.decor === true,
   };
 }
 

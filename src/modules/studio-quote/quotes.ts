@@ -81,6 +81,8 @@ export interface QuoteLineRow {
   amountPaise: Paise;
   /** A note for the client, printed under the line's details (15 Oct 2026). */
   note: string | null;
+  /** A decor element, tagged by hand in the design quotation (owner, 12 Dec 2026). */
+  decor: boolean;
   sortOrder: number;
 }
 
@@ -312,6 +314,7 @@ async function loadQuote(id: string, studioId: string, scope: Prisma.StudioQuote
         ratePaise: fromDb(l.ratePaise),
         amountPaise: fromDb(l.amountPaise),
         note: l.note,
+        decor: l.decor,
         sortOrder: l.sortOrder,
       })),
     };
@@ -856,6 +859,7 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
                 ratePaise: toDb(l.ratePaise),
                 amountPaise: toDb(l.amountPaise),
                 note: l.note ?? null,
+                decor: l.decor === true,
                 sortOrder: l.sortOrder,
               }))
             : source.lines.map((l) => ({
@@ -870,6 +874,7 @@ export async function copyQuote(quoteId: string, copy: CopyKind): Promise<QuoteR
                 ratePaise: l.ratePaise,
                 amountPaise: l.amountPaise,
                 note: l.note,
+                decor: l.decor,
                 sortOrder: l.sortOrder,
               })),
         },
@@ -942,7 +947,7 @@ export async function asSalesFinal(q: QuoteRow): Promise<QuoteRow> {
   if (!snap) return q;
   return {
     ...q,
-    lines: snap.lines.map((l, i) => ({ ...l, id: `sf-${i}`, sortOrder: i, note: l.note ?? null })),
+    lines: snap.lines.map((l, i) => ({ ...l, id: `sf-${i}`, sortOrder: i, note: l.note ?? null, decor: l.decor === true })),
     feeBps: snap.terms.feeBps,
     discountBps: snap.terms.discountBps,
     onSpotPaise: snap.terms.onSpotPaise,
@@ -1277,6 +1282,8 @@ export interface SaveLineInput {
   agreedPaise?: Paise | null;
   /** A note for the client, printed under the line on the PDFs. Blank clears it. */
   note?: string | null;
+  /** A decor element (owner, 12 Dec 2026). */
+  decor?: boolean;
 }
 
 /** A line that survives the trip back from a browser. */
@@ -1317,6 +1324,7 @@ function cleanLine(raw: SaveLineInput): SaveLineInput | null {
     ratePaise: money(raw.ratePaise),
     agreedPaise: raw.agreedPaise == null ? null : money(raw.agreedPaise),
     note: cleanNote(raw.note),
+    decor: raw.decor === true,
   };
 }
 
@@ -1397,6 +1405,7 @@ export async function saveQuoteLines(
         ratePaise: toDb(line.ratePaise),
         amountPaise,
         note: line.note ?? null,
+        decor: line.decor === true,
         /* Position in the array IS the order. The builder lets lines be moved,
            and a sort key derived from anything else would fight it. */
         sortOrder: (index + 1) * 10,
