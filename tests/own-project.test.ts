@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { defaultGstPct, gstOn, GST_PCT_DEFAULT } from '@/modules/project/project-gst';
 import { executionDaysFor } from '@/modules/project/step-template';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CATEGORY_ERRORS } from '@/modules/studio-quote/category-rules';
@@ -348,6 +349,27 @@ describe('startOwnProject: the quotation', () => {
 });
 
 describe('startOwnProject: the plan, by the same code as signing', () => {
+  it('turns GST on by default: 18% on 30% of the value, on the stages after the design advance (owner, 5 Dec 2026)', async () => {
+    db.state.quote = ownQuote({ gstBps: 0 });
+    const r = await startOwnProject(member('OWNER'), input(), NOW);
+    expect(r).toMatchObject({ ok: true });
+    const value = quoteTotals(ownQuote({ gstBps: 0 }) as never).totalPaise;
+    const gst = gstOn(value, GST_PCT_DEFAULT);
+    expect(gst).toBeGreaterThan(0);
+    const created = ops('tx.homeProject.create')[0]!.args as { data: Record<string, unknown> & { paymentPhases: { amountPaise: number }[] } };
+    expect(created.data).toMatchObject({ contractPaise: BigInt(value + gst), gstPctOfValue: 30, gstPaise: BigInt(gst) });
+    expect(created.data.paymentPhases.reduce((a, s) => a + s.amountPaise, 0)).toBe(value + gst);
+  });
+
+  it('adds no project GST when the quotation already charges GST', async () => {
+    const r = await startOwnProject(member('OWNER'), input(), NOW);
+    expect(r).toMatchObject({ ok: true });
+    const created = ops('tx.homeProject.create')[0]!.args as { data: Record<string, unknown> };
+    expect(created.data).not.toHaveProperty('gstPctOfValue');
+    expect(defaultGstPct(1800)).toBeNull();
+    expect(defaultGstPct(0)).toBe(30);
+  });
+
   it('builds stages, checklists, payments summing to the contract, materials and the Locker in one transaction', async () => {
     const r = await startOwnProject(member('OWNER'), input(), NOW);
     expect(r).toMatchObject({ ok: true, projectId: 'hp1' });
@@ -383,9 +405,9 @@ describe('startOwnProject: the plan, by the same code as signing', () => {
     expect(types.every((t) => t.actorType === 'STUDIO')).toBe(true);
   });
 
-  it('puts the PM who started it on the project; an owner needs no row', async () => {
+  it('needs no team row for the PM or the owner who started it (both see every project, 8 Dec 2026)', async () => {
     await startOwnProject(member('PM'), input(), NOW);
-    expect(ops('tx.studioProjectMember.create')[0]!.args).toEqual({ data: { homeProjectId: 'hp1', memberId: 'm-pm' } });
+    expect(ops('tx.studioProjectMember.create')).toEqual([]);
     db.calls.length = 0;
     await startOwnProject(member('OWNER'), input(), NOW);
     expect(ops('tx.studioProjectMember.create')).toEqual([]);

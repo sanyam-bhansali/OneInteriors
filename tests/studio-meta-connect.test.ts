@@ -12,6 +12,8 @@ import {
   metaApp,
   readAdAccounts,
   readCampaigns,
+  readPageBusiness,
+  campaignsOnPage,
   readPages,
   readToken,
   seal,
@@ -55,6 +57,35 @@ describe('the login', () => {
     expect(u.searchParams.get('scope')).toContain('pages_manage_metadata');
     expect(u.searchParams.get('scope')).toContain('ads_read');
     expect(u.toString()).not.toContain('secret');
+  });
+  it('uses the Login for Business configuration instead of scope when one is set', () => {
+    const u = new URL(loginUrl({ appId: '123456789', redirectUri: 'https://studio.example/api/studio/meta/callback', state: 'st8', configId: '2497939097366329' }));
+    expect(u.searchParams.get('config_id')).toBe('2497939097366329');
+    expect(u.searchParams.get('response_type')).toBe('code');
+    expect(u.searchParams.get('scope')).toBeNull();
+    expect(u.searchParams.get('state')).toBe('st8');
+  });
+  it('reads the configuration id only when it is a number', () => {
+    expect(metaApp({ META_APP_ID: '123456789', META_APP_SECRET: 's', META_LOGIN_CONFIG_ID: '2497939097366329' })).toEqual({ appId: '123456789', appSecret: 's', configId: '2497939097366329' });
+    expect(metaApp({ META_APP_ID: '123456789', META_APP_SECRET: 's', META_LOGIN_CONFIG_ID: 'abc' })).toEqual({ appId: '123456789', appSecret: 's' });
+  });
+  it('keeps only the campaigns whose ad sets advertise the connected Page', () => {
+    const sets = {
+      data: [
+        { campaign_id: '111', promoted_object: { page_id: '1072583829261816' } },
+        { campaign_id: '222', promoted_object: { page_id: '999' } },
+        { campaign_id: 333, promoted_object: { page_id: 1072583829261816 } },
+        { campaign_id: '444' },
+        { campaign_id: 'x', promoted_object: { page_id: '1072583829261816' } },
+      ],
+    };
+    expect([...campaignsOnPage(sets, '1072583829261816')].sort()).toEqual(['111', '333']);
+    expect(campaignsOnPage(null, '1').size).toBe(0);
+  });
+  it('reads the business that owns a Page', () => {
+    expect(readPageBusiness({ id: '1', business: { id: '1413913856594503', name: 'h' } })).toBe('1413913856594503');
+    expect(readPageBusiness({ id: '1' })).toBeNull();
+    expect(readPageBusiness({ business: { id: 'abc' } })).toBeNull();
   });
   it('needs both the app id and its secret', () => {
     expect(metaApp({ META_APP_ID: '123456789' })).toBeNull();
@@ -142,11 +173,24 @@ describe('source guards', () => {
     expect(read('src/modules/studio-intake/meta-account.ts')).toMatch(/member\.viewOnly === true \|\| !can\(member, 'lead\.settings'\)/);
   });
   it('past leads land quietly', () => {
-    expect(read('src/modules/studio-intake/intake.ts')).toMatch(/landMetaLead\(door, eventId, lead, true\)/);
+    const src = read('src/modules/studio-intake/intake.ts');
+    expect(src).toMatch(/BACKFILL_DAYS \* 86_400, from, started, budgetMs, \(\) => true\)/);
+    expect(src).toMatch(/landMetaLead\(door, eventId, lead, quietFor\(lead\)\)/);
   });
   it('no token reaches the settings screen', () => {
     const conn = read('src/modules/studio-intake/connections.ts');
     expect(conn).not.toMatch(/metaTokenSealed: r\.metaTokenSealed/);
     expect(read('src/modules/studio-intake/meta-account.ts')).not.toMatch(/token: p\.token[^)]*}\)\);\s*return screen/);
+  });
+});
+
+describe('the pull (owner, 1 Dec 2026)', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  it('tells about a lead from today, quietly lands an older one', async () => {
+    const { pollQuiet } = await import('@/modules/studio-intake/meta-connect');
+    expect(pollQuiet('2026-12-01T09:30:00+0000', now)).toBe(false);
+    expect(pollQuiet('2026-11-29T09:30:00+0000', now)).toBe(true);
+    expect(pollQuiet(undefined, now)).toBe(true);
+    expect(pollQuiet('nonsense', now)).toBe(true);
   });
 });

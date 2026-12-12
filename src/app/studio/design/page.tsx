@@ -40,7 +40,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
     newProjectsForMe().catch(() => null),
   ]);
   /* By designer (owner, 1 Nov 2026): the owner, a PM and the design head narrow the board to one designer's projects. */
-  const choices = fullBoard?.scope === 'studio' ? designerChoices([...fullBoard.design, ...fullBoard.preExecution, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.closed]) : [];
+  const choices = fullBoard?.scope === 'studio' ? designerChoices([...fullBoard.design, ...fullBoard.preExecution, ...fullBoard.execution, ...fullBoard.snags, ...fullBoard.completed, ...fullBoard.cancelled]) : [];
   const picked = pickDesigner(designer, choices);
   const narrowed: LifecycleBoard | null = fullBoard && picked ? narrowBoard(fullBoard, picked) : fullBoard;
   /* Sort and filter (owner, 20 Nov 2026; studio/board-view.ts): the numbers above stay on every project, the cards follow the view. */
@@ -215,8 +215,8 @@ function Designer({ d, showLoad }: { d: DesignerRow; showLoad: boolean }) {
           {d.name} <span className={muted}>· {d.projects.length} project{d.projects.length === 1 ? '' : 's'} in design</span>
         </h2>
         {showLoad ? (
-          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title="Designer-days still needed (1 BHK 14, 2 BHK 20, 3 BHK 27, 4 BHK 32) against 25 working days a month">
-            About {d.load.loadDays} of {d.load.capacityDays} days ({d.load.pct}%){over ? ' · too much for one month' : ''}
+          <span className="text-[13px] font-medium" style={{ color: over ? 'var(--bad)' : 'var(--text2)' }} title={`Hours on the designer's open steps planned in the next 30 days, late ones included (${d.load.leftHours} h open in all), against ${d.load.capacityHours} working hours (8 a working day). Steps waiting on a payment count too; steps planned later or with no date do not.`}>
+            {d.load.loadHours} of {d.load.capacityHours} h in the next 30 days ({d.load.pct}%){over ? ' · too much' : ''}
           </span>
         ) : null}
       </div>
@@ -263,5 +263,5 @@ function Designer({ d, showLoad }: { d: DesignerRow; showLoad: boolean }) {
 /** The board with only the picked designer's projects (designer-filter.ts). */
 function narrowBoard(b: LifecycleBoard, picked: string): LifecycleBoard {
   const keep = <T extends { designerId: string | null }>(l: T[]) => l.filter((c) => byDesigner(c.designerId, picked));
-  return { ...b, design: keep(b.design), preExecution: keep(b.preExecution), execution: keep(b.execution), snags: keep(b.snags), closed: keep(b.closed), closures: keep(b.closures) };
+  return { ...b, design: keep(b.design), preExecution: keep(b.preExecution), execution: keep(b.execution), snags: keep(b.snags), completed: keep(b.completed), cancelled: keep(b.cancelled), closed: keep(b.closed), closures: keep(b.closures) };
 }

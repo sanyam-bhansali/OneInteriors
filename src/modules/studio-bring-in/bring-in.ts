@@ -58,6 +58,7 @@ import {
   checkPayments,
   doneSteps,
   isBringInPhase,
+  isEndState,
   shiftedStart,
   stepChoices,
   type BringInPhase,
@@ -68,6 +69,7 @@ import {
 type Tx = Prisma.TransactionClient;
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
+const isDayString = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 async function bringInMember(): Promise<{ ok: true; member: StudioMemberRef } | { ok: false; error: string }> {
   const member = await currentMember();
@@ -368,7 +370,25 @@ export async function planPreviewAs(member: StudioMemberRef, input: { quote: Quo
   };
 }
 
-export type QuoteChoice = { kind: 'import'; sourceId: string } | { kind: 'ours'; quoteId: string };
+/**
+ * `value`: no quotation, only the final agreed value (owner, 2 Dec 2026: every
+ * past project for the money records). Bringing it in writes a one-line
+ * quotation, "Final project value", so totals, payments and the warranty
+ * gate read it like any other. `ref` is the record it came from ("Project 12").
+ */
+export type QuoteChoice =
+  | { kind: 'import'; sourceId: string }
+  | { kind: 'ours'; quoteId: string }
+  /**
+   * `stages: 'studio'` (owner, 5 Dec 2026, running execution projects from the
+   * records): the studio's own payment stages instead of one 100% stage, so the
+   * client's next stage reads as on the signed quotation.
+   */
+  | { kind: 'value'; valuePaise: number; ref: string; quoteDate?: string; stages?: 'studio' };
+
+export const VALUE_LINE = 'Final project value';
+const VALUE_SCHEDULE: PaymentStage[] = [{ label: 'Project value', note: 'The agreed final value, as in the project records.', kind: 'PCT', pct: 100 }];
+export const RECORDS_PREFIX = 'records:';
 
 type Resolved =
   | {
@@ -382,6 +402,7 @@ type Resolved =
       config: string | null;
     }
   | { ok: true; kind: 'ours'; quoteId: string; contractPaise: number; schedule: PaymentStage[]; defaultDays: number; config: string | null }
+  | { ok: true; kind: 'value'; ref: string; quoteDate: string | null; contractPaise: number; schedule: PaymentStage[]; defaultDays: number; config: string | null }
   | { ok: false; error: string };
 
 async function studioDefaults(studioId: string) {
@@ -422,6 +443,17 @@ async function resolveQuote(studioId: string, choice: QuoteChoice): Promise<Reso
     const f = finalFacts(q);
     return { ok: true, kind: 'ours', quoteId: q.id, contractPaise: f.contractPaise, schedule: f.schedule, defaultDays: daysFor(studio.matchingProfile), config: q.config };
   }
+  if (choice?.kind === 'value') {
+    const v = Number(choice.valuePaise);
+    if (!Number.isInteger(v) || v <= 0) return { ok: false, error: 'The final project value, in rupees, more than nothing.' };
+    if (v > 100_00_00_000_00) return { ok: false, error: 'That value is too large. Check it.' };
+    const ref = str(choice.ref, 60);
+    if (!ref) return { ok: false, error: 'Say which record this project comes from.' };
+    const quoteDate = isDayString(choice.quoteDate) ? choice.quoteDate : null;
+    /* One stage, the whole value: the records have one total collected, not stage by stage, and a fixed booking stage can be more than a small cancelled booking. */
+    const schedule = choice.stages === 'studio' ? templateOrDefault(studio.paymentTemplate) : VALUE_SCHEDULE;
+    return { ok: true, kind: 'value', ref, quoteDate, contractPaise: v, schedule, defaultDays: daysFor(studio.matchingProfile), config: null };
+  }
   return { ok: false, error: 'Pick or import the quotation first.' };
 }
 
@@ -441,9 +473,15 @@ export interface BringInInput {
   payments: PaymentInput[];
   team: { designerId?: unknown; pmId?: unknown; supervisorId?: unknown };
   inviteNow: unknown;
+  /**
+   * A past project for the records (owner, 2 Dec 2026): the new lead may come
+   * without a mobile (no invite until one is added, "Add mobile and activate
+   * the app"), and a payment may come without its mode.
+   */
+  records?: boolean;
 }
 
-export type BringInResult = { ok: true; projectId: string; invitedBy: string[]; inviteLink: string } | { ok: false; error: string };
+export type BringInResult = { ok: true; projectId: string; invitedBy: string[]; inviteLink: string | null } | { ok: false; error: string };
 
 
 export async function bringIn(input: BringInInput, now = new Date()): Promise<BringInResult> {
@@ -471,12 +509,14 @@ export async function bringInAs(
 
   if (!isBringInPhase(input.phase)) return { ok: false, error: 'Say where the project is now: design, execution, snags or warranty.' };
   const phase: BringInPhase = input.phase;
+  const records = input.records === true;
+  if (isEndState(phase) && !records) return { ok: false, error: 'A closed or cancelled project is brought in only from the project records.' };
   const handoverOn = typeof input.handoverOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.handoverOn) ? input.handoverOn : today;
   if (handoverOn > today || handoverOn < '2020-01-01') return { ok: false, error: 'The handover day cannot be in the future.' };
 
   // The lead: theirs, or a new one checked like the lead form.
   let lead: { id: string; name: string; phone: string | null; society: string | null; locality: string | null; config: string | null; stageId: string } | null = null;
-  let newLead: { name: string; phone: string; email: string | null; society: string | null; locality: string | null; config: string | null } | null = null;
+  let newLead: { name: string; phone: string | null; email: string | null; society: string | null; locality: string | null; config: string | null } | null = null;
   if ('id' in input.lead) {
     const row = await prisma.studioClient.findFirst({ where: { id: String(input.lead.id).slice(0, 64), studioId, ...BRINGABLE }, select: { ...LEAD_SELECT, stageId: true } });
     if (!row) return { ok: false, error: 'That lead cannot be brought in: it is not yours, is One Interiors’, already has a project, or is in the bin.' };
@@ -485,13 +525,19 @@ export async function bringInAs(
     const name = str(input.lead.name, 80);
     const phone = typeof input.lead.phone === 'string' ? leadPhone(input.lead.phone) : null;
     if (name.length < 2) return { ok: false, error: 'The client’s name, please.' };
-    if (!phone || phone.length !== 10) return { ok: false, error: 'The client’s 10-digit mobile number, please.' };
-    const dup = await prisma.studioClient.findFirst({ where: { studioId, phone, isDemo: false }, select: { id: true } });
-    if (dup) return { ok: false, error: 'A lead with this mobile number is already on your board. Pick that lead instead.' };
-    newLead = { name, phone, email: str(input.lead.email, 120) || null, society: str(input.lead.society, 120) || null, locality: str(input.lead.locality, 80) || null, config: str(input.lead.config, 20) || null };
+    const typed = typeof input.lead.phone === 'string' && input.lead.phone.trim() !== '';
+    if (!(records && !typed) && (!phone || phone.length !== 10)) return { ok: false, error: 'The client’s 10-digit mobile number, please.' };
+    if (phone) {
+      const dup = await prisma.studioClient.findFirst({ where: { studioId, phone, isDemo: false }, select: { id: true } });
+      if (dup) return { ok: false, error: 'A lead with this mobile number is already on your board. Pick that lead instead.' };
+    }
+    newLead = { name, phone: phone || null, email: str(input.lead.email, 120) || null, society: str(input.lead.society, 120) || null, locality: str(input.lead.locality, 80) || null, config: str(input.lead.config, 20) || null };
   }
   const client = lead ?? newLead!;
-  const customer = checkCustomer({ name: client.name, phone: client.phone ?? '', email: newLead?.email ?? undefined });
+  const noPhone = records && !client.phone;
+  const customer: { ok: true; value: { name: string; phone: string | null; email: string | null } } | { ok: false; error: string } = noPhone
+    ? { ok: true, value: { name: client.name.trim().replace(/\s+/g, ' ').slice(0, 80), phone: null, email: null } }
+    : checkCustomer({ name: client.name, phone: client.phone ?? '', email: newLead?.email ?? undefined });
   if (!customer.ok) return customer;
 
   // The quotation and its stages.
@@ -504,7 +550,7 @@ export async function bringInAs(
   if (!amounts.ok) return amounts;
   const cleaned = cleanStages(resolved.schedule);
   if (!cleaned.ok) return cleaned;
-  const payments = checkPayments(input.payments ?? [], amounts.stages, today);
+  const payments = checkPayments(input.payments ?? [], amounts.stages, today, { modeOptional: records });
   if (!payments.ok) return payments;
   const totalDays = parseTotalDays(input.totalDays, resolved.defaultDays);
   if (totalDays === null) return { ok: false, error: 'Handover between 7 days and two years from the start, please.' };
@@ -525,7 +571,9 @@ export async function bringInAs(
   if (!team.ok) return team;
 
   // The customer's account, checked before the transaction like starting a project.
-  const existing = await prisma.user.findUnique({ where: { phone: customer.value.phone }, select: { id: true, role: true, deletedAt: true, name: true, email: true } });
+  const existing = customer.value.phone
+    ? await prisma.user.findUnique({ where: { phone: customer.value.phone }, select: { id: true, role: true, deletedAt: true, name: true, email: true } })
+    : null;
   const refused = accountRefusal(existing);
   if (refused) return { ok: false, error: refused };
   const emailTaken = customer.value.email ? (await prisma.user.findUnique({ where: { email: customer.value.email }, select: { id: true } })) !== null : false;
@@ -536,7 +584,7 @@ export async function bringInAs(
   if (!intake) return { ok: false, error: 'Your pipeline has no columns. Settings → Pipeline.' };
 
   const code = freshCode();
-  const sourceNumber = resolved.kind === 'import' ? resolved.mapped.number : null;
+  const sourceNumber = resolved.kind === 'import' ? resolved.mapped.number : resolved.kind === 'value' ? `${RECORDS_PREFIX}${resolved.ref}` : null;
   const line = broughtInLine(sourceNumber);
   const actor: ProjectActor = { type: 'STUDIO', id: member.userId };
   const handoverAt = dayToDb(handoverOn);
@@ -571,7 +619,9 @@ export async function bringInAs(
       const quoteId =
         resolved.kind === 'import'
           ? await importQuote(tx, { studioId, leadId, client, mapped: resolved.mapped, design: resolved.design, studio, now, byId: by?.id ?? null, by })
-          : resolved.quoteId;
+          : resolved.kind === 'value'
+            ? await valueQuote(tx, { studioId, leadId, client, ref: resolved.ref, quoteDate: resolved.quoteDate, valuePaise: resolved.contractPaise, studio, now, by })
+            : resolved.quoteId;
       if (resolved.kind === 'ours') {
         const own = await tx.studioQuote.findFirst({ where: { id: quoteId, studioId }, select: { clientId: true } });
         if (own?.clientId !== leadId) throw new Refused('That quotation is for another lead. Pick this client’s quotation.');
@@ -628,7 +678,7 @@ export async function bringInAs(
           }
 
           // 5. The phase, through the lifecycle's own moves.
-          if (phase !== 'DESIGN') {
+          if (phase !== 'DESIGN' && phase !== 'CANCELLED') {
             await db.homeProject.update({
               where: { id: project.id },
               data: { designClosedAt: now, ...(resolved.kind === 'import' && resolved.design ? { designFinalQuoteId: await designFinalId(db, studioId, quoteId) } : {}) },
@@ -640,6 +690,14 @@ export async function bringInAs(
             await applyPhaseEvent(db, project.id, { kind: 'closure.fixed' }, actor, handoverAt);
           }
           if (phase === 'WARRANTY') await applyPhaseEvent(db, project.id, { kind: 'handover.signed', openSnags: 0 }, actor, handoverAt);
+          if (isEndState(phase)) {
+            /*
+             * Closed without a warranty (owner, 2 Dec 2026). The lifecycle has no
+             * move into CLOSED (it reads a warranty past its end as closed), so the
+             * phase is written here, once, with how it ended; nothing moves it on.
+             */
+            await db.homeProject.update({ where: { id: project.id }, data: { phase: 'CLOSED', phaseAt: handoverAt, closedOutAt: handoverAt, outcome: phase } });
+          }
 
           // 6. Payments already received: 'earlier', counted as paid.
           await lockProject(db, project.id);
@@ -678,7 +736,7 @@ export async function bringInAs(
           });
           await record({ db, by, studioId, clientId: leadId, kind: 'BOOKED', summary: `${line}.${won && lead?.stageId !== won.id ? ` Moved to ${won.name}.` : ''}`, meta: { quoteId, projectId: project.id, introductionId: project.introductionId, bringIn: true, phase } });
           await db.auditLog.create({
-            data: { actorId: member.userId, action: 'project.brought_in', entityType: 'HomeProject', entityId: project.id, after: { quoteId, phase, source: sourceNumber ? 'hauspire' : 'builder', payments: payments.value.length } },
+            data: { actorId: member.userId, action: 'project.brought_in', entityType: 'HomeProject', entityId: project.id, after: { quoteId, phase, source: resolved.kind === 'value' ? 'records' : sourceNumber ? 'hauspire' : 'builder', payments: payments.value.length, noPhone } },
           });
         },
       });
@@ -690,7 +748,7 @@ export async function bringInAs(
       const sent = await sendOwnInvite({ projectId: out.projectId, code, phone: invite.phone, email: invite.email, name: invite.name, studio: studio.tradeName });
       invitedBy = sent.sentVia;
     }
-    return { ok: true, projectId: out.projectId, invitedBy, inviteLink: joinLink(code) };
+    return { ok: true, projectId: out.projectId, invitedBy, inviteLink: invite ? joinLink(code) : null };
   } catch (error) {
     if (error instanceof Refused) return { ok: false, error: error.reason };
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -796,6 +854,82 @@ async function importQuote(tx: Tx, c: ImportCtx): Promise<string> {
     await writeRevision(tx, c.studioId, df.id, c.by);
   }
   return sales.id;
+}
+
+/**
+ * The one-line quotation of a value-only project (owner, 2 Dec 2026): "Final
+ * project value", the agreed amount as the line's own amount, no fee, no
+ * discount, no GST split (the value already includes GST). Numbered from the
+ * record ("Project 12" → "PM-12"); one per record, so running it again finds it.
+ */
+async function valueQuote(
+  tx: Tx,
+  c: {
+    studioId: string;
+    leadId: string;
+    client: { name: string; phone: string | null; society: string | null; locality: string | null; config: string | null };
+    ref: string;
+    quoteDate: string | null;
+    valuePaise: number;
+    studio: NonNullable<Awaited<ReturnType<typeof studioDefaults>>>;
+    now: Date;
+    by: { id: string; name: string } | null;
+  },
+): Promise<string> {
+  const key = `${RECORDS_PREFIX}${c.ref}`;
+  const prior = await tx.studioQuote.findFirst({ where: { studioId: c.studioId, importedFrom: key }, select: { id: true, clientId: true } });
+  if (prior) {
+    if (prior.clientId && prior.clientId !== c.leadId) throw new Refused('This record was already brought in for another lead.');
+    return prior.id;
+  }
+  const digits = c.ref.match(/\d+/)?.[0];
+  const number = await freeNumber(tx, c.studioId, digits ? `PM-${digits.padStart(2, '0')}` : `PM-${c.ref.replace(/\s+/g, '-').slice(0, 20)}`);
+  const phases = readPhases(c.studio.paymentPhases);
+  const day = c.quoteDate ? dayToDb(c.quoteDate) : c.now;
+  const q = await tx.studioQuote.create({
+    data: {
+      studioId: c.studioId,
+      clientId: c.leadId,
+      clientName: c.client.name,
+      clientPhone: c.client.phone,
+      society: c.client.society,
+      locality: c.client.locality,
+      config: c.client.config,
+      number,
+      stage: 'SALES',
+      status: 'ISSUED',
+      issuedOn: day,
+      quoteDate: c.quoteDate ? day : null,
+      feeBps: 0,
+      discountBps: 0,
+      onSpotPaise: BigInt(0),
+      gstBps: 0,
+      bookingAdvancePaise: BigInt(0),
+      ...(phases ? { phases: phases as unknown as Prisma.InputJsonValue } : {}),
+      welcomeNote: c.studio.branding?.welcomeNote ?? null,
+      terms: c.studio.branding?.terms ?? null,
+      importedFrom: key,
+      importedAt: c.now,
+      lines: {
+        create: [
+          {
+            room: 'Whole home',
+            product: VALUE_LINE,
+            code: 'ONSITE',
+            unit: 'UNIT',
+            details: `The agreed final value from the project records (${c.ref}), GST included. No line-by-line quotation was brought in.`,
+            qtyMilli: 1000,
+            ratePaise: toDb(c.valuePaise),
+            amountPaise: toDb(c.valuePaise),
+            sortOrder: 0,
+          },
+        ],
+      },
+    },
+    select: { id: true, number: true },
+  });
+  await record({ db: tx, by: c.by, studioId: c.studioId, clientId: c.leadId, kind: 'QUOTED', summary: `Quotation ${q.number} made from the project records (${c.ref}): final value only`, meta: { quoteId: q.id, bringIn: true, records: true } });
+  return q.id;
 }
 
 async function designFinalId(tx: Tx, studioId: string, salesId: string): Promise<string | null> {

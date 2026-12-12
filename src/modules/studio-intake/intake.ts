@@ -45,11 +45,13 @@ import { prisma } from '@/lib/prisma';
 import { hasDatabase } from '@/lib/env';
 import { consume, bucketFor, type Limit } from '@/modules/rate-limit/store';
 import { landLead, leadSourceIdFor } from '@/modules/studio-practice/land';
+import { cleanValues } from '@/modules/studio-practice/field-values';
 import { fallbackExternalId, secretMatches, verifyMetaSignature } from './secrets';
-import { BACKFILL_DAYS, GRAPH, afterCursor, campaignAllowed, campaignKey, formLeadsUrl, readForms, readLeadPage, sealingKey, unseal } from './meta-connect';
+import { BACKFILL_DAYS, GRAPH, POLL_DAYS, afterCursor, campaignAllowed, campaignKey, formLeadsUrl, pollQuiet, readForms, readLeadPage, sealingKey, unseal } from './meta-connect';
 import {
   adColumns,
   attributionFor,
+  fieldsFromLead,
   graphError,
   graphLeadUrl,
   onSeenAgain,
@@ -237,6 +239,9 @@ async function landClaimed(door: Door, eventId: string, incoming: IncomingLead, 
     const where = attributionFor(door.kind, door.label, incoming);
     const leadSourceId = where.leadSourceName ? await leadSourceIdFor(door.studioId, where.leadSourceName) : null;
     const said = draft.notes ? `: “${draft.notes.slice(0, 300)}”` : '';
+    /* The studio's own fields, filled from the form (owner, 24 Nov 2026). */
+    const defs = await prisma.studioField.findMany({ where: { studioId: door.studioId }, orderBy: { sortOrder: 'asc' }, select: { key: true, label: true, type: true, options: true } });
+    const fields = cleanValues(defs, fieldsFromLead(defs, incoming, draft)).values;
     const landed = await landLead({
       studioId: door.studioId,
       lead: {
@@ -258,6 +263,7 @@ async function landClaimed(door: Door, eventId: string, incoming: IncomingLead, 
       againSummary: `Came in again through ${where.how}${said}`,
       connectionId: door.id,
       ads: adColumns(incoming.ads),
+      fields,
       quiet: opts.quiet === true,
     });
     if (landed.kind === 'no-stage') return fail('Your board has no columns to put the lead in.');
@@ -521,13 +527,34 @@ export async function backfillMeta(studioId: string, connectionId: string, from:
   const forms = readForms(formsGot.body);
 
   const started = Date.now();
-  const since = Math.floor(started / 1000) - BACKFILL_DAYS * 86_400;
+  const step = await pullForms(door, t.token, forms, Math.floor(started / 1000) - BACKFILL_DAYS * 86_400, from, started, budgetMs, () => true);
+  if (!step.ok || !step.done) return step;
+  await prisma.studioLeadConnection.update({ where: { id: door.id }, data: { metaBackfillAt: new Date() } });
+  return step;
+}
+
+/**
+ * The forms' leads since `sinceUnix`, each claimed on its leadgen id like a
+ * webhook lead (one already here is left alone) and landed; `quietFor` says
+ * which land without telling anyone. Shared by "Bring in past leads" and the
+ * pull (`pollMeta`).
+ */
+async function pullForms(
+  door: Door,
+  token: string,
+  forms: { id: string }[],
+  since: number,
+  from: BackfillCursor | null,
+  started: number,
+  budgetMs: number,
+  quietFor: (lead: Record<string, unknown>) => boolean,
+): Promise<BackfillStep> {
   const tally = emptyTally();
   let cur: BackfillCursor = from && from.form >= 0 ? from : { form: 0, after: null };
 
   while (cur.form < forms.length) {
     if (Date.now() - started > budgetMs) return { ok: true, done: false, next: cur, tally, forms: forms.length };
-    const page = await graphGet(formLeadsUrl(forms[cur.form]!.id, since, cur.after), t.token, 15_000);
+    const page = await graphGet(formLeadsUrl(forms[cur.form]!.id, since, cur.after), token, 15_000);
     if (!page.ok) return { ok: false, error: page.error };
     const ids = readLeadPage(page.body).map((l) => String(l.id));
     /* Looked up first, so a second run does not hit the unique index (and log an error) once per lead. */
@@ -544,14 +571,50 @@ export async function backfillMeta(studioId: string, connectionId: string, from:
         tally.seen += 1;
         continue;
       }
-      count(tally, (await landMetaLead(door, eventId, lead, true)).outcome);
+      count(tally, (await landMetaLead(door, eventId, lead, quietFor(lead))).outcome);
     }
     const after = afterCursor(page.body);
     cur = after ? { form: cur.form, after } : { form: cur.form + 1, after: null };
   }
-
-  await prisma.studioLeadConnection.update({ where: { id: door.id }, data: { metaBackfillAt: new Date() } });
   return { ok: true, done: true, next: null, tally, forms: forms.length };
+}
+
+/**
+ * The pull (owner, 1 Dec 2026: the Page's ads got leads after 24 Nov and
+ * none reached us): every connected, switched-on Page's forms are read for
+ * the last `POLL_DAYS`, and any lead the webhook did not bring is claimed and
+ * landed exactly as a webhook lead would be (campaign rule, duplicates,
+ * routing). Safe to run as often as wanted: a lead already here is skipped
+ * on its leadgen id. Run by /api/cron/meta-poll.
+ */
+export async function pollMeta(budgetMs: number): Promise<{ pages: number; tally: BackfillTally; errors: string[] }> {
+  const rows = await prisma.studioLeadConnection.findMany({ where: { kind: 'META_PAGE', enabled: true, metaPageId: { not: null } }, select: { id: true } });
+  const tally = emptyTally();
+  const errors: string[] = [];
+  const started = Date.now();
+  for (const r of rows) {
+    if (Date.now() - started > budgetMs) break;
+    const door = await doorById(r.id);
+    if (!door || !door.metaPageId) continue;
+    const t = pageTokenFor(door);
+    if ('error' in t) {
+      errors.push(`${door.id}: ${t.error}`);
+      continue;
+    }
+    const formsGot = await graphGet(`${GRAPH}/${door.metaPageId}/leadgen_forms?fields=id,name&limit=200`, t.token);
+    if (!formsGot.ok) {
+      errors.push(`${door.id}: ${formsGot.error}`);
+      continue;
+    }
+    const now = Date.now();
+    const step = await pullForms(door, t.token, readForms(formsGot.body), Math.floor(now / 1000) - POLL_DAYS * 86_400, null, started, budgetMs, (lead) => pollQuiet(lead.created_time, now));
+    if (!step.ok) {
+      errors.push(`${door.id}: ${step.error}`);
+      continue;
+    }
+    for (const k of Object.keys(tally) as (keyof BackfillTally)[]) tally[k] += step.tally[k];
+  }
+  return { pages: rows.length, tally, errors };
 }
 
 /**

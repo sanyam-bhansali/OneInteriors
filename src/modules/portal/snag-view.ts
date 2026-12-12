@@ -31,7 +31,7 @@ export interface CustomerSnagProgress {
   notFixedReason: string | null;
   closedAt: string | null;
   /** `you`: the customer confirmed (or agreed); `auto`: seven days passed after the fix. */
-  closedBy: 'you' | 'auto' | null;
+  closedBy: 'studio' | 'you' | 'auto' | null;
   /** While fixed and waiting: when it closes by itself if nobody answers (ISO). */
   autoClosesOn: string | null;
   /** Whole days from raising to the fix that closed it ("Fixed in 2 days"), once closed. */

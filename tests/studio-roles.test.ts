@@ -25,17 +25,17 @@ type Cell = 'Y' | 'A' | '-';
 const TABLE: Record<StudioAction, Record<StudioRoleName, Cell>> = {
   'team.manage': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'project.create': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
-  'plan.edit': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
-  'update.post': { OWNER: 'Y', PM: 'A', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
-  'checklist.tick': { OWNER: 'Y', PM: 'A', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
-  'decision.create': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
-  'snag.accept': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
-  'snag.fix': { OWNER: 'Y', PM: 'A', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'plan.edit': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'update.post': { OWNER: 'Y', PM: 'Y', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'checklist.tick': { OWNER: 'Y', PM: 'Y', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'decision.create': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'snag.accept': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'snag.fix': { OWNER: 'Y', PM: 'Y', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'payment.record': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: '-' },
-  'payment.read': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: 'A' },
-  'document.upload': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'payment.read': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: 'A' },
+  'document.upload': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
   'vendor.rates': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
-  'project.read': { OWNER: 'Y', PM: 'A', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'project.read': { OWNER: 'Y', PM: 'Y', SUPERVISOR: 'A', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
   // Phases 2–5: studio-wide settings, not project actions.
   'crew.manage': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'calendar.edit': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
@@ -56,27 +56,28 @@ const TABLE: Record<StudioAction, Record<StudioRoleName, Cell>> = {
   'booking.refund': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: '-' },
   'payments.template': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   // Studio OS Phase 2: design. For DESIGNER, 'A' means "a project they are the designer on".
-  'design.work': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
-  'design.assign': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'design.work': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'design.assign': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'site.assign': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'design.template': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'design.workload': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   // Studio OS Phase 3: site crews. The PM builds and measures but never sees or sets money.
   'crew.list': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: '-' },
   'crew.edit': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: '-' },
   'crew.settings': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
-  'workorder.read': { OWNER: 'Y', PM: 'A', SUPERVISOR: 'A', ACCOUNTS: 'Y', SALES: '-', DESIGNER: 'A' },
-  'workorder.build': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'workorder.read': { OWNER: 'Y', PM: 'Y', SUPERVISOR: 'A', ACCOUNTS: 'Y', SALES: '-', DESIGNER: 'A' },
+  'workorder.build': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'workorder.money': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: 'A' },
   'crew.pay': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: '-' },
   // The project lifecycle (owner, 13 Oct 2026): designers see money everywhere on the projects they design
   // (payment.read, workorder.read/money above, read only), tick execution steps (update.post, checklist.tick),
   // sign off the design and do the project closure. The PM still never sees crew money.
-  'design.close': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
-  'project.closure': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'design.close': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'project.closure': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
   // Change orders and client sign-off (owner, 15 Oct 2026): owner, PM and designer on the project create and send;
   // accounts records the payment (payment.record); sales nothing.
-  'extras.write': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
-  'signoff.request': { OWNER: 'Y', PM: 'A', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'extras.write': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
+  'signoff.request': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'A' },
   'project.bringIn': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: 'Y' },
   // Sales roles (owner, 22 Oct 2026): calling and bulk split out of lead.edit; analytics and lead settings named; the
   // sales team and building quotations are new. A SALES member without a sales role keeps Phase 1 (own leads).
@@ -162,10 +163,9 @@ describe('projectsVisibleTo', () => {
     expect(projectsVisibleTo(m('OWNER'))).toEqual({ introduction: { studioId: 's1' } });
   });
 
-  it('gives a PM or supervisor only the projects they are on', () => {
-    for (const role of ['PM', 'SUPERVISOR'] as const) {
-      expect(projectsVisibleTo(m(role))).toEqual({ introduction: { studioId: 's1' }, team: { some: { memberId: 'm1' } } });
-    }
+  it('gives a supervisor only the projects they are on, and a PM every project (owner, 8 Dec 2026)', () => {
+    expect(projectsVisibleTo(m('SUPERVISOR'))).toEqual({ introduction: { studioId: 's1' }, team: { some: { memberId: 'm1' } } });
+    expect(projectsVisibleTo(m('PM'))).toEqual({ introduction: { studioId: 's1' } });
   });
 
   it('gives accounts no projects to read, but every project for payments', () => {
@@ -173,9 +173,9 @@ describe('projectsVisibleTo', () => {
     expect(projectsVisibleTo(m('ACCOUNTS'), 'payments')).toEqual({ introduction: { studioId: 's1' } });
   });
 
-  it('gives a supervisor no payments list, and a PM only their own projects', () => {
+  it('gives a supervisor no payments list, and a PM every project', () => {
     expect(projectsVisibleTo(m('SUPERVISOR'), 'payments')).toEqual(NONE);
-    expect(projectsVisibleTo(m('PM'), 'payments')).toEqual({ introduction: { studioId: 's1' }, team: { some: { memberId: 'm1' } } });
+    expect(projectsVisibleTo(m('PM'), 'payments')).toEqual({ introduction: { studioId: 's1' } });
   });
 
   it('gives a suspended or invited member nothing', () => {

@@ -57,6 +57,7 @@ export function QuoteBuilder({
   logoUrl,
   planReader,
   mayAddProducts = false,
+  gstInside = false,
   locked = false,
   sentLabel = null,
   finalHref = null,
@@ -83,6 +84,8 @@ export function QuoteBuilder({
   logoUrl: string | null;
   planReader?: { canRead: boolean; leadHasPlan: boolean };
   mayAddProducts?: boolean;
+  /** The "GST inside the total" accounts tick (gst-inside.ts): one member only, a view that changes nothing. */
+  gstInside?: boolean;
   /** A project runs on it: lines and terms are shut (the server refuses too). */
   locked?: boolean;
   /** "R2", the revision the client last received; null before the first send. */
@@ -115,7 +118,7 @@ export function QuoteBuilder({
   const discountBefore = useRef<string | null>(null);
   const [banner, setBanner] = useState<string>(() =>
     locked
-      ? `${quote.number} — ${STAGE_LABELS[quote.stage]}. A project is running on this quotation, so it is read-only. Make the Design Final from it to change what is built.`
+      ? `${quote.number} — ${STAGE_LABELS[quote.stage]}. A project is running on this quotation, so it is read-only. To change what is built, open the project and press Revise from the sales final (Design tab): that makes the Design Final you edit.`
       : quote.lines.length === 0
         ? ''
         : `Editing ${quote.number} — ${STAGE_LABELS[quote.stage]}. Saving overrides this quotation.`,
@@ -432,6 +435,7 @@ export function QuoteBuilder({
       ratePaise: l.ratePaise,
       agreedPaise: l.agreedPaise,
       note: l.note ?? null,
+      decor: l.decor === true,
     }));
     if (sentClient !== savedClient.current) {
       const carpet = Number(client.carpet);
@@ -767,7 +771,7 @@ export function QuoteBuilder({
             onClick={() => saveAs('DESIGN')}
             title={
               quote.stage === 'DESIGN'
-                ? 'Save this design revision (a draft until you mark it as the design final)'
+                ? 'Save this design revision (a draft until you press Generate PDF, which makes it the design final)'
                 : 'Save, then start the design revision from this Sales Final (a copy; the Sales Final stays as sent)'
             }
           >
@@ -799,7 +803,7 @@ export function QuoteBuilder({
           </p>
         ) : null}
         <p className="hhelp">
-          Two quotations per project — the <b>Sales Final</b>, and the design revision of it. Save the design revision as often as you like; it becomes the <b>Design Final</b> when you mark it, and each copy the client gets is kept (R1, R2…). It is always compared with the Sales Final.
+          Two quotations per project — the <b>Sales Final</b>, and the design revision of it. Save the design revision as often as you like; it becomes the <b>Design Final</b> when you press <b>Generate PDF</b> (the project’s payment stages then move to its total), and each copy the client gets is kept (R1, R2…). It is always compared with the Sales Final.
         </p>
 
         <details className="hmore">
@@ -887,6 +891,7 @@ export function QuoteBuilder({
                 mayAddProducts={mayAddProducts}
                 quoteId={quote.id}
                 readOnly={locked}
+                decorTag={quote.stage === 'DESIGN'}
               />
               <TotalsTable
                 totals={totals}
@@ -901,6 +906,8 @@ export function QuoteBuilder({
                 ownSchedule={(quote.phases?.length ?? 0) > 0}
                 readOnly={locked}
                 stages={designStages}
+                gstInside={gstInside}
+                quoteId={quote.id}
               />
             </fieldset>
           </>
@@ -1025,7 +1032,7 @@ const AUTOSAVE_KEY = 'oi.quote.autosave';
 /** The same lines, ignoring the on-screen keys (and an agreed figure written as null or absent). */
 function sameButKeys(a: readonly EditableLine[], b: readonly EditableLine[]): boolean {
   const plain = (l: EditableLine) =>
-    JSON.stringify([l.id ?? null, l.room, l.product, l.code, l.unit, l.details ?? null, l.widthMm ?? null, l.heightMm ?? null, l.qtyMilli ?? null, l.ratePaise, l.agreedPaise ?? null, l.note ?? null]);
+    JSON.stringify([l.id ?? null, l.room, l.product, l.code, l.unit, l.details ?? null, l.widthMm ?? null, l.heightMm ?? null, l.qtyMilli ?? null, l.ratePaise, l.agreedPaise ?? null, l.note ?? null, l.decor === true]);
   return a.length === b.length && a.every((l, i) => plain(l) === plain(b[i]!));
 }
 
@@ -1043,6 +1050,7 @@ function toEditable(line: QuoteRow['lines'][number]): EditableLine {
     qtyMilli: line.qtyMilli,
     ratePaise: line.ratePaise,
     note: line.note,
+    decor: line.decor,
     /* An agreed figure is recognised, not remembered: a stored amount that is
        not rate × quantity can only have been typed, and stays an override
        across a reload. */

@@ -37,7 +37,7 @@ import { pathBelongsTo } from '@/modules/studio-sales/lead-rules';
 import { checkSalesNotes, sendRefusal, voiceExtOf } from './revision-rules';
 import { photoGate } from '@/modules/items/server';
 import { categoryRefusal } from '@/modules/studio-quote/category-rules';
-import { quoteReadOnly } from '@/modules/studio/roles';
+import { quoteReadOnly, refusalFor } from '@/modules/studio/roles';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -54,14 +54,14 @@ const QUOTE_FOR_REVISION = {
   studio: { select: { paymentPhases: true } },
   lines: {
     orderBy: { sortOrder: 'asc' as const },
-    select: { room: true, product: true, code: true, unit: true, details: true, widthMm: true, heightMm: true, qtyMilli: true, ratePaise: true, amountPaise: true, note: true },
+    select: { room: true, product: true, code: true, unit: true, details: true, widthMm: true, heightMm: true, qtyMilli: true, ratePaise: true, amountPaise: true, note: true, decor: true },
   },
 } satisfies Prisma.StudioQuoteSelect;
 
 type QuoteForRevisionFull = Prisma.StudioQuoteGetPayload<{ select: typeof QUOTE_FOR_REVISION }>;
 /** The note is optional: a caller selecting lines without it (the booking check) snapshots them without notes. */
 type QuoteForRevision = Omit<QuoteForRevisionFull, 'lines'> & {
-  lines: (Omit<QuoteForRevisionFull['lines'][number], 'note'> & { note?: string | null })[];
+  lines: (Omit<QuoteForRevisionFull['lines'][number], 'note' | 'decor'> & { note?: string | null; decor?: boolean })[];
 };
 
 /** The quotation as it stands, in the frozen shape. */
@@ -78,6 +78,7 @@ export function snapshotOf(q: QuoteForRevision): { lines: RevisionLine[]; terms:
     ratePaise: fromDb(l.ratePaise),
     amountPaise: fromDb(l.amountPaise),
     note: l.note ?? null,
+    ...(l.decor ? { decor: true } : {}),
   }));
   const phases = readPhases(q.phases) ?? readPhases(q.studio.paymentPhases);
   const terms: RevisionTerms = {
@@ -168,6 +169,7 @@ export async function restoreRevision(tx: Prisma.TransactionClient, input: { quo
         ratePaise: toDb(l.ratePaise),
         amountPaise: toDb(l.amountPaise),
         note: l.note ?? null,
+        decor: l.decor === true,
         sortOrder: i,
       })),
     });
@@ -334,7 +336,7 @@ export async function sendAgain(quoteId: string): Promise<{ ok: true; n: number;
   const scope = await myLeadScope();
   if (!scope) return { ok: false, error: 'Sign in as your studio first.' };
   /* Read only (a sales rep, a director) sends nothing (audit, 24 Nov 2026). */
-  if (quoteReadOnly(scope.member)) return { ok: false, error: 'You can read this quotation; sending it is for whoever builds quotations.' };
+  if (quoteReadOnly(scope.member)) return { ok: false, error: refusalFor(scope, 'You can read this quotation; sending it is for whoever builds quotations.') };
   const studioId = scope.studioId;
   const q = await prisma.studioQuote.findFirst({
     where: { ...scope.quotesWritable, id: quoteId, studioId },
@@ -361,8 +363,8 @@ export async function sendAgain(quoteId: string): Promise<{ ok: true; n: number;
 export interface RevisionPair {
   number: string;
   clientName: string;
-  a: { n: number; lines: RevisionLine[]; totals: RevisionTotals };
-  b: { n: number; lines: RevisionLine[]; totals: RevisionTotals };
+  a: { n: number; lines: RevisionLine[]; totals: RevisionTotals; discountBps: number };
+  b: { n: number; lines: RevisionLine[]; totals: RevisionTotals; discountBps: number };
 }
 
 /** Two revisions of one quotation, for the comparison page. */
@@ -375,7 +377,7 @@ export async function revisionPair(quoteId: string, a: number, b: number): Promi
     select: {
       number: true,
       clientName: true,
-      revisions: { where: { studioId, n: { in: [a, b] } }, select: { n: true, lines: true, totals: true } },
+      revisions: { where: { studioId, n: { in: [a, b] } }, select: { n: true, lines: true, totals: true, terms: true } },
     },
   });
   const ra = q?.revisions.find((r) => r.n === a);
@@ -384,8 +386,8 @@ export async function revisionPair(quoteId: string, a: number, b: number): Promi
   return {
     number: q.number,
     clientName: q.clientName,
-    a: { n: ra.n, lines: readRevisionLines(ra.lines), totals: readRevisionTotals(ra.totals) },
-    b: { n: rb.n, lines: readRevisionLines(rb.lines), totals: readRevisionTotals(rb.totals) },
+    a: { n: ra.n, lines: readRevisionLines(ra.lines), totals: readRevisionTotals(ra.totals), discountBps: readRevisionTerms(ra.terms).discountBps },
+    b: { n: rb.n, lines: readRevisionLines(rb.lines), totals: readRevisionTotals(rb.totals), discountBps: readRevisionTerms(rb.terms).discountBps },
   };
 }
 
@@ -411,7 +413,7 @@ export async function salesVoiceTicket(quoteId: string, type: unknown, bytes: un
     select: { clientId: true, client: { select: { assignedToId: true, poolTeamId: true } } },
   });
   if (!q?.clientId) return { ok: false, error: 'That quotation is not yours.' };
-  if (!mayOnLead(scope, 'quote.salesFinal', { assignedToId: q.client?.assignedToId ?? null, poolTeamId: q.client?.poolTeamId ?? null })) return { ok: false, error: 'Your role in the studio does not include that.' };
+  if (!mayOnLead(scope, 'quote.salesFinal', { assignedToId: q.client?.assignedToId ?? null, poolTeamId: q.client?.poolTeamId ?? null })) return { ok: false, error: refusalFor(scope, 'Your role in the studio does not include that.') };
   return leadUploadTicket(scope.studioId, q.clientId, ext);
 }
 
@@ -444,7 +446,7 @@ export async function markSalesFinal(
   });
   if (!q) return { ok: false, error: 'That quotation is not yours.' };
   if (!mayOnLead(scope, 'quote.salesFinal', { assignedToId: q.client?.assignedToId ?? null, poolTeamId: q.client?.poolTeamId ?? null })) {
-    return { ok: false, error: 'Your role in the studio does not include that. Ask your studio owner.' };
+    return { ok: false, error: refusalFor(scope, 'Your role in the studio does not include that. Ask your studio owner.') };
   }
   const revision = q.revisions[0] ?? null;
   const booked = (await prisma.homeProject.findFirst({ where: { signedQuoteId: q.id, cancelledAt: null }, select: { id: true } })) !== null;

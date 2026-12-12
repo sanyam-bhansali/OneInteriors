@@ -17,10 +17,10 @@ import { prisma } from '@/lib/prisma';
 import { fromDb, toDb } from '@/lib/money';
 import { clientById, type ClientRow } from '@/modules/studio-practice/clients';
 import { record } from '@/modules/studio-practice/events';
-import { normalisePhone } from '@/modules/studio-practice/csv';
+import { leadPhone } from '@/modules/studio-practice/capture-fields';
 import { SOURCE_LABELS, type ClientSourceName } from '@/modules/studio-practice/vocabulary';
 import { actingMember, leadInScope, mayOnLead, myLeadScope, type LeadScope } from '@/modules/studio/lead-scope';
-import { can, hasSalesRole } from '@/modules/studio/roles';
+import { can, hasSalesRole, refusalFor } from '@/modules/studio/roles';
 import { assignableTo, reachOf } from '@/modules/studio/sales-access';
 import { applyConfiguration, createQuote } from '@/modules/studio-quote/quotes';
 import { openQuoteRequest } from '@/modules/studio-quote/quote-request-store';
@@ -57,7 +57,7 @@ async function leadFor(clientId: string, action: 'lead.read' | 'lead.edit' | 'qu
   if (!scope) return { error: 'Sign in as your studio first.' };
   const lead = await leadInScope(scope, String(clientId ?? ''));
   if (!lead) return { error: NOT_YOURS };
-  if (!mayOnLead(scope, action, lead)) return { error: NOT_ROLE };
+  if (!mayOnLead(scope, action, lead)) return { error: refusalFor(scope, NOT_ROLE) };
   return { scope, lead };
 }
 
@@ -275,8 +275,8 @@ export async function editLeadDetails(input: EditLeadInput): Promise<EditResult>
   const name = text(input.name, 120);
   if (!name || name.length < 2) return { ok: false, error: 'Who is it? A name, please.' };
   const rawPhone = text(input.phone, 30);
-  const phone = rawPhone ? normalisePhone(rawPhone) : null;
-  if (rawPhone && !phone) return { ok: false, error: 'That phone number does not look right. Ten digits, please.' };
+  const phone = rawPhone ? leadPhone(rawPhone) : null;
+  if (rawPhone && !phone) return { ok: false, error: 'That phone number does not look right. Ten digits, or + and the country code for a number abroad.' };
   const email = text(input.email, 160)?.toLowerCase() ?? null;
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { ok: false, error: 'That email address does not look right.' };
   const budget = parseBudget(input.budget);
@@ -461,7 +461,7 @@ export async function removeLeadFile(fileId: string): Promise<LeadResult> {
     select: { id: true, name: true, storagePath: true, clientId: true, client: { select: { assignedToId: true } } },
   });
   if (!file) return { ok: false, error: 'That file is not on one of your leads.' };
-  if (!mayOnLead(scope, 'lead.edit', file.client)) return { ok: false, error: NOT_ROLE };
+  if (!mayOnLead(scope, 'lead.edit', file.client)) return { ok: false, error: refusalFor(scope, NOT_ROLE) };
   await removeLeadFiles([file.storagePath]);
   await prisma.studioClientFile.deleteMany({ where: { id: file.id, studioId } });
   await record({ studioId, clientId: file.clientId, kind: 'FILE', summary: `File removed: ${file.name}` });

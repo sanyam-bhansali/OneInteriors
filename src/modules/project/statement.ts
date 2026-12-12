@@ -81,6 +81,21 @@ export interface ProjectStatement {
   issuer: DocIssuer;
   /** The signed quotation's number and the Design Final's, when there is one. */
   quotes: { signed: string | null; designFinal: string | null };
+  /** The quotation the Final PDF prints in full: the Design Final, else the signed one (owner, 5 Dec 2026). */
+  quoteId: string | null;
+}
+
+/**
+ * The project's Design Final quotation (owner, 5 Dec 2026: "it should always
+ * take design final"): the one linked when the design was closed, else the
+ * newest Design Final made from the signed quotation while design is still on.
+ * Null only when no Design Final was ever made.
+ */
+export async function designFinalQuoteOf(studioId: string, p: { designFinalQuoteId: string | null; signedQuoteId: string | null }): Promise<string | null> {
+  if (p.designFinalQuoteId) return p.designFinalQuoteId;
+  if (!p.signedQuoteId) return null;
+  const df = await prisma.studioQuote.findFirst({ where: { studioId, basedOnId: p.signedQuoteId, stage: 'DESIGN' }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+  return df?.id ?? null;
 }
 
 const clientOf = (b: { contactName: string | null; user: { name: string | null } | null }) => b.contactName?.trim() || b.user?.name?.trim() || 'Client';
@@ -93,14 +108,15 @@ export async function projectStatement(projectId: string, now = new Date()): Pro
   if (!p) return null;
   const l = ledgerOf(p);
   if (!l) return null;
-  const quoteIds = [p.designFinalQuoteId, p.signedQuoteId, ...p.changeOrders.map((o) => o.scopeQuoteId)].filter((x): x is string => Boolean(x));
+  const designId = await designFinalQuoteOf(staff.studioId, p);
+  const quoteIds = [designId, p.signedQuoteId, ...p.changeOrders.map((o) => o.scopeQuoteId)].filter((x): x is string => Boolean(x));
   const quotes = quoteIds.length
     ? await prisma.studioQuote.findMany({ where: { id: { in: quoteIds }, studioId: staff.studioId }, select: { id: true, number: true } })
     : [];
   const number = new Map(quotes.map((q) => [q.id, q.number]));
   const statuses = new Map(rowStatuses(p.payments.map(toLedgerRow)).map((r) => [r.id, r.status]));
   const statement = buildStatement({
-    quoteNumber: (p.designFinalQuoteId && number.get(p.designFinalQuoteId)) || (p.signedQuoteId && number.get(p.signedQuoteId)) || null,
+    quoteNumber: (designId && number.get(designId)) || (p.signedQuoteId && number.get(p.signedQuoteId)) || null,
     ledger: l,
     orders: p.changeOrders.map((o) => ({
       id: o.id,
@@ -121,7 +137,8 @@ export async function projectStatement(projectId: string, now = new Date()): Pro
     on: new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10),
     statement,
     issuer: await issuerFor(staff.studioId),
-    quotes: { signed: (p.signedQuoteId && number.get(p.signedQuoteId)) || null, designFinal: (p.designFinalQuoteId && number.get(p.designFinalQuoteId)) || null },
+    quotes: { signed: (p.signedQuoteId && number.get(p.signedQuoteId)) || null, designFinal: (designId && number.get(designId)) || null },
+    quoteId: [designId, p.signedQuoteId].find((x): x is string => Boolean(x && number.has(x))) ?? null,
   };
 }
 
@@ -169,6 +186,7 @@ export async function moneyDueList(): Promise<MoneyDueView | null> {
     select: {
       id: true,
       closedOutAt: true,
+      outcome: true,
       paymentPhases: true,
       paidPhases: true,
       payments: { select: ROW_SELECT },
@@ -176,8 +194,9 @@ export async function moneyDueList(): Promise<MoneyDueView | null> {
       introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true, contactName: true, user: { select: { name: true } } } } } },
     },
   });
-  const projects = rows.map((p) => ({ id: p.id, label: siteLabel(p.introduction.brief), customer: clientOf(p.introduction.brief), ledger: ledgerOf(p), closed: p.closedOutAt !== null }));
+  const projects = rows.map((p) => ({ id: p.id, label: siteLabel(p.introduction.brief), customer: clientOf(p.introduction.brief), ledger: ledgerOf(p), closed: p.closedOutAt !== null, lost: p.outcome === 'CANCELLED' }));
   /* Running: a closed-out project stays on the list while it still owes money. */
-  const running = projects.filter((p) => !p.closed || (p.ledger?.balancePaise ?? 0) > 0);
+  /* Lost money is not chased (owner, 2 Dec 2026): a cancelled booking is off this list; the money book shows it. */
+  const running = projects.filter((p) => !p.lost && (!p.closed || (p.ledger?.balancePaise ?? 0) > 0));
   return { ...moneyDue(running), canOpen: member.role !== 'ACCOUNTS' };
 }

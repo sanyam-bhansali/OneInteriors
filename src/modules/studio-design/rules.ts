@@ -11,9 +11,9 @@
  */
 
 import { splitAcross } from '@/lib/money';
-import { daysBetween, EVERY_DAY, isDay, onWorkingDay, shiftWorkingDays, workingDaysBetween, type StudioCalendar } from '@/modules/project/working-days';
+import { addDays, daysBetween, DEFAULT_CALENDAR, EVERY_DAY, isDay, onWorkingDay, shiftWorkingDays, workingDaysBetween, type StudioCalendar } from '@/modules/project/working-days';
 import { planMove, type MovePlan as StageMovePlan, type RuleStage } from '@/modules/project/project-rules';
-import { DESIGN_GROUP, DESIGN_SHARE_BP, designerDaysFor, PRE_EXECUTION_GROUP, DESIGNER_MONTH_DAYS, scaledEffort, scaledGaps, type ApprovalKind, type DesignTemplateStep, type Responsible, type StepGroup } from './template';
+import { DESIGN_GROUP, DESIGN_SHARE_BP, DESIGNER_DAY_HOURS, HAUSPIRE_DESIGN, PRE_EXECUTION_GROUP, scaledEffort, scaledGaps, type ApprovalKind, type DesignTemplateStep, type Responsible, type StepGroup } from './template';
 
 // ── Building the steps ────────────────────────────────────────
 
@@ -744,19 +744,82 @@ export function checkMeasurements(rows: readonly MeasureInput[]): { ok: true; ro
 // ── A designer's load ─────────────────────────────────────────
 
 export interface LoadProject {
-  bhk: number | null;
-  /** Whole percent of the design stage done. */
-  designPct: number;
+  /** Minutes of the designer's own steps still open on this project (in scope, not ticked). */
+  leftMin: number;
+  /** Of those, the minutes on steps planned up to the last day of the load window, late ones included (`designerMinutesDue`). */
+  dueMin: number;
+}
+
+/** How far ahead the load looks: the next 30 days. */
+export const LOAD_WINDOW_DAYS = 30;
+
+/** The last day of the load window: today and the 29 days after it. */
+export const loadWindowEnd = (today: string): string => addDays(today, LOAD_WINDOW_DAYS - 1);
+
+/**
+ * A designer's load (owner, 5 Dec 2026: "only calculate the hrs for the task
+ * that are due or deadlined for that timeline"). The hours of the designer's
+ * open steps planned up to the last day of the next 30 days (already late
+ * ones included: they are still to do) are added up and set against the
+ * designer's working hours in those 30 days (studio calendar ×
+ * DESIGNER_DAY_HOURS). A step waiting on a payment still counts (owner,
+ * 5 Dec 2026: "even if the payment is pending it should calculate hrs");
+ * steps planned later or with no date do not. `leftHours` is still every open hour.
+ */
+export function designerLoad(
+  projects: readonly LoadProject[],
+  today: string,
+  cal: StudioCalendar = DEFAULT_CALENDAR,
+): { open: number; leftHours: number; loadHours: number; capacityHours: number; pct: number } {
+  const from = addDays(today, -1); // workingDaysBetween counts after `from`: today is included
+  const windowDays = Math.max(1, workingDaysBetween(from, loadWindowEnd(today), cal));
+  let left = 0;
+  let due = 0;
+  for (const p of projects) {
+    left += Math.max(0, p.leftMin);
+    due += Math.max(0, p.dueMin);
+  }
+  const capacityHours = windowDays * DESIGNER_DAY_HOURS;
+  return { open: projects.length, leftHours: Math.round(left / 60), loadHours: Math.round(due / 60), capacityHours, pct: Math.round((due * 100) / (capacityHours * 60)) };
+}
+
+type LoadStep = { responsible: string | null; effortMin: number | null; inScope: boolean; done: boolean };
+
+/** Older projects' steps carry no effort: the default process's designer hours for the flat size stand in. */
+const noEffort = (steps: readonly LoadStep[]) => steps.length > 0 && steps.every((s) => s.effortMin === null);
+const fallbackMin = (bhk: number | null, designPct: number) =>
+  Math.round(HAUSPIRE_DESIGN.filter((t) => t.responsible === 'DESIGNER').reduce((a, t) => a + scaledEffort(t.effortMin, bhk), 0) * (1 - Math.min(100, Math.max(0, designPct)) / 100));
+
+/**
+ * The designer's minutes still open on one project: the effort on each
+ * in-scope, unticked designer step. Older projects whose steps carry no
+ * effort read the default process's designer hours for the flat size,
+ * less the share of design already done.
+ */
+export function designerMinutesLeft(steps: readonly LoadStep[], bhk: number | null, designPct: number): number {
+  if (noEffort(steps)) return fallbackMin(bhk, designPct);
+  return steps.reduce((a, s) => a + (s.responsible === 'DESIGNER' && s.inScope && !s.done && s.effortMin ? Math.max(0, s.effortMin) : 0), 0);
 }
 
 /**
- * A rough load: the designer-days each open design project still needs
- * (its flat size's days × what is left of design), against a month of
- * working days. Rough on purpose — it says "Meera has too much", not when.
+ * The designer's open minutes on one project that fall due by `lastDay`: steps
+ * planned on or before it (late ones too, and those waiting on a payment). Older
+ * projects with no effort on their steps: the stand-in hours, shared equally
+ * over the open steps, for those dated by `lastDay`.
  */
-export function designerLoad(projects: readonly LoadProject[]): { open: number; loadDays: number; capacityDays: number; pct: number } {
-  const loadDays = Math.round(projects.reduce((a, p) => a + designerDaysFor(p.bhk) * (1 - Math.min(100, Math.max(0, p.designPct)) / 100), 0));
-  return { open: projects.length, loadDays, capacityDays: DESIGNER_MONTH_DAYS, pct: Math.round((loadDays * 100) / DESIGNER_MONTH_DAYS) };
+export function designerMinutesDue(
+  steps: readonly (LoadStep & { plannedOn: string | null })[],
+  bhk: number | null,
+  designPct: number,
+  lastDay: string,
+): number {
+  const dueBy = (s: { plannedOn: string | null }) => s.plannedOn !== null && s.plannedOn <= lastDay;
+  if (noEffort(steps)) {
+    const open = steps.filter((s) => s.inScope && !s.done);
+    if (open.length === 0) return 0;
+    return Math.round((fallbackMin(bhk, designPct) * open.filter(dueBy).length) / open.length);
+  }
+  return steps.reduce((a, s) => a + (s.responsible === 'DESIGNER' && s.inScope && !s.done && s.effortMin && dueBy(s) ? Math.max(0, s.effortMin) : 0), 0);
 }
 
 /** Open steps due in the next 7 days (today included) and those already late. A step waiting on a payment is neither. */

@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getQuote, totalsFor } from '@/modules/studio-quote/quotes';
 import { quoteDocContext } from '@/modules/studio-quote/document-data';
-import { docHead, quoteFileName } from '@/modules/studio-quote/document';
+import { docHead, quoteFileName, todayDmy } from '@/modules/studio-quote/document';
 import { roomsOfLines } from '@/modules/studio-quote/rooms';
 import { PrintButton } from './PrintButton';
 import { QuotationDocument } from '../../doc/QuotationDocument';
@@ -15,6 +15,8 @@ import { ElectricalBillDoc } from '../../doc/ElectricalBillDoc';
 import Link from 'next/link';
 import { quotingStudioId } from '@/modules/studio/lead-scope';
 import { claimPrint } from '@/modules/studio/plan-usage';
+import { currentMember } from '@/modules/studio/access';
+import { seesGstInside } from '@/modules/studio-quote/gst-inside';
 
 export const metadata: Metadata = {
   title: 'Quotation',
@@ -54,10 +56,12 @@ export const dynamic = 'force-dynamic';
  * selectable and sharp, from the button they already know; the print styles
  * hide the studio app's header so nothing but the paper prints.
  */
-export default async function PrintPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function PrintPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ gst?: string }> }) {
+  const [{ id }, { gst }] = await Promise.all([params, searchParams]);
   const quote = await getQuote(id);
   if (!quote) notFound();
+  /* The accounts copy (owner, 12 Dec 2026): ?gst=inside, honoured only for the one member who has the tick (gst-inside.ts). */
+  const gstInside = gst === 'inside' && seesGstInside(await currentMember());
 
   /* Free prints a set number of new quotations a month (owner, 24 Nov 2026;
      studio/plan-usage.ts). A quotation printed before always prints again. */
@@ -83,7 +87,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
 
   return (
     <>
-      <PrintButton filename={quoteFileName(quote.clientName, studioName, quote.number, quote.quoteDate)} />
+      <PrintButton filename={quoteFileName(quote.clientName, studioName, quote.number, todayDmy())} />
       <QuotationDocument
         studio={ctx.studio}
         brandPages={ctx.brandPages}
@@ -103,6 +107,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
         showMark={ctx.showMark}
         markText={ctx.markText}
         validDays={ctx.validDays}
+        gstInside={gstInside}
         extra={
           <>
             <ElectricalBillDoc bills={electrical} quotationPaise={totals.totalPaise} />

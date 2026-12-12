@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { shrinkImage } from '@/lib/shrink-image';
+import { wherePhoneIs } from '../../lib/photo';
 import { hearFixAction, markFixedAction, type Heard } from '../actions';
 import type { SnagWordKey } from '../words';
 
@@ -99,7 +100,6 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
   const [sent, setSent] = useState(snag.state === 'fixed' || snag.state === 'closed');
   const [error, setError] = useState<string | null>(null);
   const camera = useRef<HTMLInputElement>(null);
-  const gallery = useRef<HTMLInputElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
 
@@ -111,9 +111,12 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
     setPhoto((cur) => (cur && cur.preview === p.preview ? { ...cur, status: path ? 'saved' : 'failed', path } : cur));
   };
 
+  /* Owner, 10 Dec 2026: location is not required until the store apps are out. Saved with the fix when the phone gives it. */
+  const where = useRef<{ lat: number; lng: number } | null>(null);
   const onPhoto = async (f: File | undefined, fromGallery: boolean) => {
     if (!f) return;
     setError(null);
+    where.current = where.current ?? (await wherePhoneIs());
     const file = await shrinkImage(f);
     const p: Photo = { preview: URL.createObjectURL(file), file, fromGallery, status: 'saving', path: null };
     await savePhoto(p);
@@ -168,7 +171,7 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
         : voice.status === 'off'
           ? { path: voice.path, transcript: '', lang: null, customerText: '' }
           : null;
-    const r = await markFixedAction(snag.id, { photoPaths: [photo.path], fromGallery: photo.fromGallery, voice: v }).catch(() => null);
+    const r = await markFixedAction(snag.id, { photoPaths: [photo.path], fromGallery: photo.fromGallery, where: where.current, voice: v }).catch(() => null);
     setSending(false);
     if (!r) return setError(w.failed);
     if (!r.ok) return setError(r.error);
@@ -205,16 +208,6 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
         hidden
         onChange={(e) => {
           void onPhoto(e.target.files?.[0], false);
-          e.target.value = '';
-        }}
-      />
-      <input
-        ref={gallery}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={(e) => {
-          void onPhoto(e.target.files?.[0], true);
           e.target.value = '';
         }}
       />
@@ -317,11 +310,6 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
             </figure>
           </div>
 
-          {!photo && !sent && snag.canFix ? (
-            <button type="button" onClick={() => gallery.current?.click()} className="st-link" style={{ alignSelf: 'flex-start' }}>
-              {w.gallery}
-            </button>
-          ) : null}
           {photo && !sent ? (
             <button type="button" onClick={() => camera.current?.click()} className="st-link" style={{ alignSelf: 'flex-start' }}>
               {w.retake}

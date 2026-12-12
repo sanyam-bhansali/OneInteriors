@@ -50,6 +50,8 @@ import { mayRaiseSnag, windowDayLabel } from './snag-window';
 import { snagWindowFor } from './snag-window-store';
 import { asSpeechLang, listen } from '@/modules/speech';
 import { ownsPath } from './site-log-rules';
+import { CLEAR_PAYMENTS_FIRST, paymentGate } from '@/modules/aftercare/rules';
+import { CUSTOMER_PAYMENT_SELECT, CUSTOMER_QUOTE_CHANGE_SELECT, customerLedger } from '@/modules/portal/money-locker-view';
 import { readVoice, unstoredAllowed } from './site-log-storage';
 import { canWrite, eventsOrLegacy, legacySnagStatus, openSnagCount, snagStatus, type SnagEventKind, type SnagEventLike } from './snag-status';
 
@@ -327,9 +329,25 @@ export async function raiseSnagAsCustomer(
 ): Promise<SnagResult> {
   const project = await prisma.homeProject.findUnique({
     where: { id: projectId },
-    select: { phase: true, warrantyEndsOn: true, introduction: { select: { studioId: true, brief: { select: { userId: true } } } } },
+    select: {
+      phase: true,
+      warrantyEndsOn: true,
+      outcome: true,
+      paymentPhases: true,
+      payments: { select: CUSTOMER_PAYMENT_SELECT },
+      quoteChanges: { select: CUSTOMER_QUOTE_CHANGE_SELECT },
+      introduction: { select: { studioId: true, brief: { select: { userId: true } } } },
+    },
   });
   if (!project || project.introduction.brief.userId !== userId) return { ok: false, error: 'That project is not yours.' };
+  if (project.outcome === 'CANCELLED') return { ok: false, error: SNAG_ERRORS.warrantyOver };
+  /*
+   * The payment gate, as for warranty and service (owner, 3 Dec 2026: "when the
+   * client goes to add a snag and payment is pending, that is what it shows").
+   * The client still sees every snag the studio has listed; only raising waits.
+   */
+  const gate = paymentGate(customerLedger(project));
+  if (gate.pendingPaise !== null && !gate.cleared) return { ok: false, error: gate.message ?? CLEAR_PAYMENTS_FIRST };
   /* The project lifecycle (owner, 13 Oct 2026): after the handover sign-off a snag is a warranty snag; after the warranty, none. */
   const phase = isPhase(project.phase) ? effectivePhase(project.phase, project.warrantyEndsOn ? dayFromDb(project.warrantyEndsOn) : null, new Date()) : 'DESIGN';
   if (phase === 'CLOSED') return { ok: false, error: SNAG_ERRORS.warrantyOver };
@@ -411,6 +429,8 @@ export async function raiseSnagAsStudio(
   if (!staff.ok) return staff;
   const check = checkSnag(input);
   if (!check.ok) return check;
+  /* Owner, 5 Dec 2026: "snags added by anyone should be added with a photo". */
+  if (!photos.some((f) => f && f.size > 0)) return { ok: false, error: SNAG_ERRORS.needsPhoto };
   const stored = await storePhotos(projectId, photos);
   if (!stored.ok) return stored;
   const id = await prisma.$transaction((tx) =>
@@ -423,21 +443,29 @@ export type BulkResult = { ok: true; ids: string[] } | { ok: false; error: strin
 
 /**
  * The handover walk-through: the studio walks the flat with the customer and
- * adds everything at once — one line and a room each, no photos needed (the
- * customer is standing there). One transaction: all or none.
+ * adds everything at once — one line, a room and a photo each (owner, 5 Dec
+ * 2026: every snag has a photo). Photos are stored first; the snags go in
+ * one transaction: all or none.
  */
-export async function raiseHandoverSnags(projectId: string, items: { title: unknown; room?: unknown }[]): Promise<BulkResult> {
+export async function raiseHandoverSnags(projectId: string, items: { title: unknown; room?: unknown; photo?: File | null }[]): Promise<BulkResult> {
   const staff = await staffOn(projectId, 'snag.accept');
   if (!staff.ok) return staff;
-  const rows: { title: string; room: string | null }[] = [];
+  const lines: { title: string; room: string | null; photo: File }[] = [];
   for (const [i, item] of (Array.isArray(items) ? items : []).entries()) {
     if (!clean(item?.title, SNAG_LIMITS.title) && !clean(item?.room, SNAG_LIMITS.room)) continue; // an empty line
     const check = checkSnag({ title: item?.title, room: item?.room });
     if (!check.ok) return { ok: false, error: `Line ${i + 1}: ${check.error}` };
-    rows.push({ title: check.value.title, room: check.value.room });
+    if (!item?.photo || item.photo.size === 0) return { ok: false, error: `Line ${i + 1}: ${SNAG_ERRORS.needsPhoto}` };
+    lines.push({ title: check.value.title, room: check.value.room, photo: item.photo });
   }
-  if (rows.length === 0) return { ok: false, error: 'Add at least one snag.' };
-  if (rows.length > SNAG_FLOW_LIMITS.bulk) return { ok: false, error: `At most ${SNAG_FLOW_LIMITS.bulk} at a time.` };
+  if (lines.length === 0) return { ok: false, error: 'Add at least one snag.' };
+  if (lines.length > SNAG_FLOW_LIMITS.bulk) return { ok: false, error: `At most ${SNAG_FLOW_LIMITS.bulk} at a time.` };
+  const rows: { title: string; room: string | null; photoPaths: string[] }[] = [];
+  for (const [i, l] of lines.entries()) {
+    const stored = await storePhotos(projectId, [l.photo]);
+    if (!stored.ok) return { ok: false, error: `Line ${i + 1}: ${stored.error}` };
+    rows.push({ title: l.title, room: l.room, photoPaths: stored.paths });
+  }
   const ids = await prisma.$transaction(async (tx) => {
     const out: string[] = [];
     for (const r of rows) {
@@ -447,7 +475,7 @@ export async function raiseHandoverSnags(projectId: string, items: { title: unkn
           title: r.title,
           room: r.room,
           note: null,
-          photoPaths: [],
+          photoPaths: r.photoPaths,
           raisedById: staff.userId,
           byStudio: staff.actor.type === 'STUDIO',
           actor: staff.actor,
@@ -563,11 +591,13 @@ export interface FixInput {
   voice?: { path: string | null; transcript: string; lang: string | null; customerText: string } | null;
   /** A typed sentence, when they would rather type (never required). */
   text?: string | null;
+  /** Where the phone was when the after photo was taken (owner, 5 Dec 2026: live, geo-tagged photos only). Office-only. */
+  where?: { lat: number; lng: number } | null;
 }
 
 /**
- * Mark fixed: the after photo is required. The snag waits for the customer —
- * it does not close here.
+ * Mark fixed: the after photo is required, and the fix closes the snag (owner,
+ * 5 Dec 2026: no client approval). The customer is told.
  */
 export async function markSnagFixed(snagId: string, input: FixInput, now = new Date()): Promise<SnagResult> {
   const snag = await snagById(snagId);
@@ -598,6 +628,7 @@ export async function markSnagFixed(snagId: string, input: FixInput, now = new D
         transcriptLang: voice?.lang?.slice(0, 12) ?? null,
         customerText,
         customerLang: customerText ? langOf(staff.customerLocale) : null,
+        internalNote: input.where ? `After photo taken at ${input.where.lat.toFixed(5)}, ${input.where.lng.toFixed(5)}` : null,
       },
       legacy: { fixedAt: now, fixedNote: customerText, fixedPhotoPaths: stored.paths },
       payload: { photos: stored.paths.length, voice: Boolean(voice?.path), fromGallery: Boolean(input.fromGallery) },
@@ -643,6 +674,9 @@ export async function hearSnagFix(
 
 // ── The seven-day close (cron) ─────────────────────────────────
 
+/** Off since 5 Dec 2026 (the fix closes the snag). Kept to switch back on if client approval returns. */
+const AUTO_CLOSE_ON = false as boolean;
+
 /**
  * Close every fix nobody answered within seven days, and tell the customer.
  * Idempotent: the dedupe key on the project event means a second run (or two
@@ -650,6 +684,8 @@ export async function hearSnagFix(
  * FIXED — every fix sets it, and only a REOPENED unsets it.
  */
 export async function autoCloseSnags(now = new Date(), limit = 500): Promise<{ closed: number }> {
+  /* Since 5 Dec 2026 a fix closes the snag at once, so nothing waits seven days. */
+  if (!AUTO_CLOSE_ON) return { closed: 0 };
   const candidates = await prisma.homeSnag.findMany({
     where: { status: 'FIXED', fixedAt: { lte: new Date(now.getTime() - 7 * 86_400_000) } },
     select: {

@@ -61,6 +61,15 @@ export const NO_CAMPAIGN_NAME = 'Not from an ad (form on the Page)';
 /** How far back Meta keeps leads. */
 export const BACKFILL_DAYS = 90;
 
+/** How far back the pull (intake.ts `pollMeta`) reads: two days, so a missed run or two loses nothing. */
+export const POLL_DAYS = 2;
+
+/** The pull: a lead made more than a day ago (Meta's `created_time`) lands quietly; a newer one is told about like a webhook lead. */
+export function pollQuiet(createdTime: unknown, nowMs: number): boolean {
+  const at = typeof createdTime === 'string' ? Date.parse(createdTime.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')) : NaN;
+  return !Number.isFinite(at) || nowMs - at > 86_400_000;
+}
+
 // ── Sealing tokens ─────────────────────────────────────────────
 
 /**
@@ -100,18 +109,33 @@ export function unseal(sealed: string | null | undefined, key: Buffer | null): s
 // ── The login ──────────────────────────────────────────────────
 
 /** Meta's app, or null when One Interiors has not set it up. */
-export function metaApp(env: Record<string, string | undefined> = process.env as Record<string, string | undefined>): { appId: string; appSecret: string } | null {
+export function metaApp(env: Record<string, string | undefined> = process.env as Record<string, string | undefined>): { appId: string; appSecret: string; configId?: string } | null {
   const appId = env.META_APP_ID?.trim();
   const appSecret = env.META_APP_SECRET?.trim();
-  return appId && /^\d{5,32}$/.test(appId) && appSecret ? { appId, appSecret } : null;
+  if (!(appId && /^\d{5,32}$/.test(appId) && appSecret)) return null;
+  const configId = env.META_LOGIN_CONFIG_ID?.trim();
+  return configId && /^\d{5,32}$/.test(configId) ? { appId, appSecret, configId } : { appId, appSecret };
 }
 
-export function loginUrl({ appId, redirectUri, state }: { appId: string; redirectUri: string; state: string }): string {
+/**
+ * The Facebook login address. A Business-type Meta app (One Interiors' app
+ * is one, 24 Nov 2026) uses Facebook Login for Business: the permissions are
+ * set on a "configuration" in the Meta app (the same list as META_SCOPES)
+ * and the login names it with `config_id`, env `META_LOGIN_CONFIG_ID`;
+ * `scope` is not used then. Without a configuration id the classic
+ * `scope` login is used.
+ */
+export function loginUrl({ appId, redirectUri, state, configId }: { appId: string; redirectUri: string; state: string; configId?: string }): string {
   const u = new URL(DIALOG);
   u.searchParams.set('client_id', appId);
   u.searchParams.set('redirect_uri', redirectUri);
   u.searchParams.set('state', state);
   u.searchParams.set('response_type', 'code');
+  if (configId) {
+    u.searchParams.set('config_id', configId);
+    u.searchParams.set('override_default_response_type', 'true');
+    return u.toString();
+  }
   u.searchParams.set('scope', META_SCOPES.join(','));
   /* Asked again on a reconnect, so a permission refused last time can be given. */
   u.searchParams.set('auth_type', 'rerequest');
@@ -180,6 +204,32 @@ export function readAdAccounts(body: unknown): { id: string; name: string }[] {
   return listOf(body)
     .filter((a): a is Record<string, unknown> & { id: string } => typeof a.id === 'string' && /^act_\d{1,32}$/.test(a.id))
     .map((a) => ({ id: a.id, name: str(a.name, 120) ?? a.id }));
+}
+
+/** `GET /{page}?fields=business`: the business portfolio that owns the Page, or null. */
+export function readPageBusiness(body: unknown): string | null {
+  const b = body && typeof body === 'object' ? (body as { business?: unknown }).business : null;
+  const id = b && typeof b === 'object' ? (b as { id?: unknown }).id : null;
+  return isMetaId(id) ? id : null;
+}
+
+/**
+ * `GET /act_X/adsets?fields=campaign_id,promoted_object`: the campaigns with
+ * an ad set that advertises this Page. A lead ad's ad set names its Page in
+ * `promoted_object.page_id`; that is how the picker keeps out the campaigns
+ * of other Pages a login can also see (an agency login sees its other
+ * clients' ad accounts; owner, 24 Nov 2026).
+ */
+export function campaignsOnPage(body: unknown, pageId: string): Set<string> {
+  const out = new Set<string>();
+  for (const s of listOf(body)) {
+    const po = s.promoted_object;
+    const pid = po && typeof po === 'object' ? (po as { page_id?: unknown }).page_id : null;
+    const pidText = typeof pid === 'number' ? String(pid) : pid;
+    const cid = typeof s.campaign_id === 'number' ? String(s.campaign_id) : s.campaign_id;
+    if (pidText === pageId && isMetaId(cid)) out.add(cid);
+  }
+  return out;
 }
 
 /** `GET /{page}/leadgen_forms?fields=id,name,status`. */

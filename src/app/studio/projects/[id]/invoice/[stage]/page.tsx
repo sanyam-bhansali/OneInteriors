@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { stageInvoice } from '@/modules/project/invoice';
 import { nameWord } from '@/modules/studio-design/documents';
+import { istToday } from '@/modules/project/own-project';
 import { PrintStatement } from '../../statement/PrintStatement';
 import { InvoiceDoc } from './InvoiceDoc';
 
@@ -22,7 +23,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const index = /^\d{1,2}$/.test(stage) ? Number(stage) - 1 : -1;
   const inv = await stageInvoice(id, index);
   if (!inv) notFound();
-  const filename = `Invoice_${inv.number.replace(/\//g, '-')}_${nameWord(inv.client.name, 'Client')}`;
+  const filename = `Invoice_${inv.number.replace(/\//g, '-')}_${nameWord(inv.client.name, 'Client')}_${istToday()}`;
 
   return (
     <main className="mdoc-wrap px-4 py-6" style={{ background: '#ebe9ee' }}>

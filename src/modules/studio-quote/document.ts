@@ -103,6 +103,8 @@ export interface DocLineInput {
   amountPaise: number;
   /** The line's note for the client, printed under its details (15 Oct 2026). */
   note?: string | null;
+  /** A decor element, tagged by hand (owner, 12 Dec 2026). */
+  decor?: boolean;
 }
 
 export interface DocRow {
@@ -119,6 +121,8 @@ export interface DocRow {
   discountedPaise: number;
   /** The note for the client under the details; '' when none. */
   note: string;
+  /** A decor element: a "Decor" tag under the product (owner, 12 Dec 2026). */
+  decor: boolean;
 }
 
 export interface DocRoom {
@@ -163,6 +167,7 @@ export function docRooms(lines: readonly DocLineInput[], roomOrder: readonly str
         amountPaise: l.amountPaise,
         discountedPaise: discountedPaise(l.amountPaise, l.code, discountBps),
         note: l.note?.trim() ?? '',
+        decor: l.decor === true,
       }));
       return {
         room,
@@ -318,13 +323,20 @@ function dmy(d: Date): string {
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`;
 }
 
+/** Today in India as "08-12-2026": every saved PDF is named with the day it was made (owner, 8 Dec 2026). */
+export function todayDmy(now = new Date()): string {
+  const [y, m, d] = new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10).split('-');
+  return `${d}-${m}-${y}`;
+}
+
 /**
  * What the print dialog saves the PDF as: "{client} {studio} Quotation {no}
- * {date}", as Hauspire's `quoteFilename`, with the studio's own name.
+ * {date}", as Hauspire's `quoteFilename`, with the studio's own name. The
+ * pages pass today (`todayDmy()`), not the quotation's date (owner, 8 Dec 2026).
  */
 export function quoteFileName(client: string, studio: string, number: string, date: Date | string, final = false): string {
-  const d = new Date(date);
-  const when = Number.isNaN(d.getTime()) ? '' : dmy(d);
+  const d = typeof date === 'string' && /^\d{2}-\d{2}-\d{4}$/.test(date) ? null : new Date(date);
+  const when = d === null ? (date as string) : Number.isNaN(d.getTime()) ? '' : dmy(d);
   return [client.trim() || 'Client', studio.trim(), final ? 'Final Quotation' : 'Quotation', number.trim(), when]
     .filter(Boolean)
     .join(' ')

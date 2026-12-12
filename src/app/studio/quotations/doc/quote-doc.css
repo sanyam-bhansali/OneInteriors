@@ -136,6 +136,10 @@
 .qd-tag-added { background: var(--qd-green); color: #fff; }
 .qd-tag-removed { background: #8a8a8a; color: #fff; }
 .qd-tag-changed { background: #c98a1b; color: #fff; }
+/* Decor element (owner, 12 Dec 2026): tagged by hand; may sit beside New / Changed. */
+.qd-tag-decor { background: #7a4fa0; color: #fff; margin-left: 1mm; }
+.qd-tag + .qd-tag-decor, br + .qd-tag-decor { margin-left: 0; }
+.qd-tag-added + .qd-tag-decor, .qd-tag-removed + .qd-tag-decor, .qd-tag-changed + .qd-tag-decor { margin-left: 1mm; }
 .qd-detwas { display: block; margin-top: .8mm; color: var(--qd-mute); text-decoration: line-through; }
 .qd-changes { margin: 0 0 5mm; padding: 0 0 0 4.5mm; font-size: 9.5px; line-height: 1.55; }
 .qd-changes li { margin: 0 0 .6mm; }

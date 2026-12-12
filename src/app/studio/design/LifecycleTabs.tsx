@@ -8,24 +8,24 @@ import './lifecycle.css';
 
 /**
  * The project lifecycle board (owner, 13 Oct 2026; docs/studio-os/PROJECT-LIFECYCLE.md):
- * My Design, My Execution, My Snags. Each card: client, flat, current step,
+ * My Design, My Execution, My Snags, Completed (owner, 3 Dec 2026). Each card: client, flat, current step,
  * next step, what is blocking it (client or studio side) and late days.
  * My Execution opens with "You have N project closures remaining". Server
  * component; the tab is in the URL (?tab=).
  */
 
-export type LifeTab = 'design' | 'execution' | 'snags';
-export const LIFE_TABS: readonly LifeTab[] = ['design', 'execution', 'snags'];
+export type LifeTab = 'design' | 'execution' | 'snags' | 'completed';
+export const LIFE_TABS: readonly LifeTab[] = ['design', 'execution', 'snags', 'completed'];
 export const asLifeTab = (v: string | undefined): LifeTab => (LIFE_TABS.includes(v as LifeTab) ? (v as LifeTab) : 'design');
 
 export function LifecycleTabs({ board, tab, base, mine, keep = '' }: { board: LifecycleBoard; tab: LifeTab; base: string; mine: boolean; /** Kept on the tab links, "&designer=…" (owner, 1 Nov 2026). */ keep?: string }) {
   const label: Record<LifeTab, string> = mine
-    ? { design: 'My Design', execution: 'My Execution', snags: 'My Snags' }
-    : { design: 'Design', execution: 'Execution', snags: 'Snags' };
+    ? { design: 'My Design', execution: 'My Execution', snags: 'My Snags', completed: 'Completed' }
+    : { design: 'Design', execution: 'Execution', snags: 'Snags', completed: 'Completed' };
   /* Pre-execution sits in the Design tab, after the design projects (owner, 12 Nov 2026). */
-  const counts: Record<LifeTab, number> = { design: board.design.length + board.preExecution.length, execution: board.execution.length, snags: board.snags.length };
+  const counts: Record<LifeTab, number> = { design: board.design.length + board.preExecution.length, execution: board.execution.length, snags: board.snags.length, completed: board.completed.length };
   const pre = tab === 'design' ? board.preExecution : [];
-  const cards = board[tab];
+  const cards = tab === 'completed' ? [] : board[tab];
   return (
     <div className="oi-life">
       <nav role="tablist" aria-label="Projects by phase" className="ptabs">
@@ -74,7 +74,9 @@ export function LifecycleTabs({ board, tab, base, mine, keep = '' }: { board: Li
         </section>
       ) : null}
 
-      {cards.length === 0 && pre.length === 0 ? (
+      {tab === 'completed' ? (
+        <Completed board={board} showDesigner={!mine} />
+      ) : cards.length === 0 && pre.length === 0 ? (
         <div className="empty">
           <b>{tab === 'design' ? 'Nothing in design.' : tab === 'execution' ? 'Nothing on site.' : 'No snags to close.'}</b>
           <span className="muted">
@@ -108,8 +110,102 @@ export function LifecycleTabs({ board, tab, base, mine, keep = '' }: { board: Li
           ) : null}
         </>
       )}
-      {board.closed.length > 0 && tab === 'snags' ? <p className="muted sm m-0">{board.closed.length} project{board.closed.length === 1 ? '' : 's'} closed (warranty over).</p> : null}
     </div>
+  );
+}
+
+/** Completed (owner, 3 Dec 2026): in warranty, warranty over, not successful; cancelled bookings apart, below. */
+function Completed({ board, showDesigner }: { board: LifecycleBoard; showDesigner: boolean }) {
+  const { completed, cancelled } = board;
+  const inWarranty = completed.filter((c) => c.phase === 'WARRANTY').length;
+  if (completed.length === 0 && cancelled.length === 0) {
+    return (
+      <div className="empty">
+        <b>Nothing completed yet.</b>
+        <span className="muted">A project comes here once its snags are closed and the handover is signed off, and stays through its warranty.</span>
+      </div>
+    );
+  }
+  return (
+    <>
+      {completed.length > 0 ? (
+        <>
+          <p className="muted sm m-0" data-testid="completed-summary">
+            {completed.length} completed · {inWarranty} in warranty
+            {completed.length - inWarranty > 0 ? ` · ${completed.length - inWarranty} closed` : ''}
+          </p>
+          <div className="lgrid">
+            {completed.map((c) => (
+              <CompletedCard key={c.id} c={c} showDesigner={showDesigner} />
+            ))}
+          </div>
+        </>
+      ) : null}
+      {cancelled.length > 0 ? (
+        <section aria-label="Cancelled after booking" data-testid="cancelled" className="flex flex-col gap-2">
+          <h2 className="m-0 mt-2 border-t border-[var(--line)] pt-3 text-[14px] font-semibold">
+            Cancelled after booking <span className="mono muted">{cancelled.length}</span>
+          </h2>
+          <div className="lgrid">
+            {cancelled.map((c) => (
+              <CompletedCard key={c.id} c={c} showDesigner={showDesigner} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+const ENDED: Record<string, string> = { NOT_SUCCESSFUL: 'Completed, not successful', CANCELLED: 'Cancelled' };
+
+function CompletedCard({ c, showDesigner }: { c: BoardCard; showDesigner: boolean }) {
+  const label = c.phase === 'WARRANTY' ? 'In warranty' : c.outcome ? ENDED[c.outcome] : 'Warranty over';
+  const tone = c.phase === 'WARRANTY' ? 'good' : c.outcome === 'CANCELLED' ? 'bad' : c.outcome ? 'warn' : '';
+  return (
+    <Link href={`/studio/projects/${c.id}${c.snags.length ? '?tab=snags' : ''}`} className="card lcard" data-testid="completed-card" data-phase={c.phase}>
+      <div className="lhead">
+        <span className="min-w-0">
+          <b>{c.client}</b>
+          <span className="muted sm">
+            {c.category ? `${c.category} · ` : ''}
+            {c.flat}
+            {showDesigner && c.designer ? ` · ${c.designer}` : ''}
+          </span>
+        </span>
+        <span className="flex flex-col items-end gap-1">
+          <span className={`chip ${tone}`}>{label}</span>
+          {c.snags.length ? (
+            <span className="chip warn">
+              {c.snags.length} warranty snag{c.snags.length === 1 ? '' : 's'} open
+            </span>
+          ) : null}
+        </span>
+      </div>
+      <dl className="lrows">
+        {c.provisionalOn && c.outcome !== 'CANCELLED' ? (
+          <>
+            <dt>Handed over</dt>
+            <dd className="mono">{dayWords(c.provisionalOn)}</dd>
+          </>
+        ) : null}
+        {c.warrantyEndsOn && !c.outcome ? (
+          <>
+            <dt>Warranty</dt>
+            <dd className="mono">
+              {c.phase === 'WARRANTY' ? 'until ' : 'ended '}
+              {dayWords(c.warrantyEndsOn)}
+            </dd>
+          </>
+        ) : null}
+        {c.finalDuePaise !== null ? (
+          <>
+            <dt>Final</dt>
+            <dd className="mono">{formatINR(c.finalDuePaise)}</dd>
+          </>
+        ) : null}
+      </dl>
+    </Link>
   );
 }
 
@@ -117,7 +213,13 @@ function ProjectCard({ c, tab, showDesigner }: { c: BoardCard; tab: LifeTab; sho
   const href = `/studio/projects/${c.id}?tab=${c.phase === 'CLOSURE' ? 'closure' : tab === 'design' ? 'design' : tab === 'snags' ? 'snags' : 'plan'}`;
   const tone = c.phase === 'CLOSURE' ? 'warn' : c.phase === 'WARRANTY' ? 'good' : c.phase === 'SNAGS' ? 'bad' : 'oi';
   return (
-    <Link href={href} className="card lcard" data-testid="life-card" data-phase={c.phase}>
+    <Link href={href} className={`card lcard${c.setup ? ' lnew' : ''}`} data-testid="life-card" data-phase={c.phase}>
+      {/* Flashing until set up (owner, 27 Nov 2026: "should flash that no designer assigned new project"). */}
+      {c.setup ? (
+        <span className="newflash" role="status" data-testid="life-card-new">
+          {c.setup === 'designer' ? 'New project · No designer assigned' : 'New project · Set its priority'}
+        </span>
+      ) : null}
       <div className="lhead">
         <span className="min-w-0">
           <b>{c.client}</b>

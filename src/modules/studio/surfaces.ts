@@ -22,9 +22,9 @@
  * studio lookups the office modules start from, so for a supervisor or an
  * accounts member every one of them finds no studio and returns nothing.
  *
- * A project manager keeps today's office except the two owner-only rows of
- * the permission table: the team (`team.manage`) and vendor rates
- * (`vendor.rates`).
+ * A project manager (owner, 8 Dec 2026) opens only Projects (every project),
+ * Documents and the Calendar (`pmMayOpen`). The office modules still find
+ * their studio, since those three are built on them.
  *
  * ## Sales (Studio OS Phase 1)
  *
@@ -73,7 +73,8 @@ export const PAYMENTS_HOME = '/studio/payments';
 export const MONEY_DUE_PATH = '/studio/payments/due';
 /** A project's statement (owner, 13 Nov 2026): whoever reads its money; which project is checked on the page. */
 /** The project statement and a payment stage's invoice (owner, 21 Nov 2026): accounts opens both. */
-const isStatementPath = (path: string): boolean => /^\/studio\/projects\/[^/?#]+\/(statement|invoice\/\d{1,2})\/?$/.test(path);
+/* Also the Final PDF and an electrical bill's PDF (owner, 5 Dec 2026: "in electrical bill generate pdf not working": the door sent them home). */
+const isStatementPath = (path: string): boolean => /^\/studio\/projects\/[^/?#]+\/(statement|final|invoice\/\d{1,2}|electrical\/[A-Za-z0-9_-]+)\/?$/.test(path);
 export const TEAM_PATH = '/studio/settings/team';
 /** The unassigned leads (closed on Pro Solo). */
 export const POOL_PATH = '/studio/clients/pool';
@@ -168,9 +169,21 @@ function designerMayOpen(path: string): boolean {
   /* A Design Final quotation, its comparison and print (the design meeting, 24 Oct 2026): which quotation is checked on the page (quotes.ts `designerQuoteScope`). */
   const q = path.match(/^\/studio\/quotations\/([A-Za-z0-9_-]+)(?:\/(?:compare|print))?\/?$/);
   if (q && !['first', 'builder', 'requests', 'terms', 'new', 'import'].includes(q[1]!)) return true;
-  /* A project page, and its documents (all versions, the handover pack); which project is checked on the page. */
-  const m = path.match(/^\/studio\/projects\/([^/?#]+)(?:\/documents(?:\/handover)?|\/statement)?\/?$/);
+  /* A project page, its documents (all versions, the handover pack), its statement, Final PDF and electrical bill PDFs; which project is checked on the page. */
+  const m = path.match(/^\/studio\/projects\/([^/?#]+)(?:\/documents(?:\/handover)?|\/statement|\/final|\/electrical\/[A-Za-z0-9_-]+)?\/?$/);
   return Boolean(m && m[1] !== 'start' && m[1] !== 'deleted' && m[1] !== 'bring-in');
+}
+
+/**
+ * A project manager (owner, 8 Dec 2026: "project manager should only have access to projects, documents,
+ * Calendar only"): every project and everything under it (plan, payments, statement, documents), the
+ * Documents app and the Calendar; a project's quotation, its print and comparison, as a designer opens them.
+ * No leads, quotations list, chats, settings, vendors, site mode or service visits.
+ */
+function pmMayOpen(path: string): boolean {
+  if (under(path, '/studio/projects') || under(path, DOCUMENTS_HOME) || under(path, CALENDAR_HOME)) return true;
+  const q = path.match(/^\/studio\/quotations\/([A-Za-z0-9_-]+)(?:\/(?:compare|print))?\/?$/);
+  return Boolean(q && !['first', 'builder', 'requests', 'terms', 'new', 'import'].includes(q[1]!));
 }
 
 /** Choose or change your own password (owner, 27 Oct 2026: password sign-in). Every active member opens it. */
@@ -280,7 +293,7 @@ export function mayOpen(viewer: MemberRole, path: string): boolean {
   }
   /* A director (owner, 24 Nov 2026): leads and quotations read only, so none of the screens that only write them. */
   if (isDirector(member) && DIRECTOR_CLOSED.some((p) => under(path, p))) return false;
-  if (under(path, CHATS_HOME)) return member.role !== 'SALES' && member.role !== 'ACCOUNTS';
+  if (under(path, CHATS_HOME)) return member.role !== 'SALES' && member.role !== 'ACCOUNTS' && member.role !== 'PM';
   /* The setup quiz sets the studio's settings up: the owner's alone. */
   if (under(path, SETUP_PATH)) return member.role === 'OWNER';
   /* Invoice settings (owner, 21 Nov 2026): the owner's alone. */
@@ -288,9 +301,10 @@ export function mayOpen(viewer: MemberRole, path: string): boolean {
   /* Holidays (owner, 13 Nov 2026): the owner and the design head, as for approving a hold (studio-hold/rules.ts `mayApproveHold`). */
   if (under(path, HOLIDAYS_PATH)) return member.role === 'OWNER' || (member.role === 'DESIGNER' && member.designHead === true);
   if (member.role === 'SUPERVISOR') return under(path, SITE_HOME) || calendarForAll(path);
-  if (under(path, SERVICE_VISITS_PATH)) return member.role === 'OWNER' || member.role === 'PM' || member.role === 'ACCOUNTS' || (member.role === 'DESIGNER' && member.designHead === true);
+  if (under(path, SERVICE_VISITS_PATH)) return member.role === 'OWNER' || member.role === 'ACCOUNTS' || (member.role === 'DESIGNER' && member.designHead === true);
   /* Every other role's home: the launcher, which shows only the apps below. */
   if (path === STUDIO_HOME) return true;
+  if (member.role === 'PM') return pmMayOpen(path);
   /* Phase 3: accounts keeps the crews and pays them; labour against the contract is the owner's. */
   if (member.role === 'ACCOUNTS') return under(path, PAYMENTS_HOME) || isStatementPath(path) || (under(path, CREWS_HOME) && !under(path, LABOUR_PATH)) || calendarForAll(path);
   if (member.role === 'SALES') return salesMayOpen(member, path);

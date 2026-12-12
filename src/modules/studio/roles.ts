@@ -173,6 +173,8 @@ export type StudioAction =
   | 'design.work'
   /** Pick or change a project's designer, close the design (Phase 2). */
   | 'design.assign'
+  /** Put site supervisors on a project (owner, 6 Dec 2026: "Project manager assigns projects to site supervisors"). */
+  | 'site.assign'
   /** Set the studio's design steps (Settings, Design steps). */
   | 'design.template'
   /** See every designer's design projects and load (Phase 2). */
@@ -247,6 +249,7 @@ export const STUDIO_ACTIONS: readonly StudioAction[] = [
   'payments.template',
   'design.work',
   'design.assign',
+  'site.assign',
   'design.template',
   'design.workload',
   'crew.list',
@@ -309,6 +312,7 @@ const GRANTS: Record<Exclude<StudioRoleName, 'OWNER'>, readonly StudioAction[]> 
     'calendar.edit',
     'design.work',
     'design.assign',
+    'site.assign',
     'design.workload',
     'design.close',
     'project.closure',
@@ -393,6 +397,7 @@ const NEEDS_ASSIGNMENT: ReadonlySet<StudioAction> = new Set<StudioAction>([
   'project.read',
   'design.work',
   'design.assign',
+  'site.assign',
   'workorder.read',
   'workorder.build',
   /* Lifecycle: a designer sees crew money only on their own projects. Owner and accounts are studio-wide, so unchanged. */
@@ -403,8 +408,11 @@ const NEEDS_ASSIGNMENT: ReadonlySet<StudioAction> = new Set<StudioAction>([
   'signoff.request',
 ]);
 
-/** Accounts works across every project, so assignment never applies to it. */
-const STUDIO_WIDE_ROLES: ReadonlySet<StudioRoleName> = new Set(['OWNER', 'ACCOUNTS']);
+/**
+ * Accounts works across every project, so assignment never applies to it. Nor to a project manager
+ * (owner, 8 Dec 2026: "project manager should be able to see all projects").
+ */
+const STUDIO_WIDE_ROLES: ReadonlySet<StudioRoleName> = new Set(['OWNER', 'ACCOUNTS', 'PM']);
 
 export interface MemberRole {
   role: StudioRoleName;
@@ -521,6 +529,26 @@ export function quoteReadOnly(member: MemberRole): boolean {
 export const isDirector = (member: MemberRole): boolean => member.role === 'OWNER' && member.director === true;
 
 /**
+ * What a director is told when a lead or quotation write is refused (owner,
+ * 24 Nov 2026: "if someone tries to make some changes there it should
+ * trigger a msg that only the owner of this lead can make changes").
+ */
+export const DIRECTOR_CHANGE_REFUSED = 'Only the owner of this lead can make changes.';
+
+/**
+ * The message for a refused lead or quotation write: `DIRECTOR_CHANGE_REFUSED`
+ * when the person refused is a director (that is why they were refused), else
+ * the site's own message. Takes the member, or anything carrying one (a
+ * `LeadScope`); null or undefined keeps the fallback. Staff viewing as a
+ * director (`viewOnly`) are refused for viewing, so they keep the fallback.
+ */
+export function refusalFor(who: MemberRole | { member: MemberRole } | null | undefined, fallback: string): string {
+  if (!who) return fallback;
+  const member = 'member' in who ? who.member : who;
+  return isDirector(member) && member.viewOnly !== true ? DIRECTOR_CHANGE_REFUSED : fallback;
+}
+
+/**
  * What a director may not do (owner, 24 Nov 2026: "for leads as well as
  * quotation, they only have read only access"): every lead and quotation
  * write, the sales team and lead settings, and the leads list download.
@@ -575,6 +603,7 @@ export const FULL_SOFTWARE_ACTIONS: ReadonlySet<StudioAction> = new Set<StudioAc
   'crew.manage',
   'design.work',
   'design.assign',
+  'site.assign',
   'design.template',
   'design.workload',
   'crew.list',
@@ -740,5 +769,5 @@ export const isSeat = (m: { status: StudioMemberStatusName }): boolean => m.stat
  */
 export const sessionDaysFor = (role: StudioRoleName): number => (role === 'SUPERVISOR' ? 90 : 30);
 
-/** Roles that are put on particular projects (site chips on Settings → Team). */
-export const PICKS_SITES: readonly StudioRoleName[] = ['PM', 'SUPERVISOR'];
+/** Roles that are put on particular projects (site chips on Settings → Team). A PM sees every project (8 Dec 2026). */
+export const PICKS_SITES: readonly StudioRoleName[] = ['SUPERVISOR'];

@@ -584,20 +584,20 @@ describe('Phase 4: a snag’s progress, from its events (portal/snag-view.ts)', 
   const ACCEPTED = { id: 'e1', kind: 'ACCEPTED', at: D('2026-10-02T06:00:00Z'), fixBy: D('2026-10-05T12:00:00Z'), internalNote: SECRET.internalNote, assigneeId: SECRET.assignee };
   const FIXED = { id: 'e2', kind: 'FIXED', at: fixed, photoPaths: [SECRET.photoPath], voicePath: SECRET.voicePath, transcript: SECRET.transcript, customerText: 'Filler strip fitted.' };
 
-  it('a fix waits for the owner, with the sentence, the fix-by date and when it closes by itself', () => {
+  it('a fix closes it at once (owner, 5 Dec 2026): the sentence, the fix-by date, closed by the studio, nothing to answer', () => {
     const out = row([RAISED, ACCEPTED, FIXED]);
     expect(out.snags[0]!.progress).toEqual({
-      state: 'fixed',
+      state: 'closed',
       fixBy: '2026-10-05T12:00:00.000Z',
       fixedAt: fixed.toISOString(),
       fixSentence: 'Filler strip fitted.',
       studioReason: null,
       notFixedReason: null,
-      closedAt: null,
-      closedBy: null,
-      autoClosesOn: '2026-10-11T00:00:00.000Z',
-      daysToFix: null,
-      canAnswer: true,
+      closedAt: fixed.toISOString(),
+      closedBy: 'studio',
+      autoClosesOn: null,
+      daysToFix: 2,
+      canAnswer: false,
     });
     const json = JSON.stringify(out);
     for (const v of [SECRET.internalNote, SECRET.assignee, SECRET.transcript, SECRET.voicePath]) expect(json).not.toContain(v);
@@ -607,9 +607,9 @@ describe('Phase 4: a snag’s progress, from its events (portal/snag-view.ts)', 
     expect(row([RAISED, FIXED], SECRET.familyUserId).snags[0]!.progress.canAnswer).toBe(false);
   });
 
-  it('closes by itself seven days after the fix, before any cron', () => {
+  it('seven days on, it is still the studio’s close at the fix time — no auto-close', () => {
     const p = row([RAISED, FIXED], SECRET.customerId, D('2026-10-11T00:00:00Z')).snags[0]!.progress;
-    expect(p).toMatchObject({ state: 'closed', closedBy: 'auto', canAnswer: false, daysToFix: 2 });
+    expect(p).toMatchObject({ state: 'closed', closedBy: 'studio', closedAt: fixed.toISOString(), autoClosesOn: null, canAnswer: false, daysToFix: 2 });
   });
 
   it('shows the studio’s dispute reason, and the customer may agree', () => {
@@ -617,9 +617,15 @@ describe('Phase 4: a snag’s progress, from its events (portal/snag-view.ts)', 
     expect(p).toMatchObject({ state: 'disputed', studioReason: 'Hairline in the natural stone', canAnswer: true });
   });
 
-  it('a confirmed fix says the customer closed it', () => {
+  it('a CONFIRMED row after a fix is ignored: the studio closed it; agreeing to a dispute says the customer did', () => {
     const p = row([RAISED, FIXED, { id: 'e4', kind: 'CONFIRMED', at: D('2026-10-05T00:00:00Z') }]).snags[0]!.progress;
-    expect(p).toMatchObject({ state: 'closed', closedBy: 'you', daysToFix: 2 });
+    expect(p).toMatchObject({ state: 'closed', closedBy: 'studio', closedAt: fixed.toISOString(), daysToFix: 2 });
+    const agreed = row([
+      RAISED,
+      { id: 'e3', kind: 'DISPUTED', at: D('2026-10-03T00:00:00Z'), note: 'Hairline in the natural stone' },
+      { id: 'e4', kind: 'CONFIRMED', at: D('2026-10-05T00:00:00Z') },
+    ]).snags[0]!.progress;
+    expect(agreed).toMatchObject({ state: 'closed', closedBy: 'you', closedAt: '2026-10-05T00:00:00.000Z', daysToFix: null });
   });
 
   it('selects only the event columns the customer may see', () => {

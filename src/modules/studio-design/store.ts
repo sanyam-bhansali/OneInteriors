@@ -27,7 +27,7 @@ import { readSignedStages } from '@/modules/portal/payments';
 import { ledger } from '@/modules/project/payment-ledger';
 import { toLedgerRow } from '@/modules/project/payments-flow';
 import { progressOf } from '@/modules/project/step-rules';
-import { calendarOf, dayFromDb, istDay } from '@/modules/project/working-days';
+import { calendarOf, dayFromDb, DEFAULT_CALENDAR, istDay } from '@/modules/project/working-days';
 import { signedDocDownloads, signedDocUrls } from '@/modules/storage/project-docs';
 import { prepForBrief, type OpsPrepRoom } from '@/modules/prepare/prep';
 import { ROOM_KEYS, ROOM_LABELS } from '@/modules/prepare/rooms';
@@ -36,6 +36,9 @@ import { readDesignChanges, type CustomerDesignChanges } from './customer-view';
 import {
   dueAndLate,
   designerLoad,
+  designerMinutesDue,
+  loadWindowEnd,
+  designerMinutesLeft,
   drawingsOf,
   DESIGN_KINDS,
   formatLength,
@@ -591,7 +594,7 @@ export async function designWorkload(now = new Date()): Promise<DesignWorkload |
       stages: {
         where: { kind: 'DESIGN' },
         take: 1,
-        select: { plannedEnd: true, items: { orderBy: { sortOrder: 'asc' }, select: { id: true, label: true, weightBp: true, inScope: true, doneAt: true, plannedOn: true, gatePayment: true } } },
+        select: { plannedEnd: true, items: { orderBy: { sortOrder: 'asc' }, select: { id: true, label: true, weightBp: true, inScope: true, doneAt: true, plannedOn: true, gatePayment: true, responsible: true, effortMin: true } } },
       },
     },
   });
@@ -601,6 +604,8 @@ export async function designWorkload(now = new Date()): Promise<DesignWorkload |
     select: { id: true, user: { select: { name: true, phone: true } } },
   });
   // Money stays inside for a designer: only the gate's word is read here, and only to say a step is locked.
+  const studio = await prisma.studio.findUnique({ where: { id: member.studioId }, select: { workingDays: true, holidays: { select: { day: true } } } });
+  const cal = studio ? calendarOf(studio) : DEFAULT_CALENDAR;
   const rows = projects.map((p) => {
     const b = p.introduction.brief;
     const st = p.stages[0];
@@ -611,28 +616,33 @@ export async function designWorkload(now = new Date()): Promise<DesignWorkload |
     const progress = progressOf(steps.map((i) => ({ id: i.id, stageId: 'd', weightBp: i.weightBp, inScope: i.inScope, done: i.done })));
     const n = nextStep(steps);
     const dl = p.holds?.length ? { ...dueAndLate(steps, today), late: 0 } : dueAndLate(steps, today);
+    const bhk = bhkOf(b.propertyType);
+    const pct = progress.stages.get('d')?.pct ?? 0;
+    const endsOn = st ? dayFromDb(st.plannedEnd) : null;
     return {
       designerId: p.designerId,
+      /* On hold: no work is asked of the designer, so it adds nothing to the load. */
+      load: p.holds?.length ? { leftMin: 0, dueMin: 0 } : { leftMin: designerMinutesLeft(steps, bhk, pct), dueMin: designerMinutesDue(steps, bhk, pct, loadWindowEnd(today)) },
       row: {
         id: p.id,
         home: homeLabel(b),
         customer: firstName(b.contactName || b.user?.name),
-        bhk: bhkOf(b.propertyType),
-        pct: progress.stages.get('d')?.pct ?? 0,
+        bhk,
+        pct,
         next: n ? { label: n.label, plannedOn: n.plannedOn, lockedBy: n.lockedBy } : null,
         due: dl.due,
         late: dl.late,
-        endsOn: st ? dayFromDb(st.plannedEnd) : null,
+        endsOn,
       } satisfies DesignProjectRow,
     };
   });
   const designers: DesignerRow[] = members.map((m) => {
-    const mine = rows.filter((r) => r.designerId === m.id).map((r) => r.row);
-    return { id: m.id, name: m.user.name || m.user.phone || 'Designer', projects: mine, load: designerLoad(mine.map((r) => ({ bhk: r.bhk, designPct: r.pct }))) };
+    const mine = rows.filter((r) => r.designerId === m.id);
+    return { id: m.id, name: m.user.name || m.user.phone || 'Designer', projects: mine.map((r) => r.row), load: designerLoad(mine.map((r) => r.load), today, cal) };
   });
   if (everyone) {
     const nobody = rows.filter((r) => !r.designerId).map((r) => r.row);
-    if (nobody.length) designers.push({ id: null, name: 'No designer yet', projects: nobody, load: designerLoad([]) });
+    if (nobody.length) designers.push({ id: null, name: 'No designer yet', projects: nobody, load: designerLoad([], today, cal) });
   }
   return { everyone, today, designers };
 }
