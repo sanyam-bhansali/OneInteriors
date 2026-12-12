@@ -352,6 +352,7 @@ export function DocSummary({
   compare = null,
   gstInside = false,
   customerNotes = null,
+  beside = null,
 }: {
   rooms: DocRoom[];
   studio: DocStudio | null;
@@ -369,6 +370,8 @@ export function DocSummary({
   gstInside?: boolean;
   /** General notes for the customer, after the payment stages. */
   customerNotes?: string | null;
+  /** Shown to the right of the totals box (owner, 12 Dec 2026: the design final make-up chart "in the empty space"). */
+  beside?: ReactNode;
 }) {
   const shares = roomShares(rooms);
   const palette = donutPalette(studio?.accentHex ?? null, shares.length);
@@ -404,7 +407,7 @@ export function DocSummary({
         </div>
       ) : null}
 
-      <div className="qd-keep qd-totalsbox">
+      <div className={`qd-keep qd-totalsbox${beside ? ' qd-totalsbeside' : ''}`}>
         <table className="qd-tbl qd-totals">
           <tbody>
             <Row k="Sum-Total (MO-01)  ·  Modular" v={n(totals.modularPaise)} />
@@ -432,6 +435,7 @@ export function DocSummary({
             )}
           </tbody>
         </table>
+        {beside}
       </div>
 
       {/* Both quotations side by side at the end (owner, 14 Nov 2026: "at the end, not at the start"; 24 Nov 2026:
