@@ -57,6 +57,7 @@ export function QuoteBuilder({
   logoUrl,
   planReader,
   mayAddProducts = false,
+  gstInside = false,
   locked = false,
   sentLabel = null,
   finalHref = null,
@@ -83,6 +84,8 @@ export function QuoteBuilder({
   logoUrl: string | null;
   planReader?: { canRead: boolean; leadHasPlan: boolean };
   mayAddProducts?: boolean;
+  /** The "GST inside the total" accounts tick (gst-inside.ts): one member only, a view that changes nothing. */
+  gstInside?: boolean;
   /** A project runs on it: lines and terms are shut (the server refuses too). */
   locked?: boolean;
   /** "R2", the revision the client last received; null before the first send. */
@@ -901,6 +904,7 @@ export function QuoteBuilder({
                 ownSchedule={(quote.phases?.length ?? 0) > 0}
                 readOnly={locked}
                 stages={designStages}
+                gstInside={gstInside}
               />
             </fieldset>
           </>
