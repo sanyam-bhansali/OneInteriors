@@ -124,7 +124,6 @@ export default async function ComparePage({
         filename={current ? quoteFileName(current.clientName, studioName, `${current.number} ${left} vs ${right}`, todayDmy(), true) : `${title} ${left} vs ${right} ${todayDmy()}`}
       />
       <DocFrame accentHex={ctx?.studio?.accentHex ?? null}>
-        <DesignMixPie mix={mix} />
         {head ? <DocOpening studio={ctx?.studio ?? null} brandPages={ctx?.brandPages ?? []} head={head} final /> : null}
 
         <section className="qd-sheet qd-quote" aria-label="Original vs Revised">
@@ -286,6 +285,7 @@ export default async function ComparePage({
               schedule={ctx.schedule}
               salesTotalPaise={ctx.salesTotalPaise}
               spec={ctx.spec}
+              beside={<DesignMixPie mix={mix} />}
               compare={{
                 initialLabel: left,
                 initialPaise: was.totalPaise,
