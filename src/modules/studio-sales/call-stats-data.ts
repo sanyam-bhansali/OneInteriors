@@ -31,7 +31,7 @@ import 'server-only';
 
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { analyticsScope, myLeadScope } from '@/modules/studio/lead-scope';
+import { analyticsScope, myLeadScope, type LeadScope } from '@/modules/studio/lead-scope';
 import { rawLeadFence } from './lead-sql';
 import {
   CONNECT_OUTCOMES,
@@ -66,8 +66,9 @@ export interface CallStatsPage {
 }
 
 /** The Calling tab's numbers for this range, or null when the person may not see leads (or the read failed). */
-export async function callStatsFor(range: CallRange): Promise<CallStatsPage | null> {
-  const seen = await myLeadScope();
+/* `given`: a scope already worked out for the signed-in member (Ask, studio-ask/tools.ts), so the read needs no request cookies. */
+export async function callStatsFor(range: CallRange, given?: LeadScope): Promise<CallStatsPage | null> {
+  const seen = given ?? (await myLeadScope());
   if (!seen) return null;
   const scope = analyticsScope(seen);
   const studioId = scope.studioId;
