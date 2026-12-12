@@ -18,16 +18,17 @@
  *   suggestion in words.
  * - This studio only, and never customers' phone numbers or emails: no
  *   lookup selects them.
- * - Claude Opus 5.5, at most {@link ASK_DAILY_LIMIT} questions a day per
- *   studio and {@link ASK_MAX_LOOKUPS} lookups a question (about ₹5–10 each).
+ * - Claude Haiku 5.5 (the owner chose the cheapest model, 13 Dec 2026), at
+ *   most {@link ASK_DAILY_LIMIT} questions a day per studio and
+ *   {@link ASK_MAX_LOOKUPS} lookups a question (under ₹1 each).
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
 import type { MemberRole } from '@/modules/studio/roles';
 import type { RangePreset, RangeToken } from '@/modules/studio-sales/ist-range';
 
-export const ASK_MODEL = 'claude-opus-5-5';
-/** Questions a studio may ask in any 24 hours: the spending cap (≈ ₹600 a day at worst). */
+export const ASK_MODEL = 'claude-haiku-5-5';
+/** Questions a studio may ask in any 24 hours: the spending cap (≈ ₹60 a day at worst). */
 export const ASK_DAILY_LIMIT = 60;
 /** Lookups Claude may make for one question; past it, it answers with what it has. */
 export const ASK_MAX_LOOKUPS = 8;

@@ -12,8 +12,9 @@ import 'server-only';
  *    back, until it answers or runs out of {@link ASK_MAX_LOOKUPS} /
  *    {@link ASK_MAX_ROUNDS}; the last round may not ask for more.
  *
- * Opus 5.5 can decline (a `refusal`); the server-side fallback lets another
- * model answer instead. Nothing here writes to the database.
+ * Haiku 5.5 can decline (a `refusal`); there is no server-side fallback for
+ * it, so the owner sees a short message instead. Nothing here writes to the
+ * database.
  */
 
 import Anthropic from '@anthropic-ai/sdk';
@@ -56,8 +57,6 @@ export async function askClaude(
       {
         model: ASK_MODEL,
         max_tokens: 16_000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
         thinking: { type: 'adaptive' },
         output_config: { effort: 'medium' },
         cache_control: { type: 'ephemeral' },

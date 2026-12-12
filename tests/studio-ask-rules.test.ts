@@ -47,8 +47,8 @@ describe('who may ask', () => {
     expect(mayOpen(m('DESIGNER', { designHead: true }), ASK_PATH)).toBe(false);
   });
 
-  it('runs on Claude Opus 5.5 with a daily cap', () => {
-    expect(ASK_MODEL).toBe('claude-opus-5-5');
+  it('runs on Claude Haiku 5.5 with a daily cap', () => {
+    expect(ASK_MODEL).toBe('claude-haiku-5-5');
     expect(ASK_DAILY_LIMIT).toBe(60);
   });
 });
