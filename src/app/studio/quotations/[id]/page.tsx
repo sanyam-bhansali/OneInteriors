@@ -26,6 +26,7 @@ import { CategoryPick } from './CategoryPick';
 import { PhotoCheck } from './PhotoCheck';
 import { missingPhotosOnQuote } from '@/modules/items/server';
 import { photosRequired } from '@/modules/items/rules';
+import { seesGstInside } from '@/modules/studio-quote/gst-inside';
 
 export const metadata: Metadata = {
   title: 'Quotation',
@@ -235,6 +236,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
           planReader={planReader}
           studioDiscountBps={branding?.discountBps ?? 0}
           mayAddProducts={mayAddProducts}
+          gstInside={seesGstInside(member)}
           locked={locked}
           sentLabel={lastRev ? lastRev.label : null}
           finalHref={finalHref}

@@ -157,6 +157,19 @@ export interface QuoteTerms {
 export const GST_BPS = 1800;
 
 /**
+ * GST inside a total, for the accounts (owner, 12 Dec 2026): ₹25,000 is
+ * ₹21,186 project value (to the rupee) + ₹3,813.48 GST (18% of it, to the
+ * paisa) + ₹0.52 round off. Shown in the builder only; the quotation's
+ * figures do not change. The round off can be negative, never past ±₹0.60.
+ */
+export function gstInsideSplit(totalPaise: Paise, bps: number = GST_BPS): { valuePaise: Paise; gstPaise: Paise; roundOffPaise: Paise } {
+  if (totalPaise <= 0) return { valuePaise: 0, gstPaise: 0, roundOffPaise: 0 };
+  const valuePaise = Math.round((totalPaise * 10_000) / (10_000 + bps) / PAISE_PER_RUPEE) * PAISE_PER_RUPEE;
+  const gstPaise = Math.round((valuePaise * bps) / 10_000);
+  return { valuePaise, gstPaise, roundOffPaise: totalPaise - valuePaise - gstPaise };
+}
+
+/**
  * The professional fee: 7% for every studio (owner, 12 Oct 2026), on or off
  * per quotation as in Hauspire's builder — never another percentage. The
  * modular discount stays the studio's own.
