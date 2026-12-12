@@ -210,12 +210,10 @@ export default async function ComparePage({
                     <td>{row.n}</td>
                     <td className="qd-product">
                       {row.product}
-                      {row.kind !== 'UNCHANGED' ? (
-                        <>
-                          <br />
-                          <span className={`qd-tag qd-tag-${row.kind.toLowerCase()}`}>{TAG[row.kind]}</span>
-                        </>
-                      ) : null}
+                      {row.kind !== 'UNCHANGED' || row.decor ? <br /> : null}
+                      {row.kind !== 'UNCHANGED' ? <span className={`qd-tag qd-tag-${row.kind.toLowerCase()}`}>{TAG[row.kind]}</span> : null}
+                      {/* Decor element (owner, 12 Dec 2026): tagged by hand, beside New / Removed / Changed. */}
+                      {row.decor ? <span className="qd-tag qd-tag-decor">Decor</span> : null}
                     </td>
                     <td>
                       {row.codeWas ? (

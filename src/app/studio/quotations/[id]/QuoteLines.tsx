@@ -30,6 +30,8 @@ export interface EditableLine {
   agreedPaise: number | null;
   /** A note for the client, printed under the line on the PDFs (15 Oct 2026). */
   note?: string | null;
+  /** A decor element, tagged by hand in the design quotation (owner, 12 Dec 2026). */
+  decor?: boolean;
 }
 
 /** With the figure this line currently comes to, computed by the parent. */

@@ -103,6 +103,8 @@ export interface DocLineInput {
   amountPaise: number;
   /** The line's note for the client, printed under its details (15 Oct 2026). */
   note?: string | null;
+  /** A decor element, tagged by hand (owner, 12 Dec 2026). */
+  decor?: boolean;
 }
 
 export interface DocRow {
@@ -119,6 +121,8 @@ export interface DocRow {
   discountedPaise: number;
   /** The note for the client under the details; '' when none. */
   note: string;
+  /** A decor element: a "Decor" tag under the product (owner, 12 Dec 2026). */
+  decor: boolean;
 }
 
 export interface DocRoom {
@@ -163,6 +167,7 @@ export function docRooms(lines: readonly DocLineInput[], roomOrder: readonly str
         amountPaise: l.amountPaise,
         discountedPaise: discountedPaise(l.amountPaise, l.code, discountBps),
         note: l.note?.trim() ?? '',
+        decor: l.decor === true,
       }));
       return {
         room,

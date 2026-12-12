@@ -432,6 +432,7 @@ export function QuoteBuilder({
       ratePaise: l.ratePaise,
       agreedPaise: l.agreedPaise,
       note: l.note ?? null,
+      decor: l.decor === true,
     }));
     if (sentClient !== savedClient.current) {
       const carpet = Number(client.carpet);
@@ -887,6 +888,7 @@ export function QuoteBuilder({
                 mayAddProducts={mayAddProducts}
                 quoteId={quote.id}
                 readOnly={locked}
+                decorTag={quote.stage === 'DESIGN'}
               />
               <TotalsTable
                 totals={totals}
@@ -1025,7 +1027,7 @@ const AUTOSAVE_KEY = 'oi.quote.autosave';
 /** The same lines, ignoring the on-screen keys (and an agreed figure written as null or absent). */
 function sameButKeys(a: readonly EditableLine[], b: readonly EditableLine[]): boolean {
   const plain = (l: EditableLine) =>
-    JSON.stringify([l.id ?? null, l.room, l.product, l.code, l.unit, l.details ?? null, l.widthMm ?? null, l.heightMm ?? null, l.qtyMilli ?? null, l.ratePaise, l.agreedPaise ?? null, l.note ?? null]);
+    JSON.stringify([l.id ?? null, l.room, l.product, l.code, l.unit, l.details ?? null, l.widthMm ?? null, l.heightMm ?? null, l.qtyMilli ?? null, l.ratePaise, l.agreedPaise ?? null, l.note ?? null, l.decor === true]);
   return a.length === b.length && a.every((l, i) => plain(l) === plain(b[i]!));
 }
 
@@ -1043,6 +1045,7 @@ function toEditable(line: QuoteRow['lines'][number]): EditableLine {
     qtyMilli: line.qtyMilli,
     ratePaise: line.ratePaise,
     note: line.note,
+    decor: line.decor,
     /* An agreed figure is recognised, not remembered: a stored amount that is
        not rate × quantity can only have been typed, and stays an override
        across a reload. */

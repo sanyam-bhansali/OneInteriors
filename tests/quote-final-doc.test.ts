@@ -122,3 +122,23 @@ describe('notes on quotation lines', () => {
     expect(readRevisionLines([{ ...base, note: 'Kept' }])[0]!.note).toBe('Kept');
   });
 });
+
+describe('decor element tag (owner, 12 Dec 2026)', () => {
+  const terms: RevisionTerms = { feeBps: 0, discountBps: 0, onSpotPaise: 0, onSpotLabel: null, bookingAdvancePaise: 0, gstBps: 0, phases: null };
+  const rev = (decor?: boolean): RevisionLine => ({ room: 'Living', product: 'Wall panel', code: 'ONSITE', unit: 'UNIT', details: null, widthMm: null, heightMm: null, qtyMilli: 1000, ratePaise: 100, amountPaise: 100, ...(decor ? { decor } : {}) });
+  it('is kept in a revision, and a line without it reads and keys as before', () => {
+    expect(readRevisionLines([{ ...rev(), decor: true }])[0]!.decor).toBe(true);
+    expect('decor' in readRevisionLines([rev()])[0]!).toBe(false);
+    expect(contentKey([rev()], terms)).toBe(contentKey([{ ...rev(), decor: false }], terms));
+    expect(contentKey([rev(true)], terms)).not.toBe(contentKey([rev()], terms));
+  });
+  it('shows on the Final rows, as tagged on the revised line (else the original)', () => {
+    const a = line({ room: 'Living', product: 'Wall panel', amountPaise: 100 });
+    const tagged = { ...a, decor: true };
+    const rows = (w: FinalLineInput[], n: FinalLineInput[]) => finalRooms(w, n, ['Living'])[0]!.rows[0]!;
+    expect(rows([a], [tagged]).decor).toBe(true);
+    expect(rows([tagged], [a]).decor).toBe(false);
+    expect(rows([tagged], []).decor).toBe(true);
+    expect(rows([], [a]).decor).toBe(false);
+  });
+});

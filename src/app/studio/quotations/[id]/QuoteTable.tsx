@@ -45,6 +45,7 @@ export function QuoteTable({
   mayAddProducts = false,
   quoteId = null,
   readOnly = false,
+  decorTag = false,
 }: {
   lines: PricedLine[];
   /** The one room order (`orderedRooms`). Rooms with no line are not drawn. */
@@ -61,6 +62,8 @@ export function QuoteTable({
   mayAddProducts?: boolean;
   quoteId?: string | null;
   readOnly?: boolean;
+  /** The design quotation: each line can be tagged a decor element (owner, 12 Dec 2026). */
+  decorTag?: boolean;
 }) {
   const options: ComboOption[] = useMemo(
     () =>
@@ -135,6 +138,7 @@ export function QuoteTable({
                     mayAddProducts={mayAddProducts}
                     quoteId={quoteId}
                     readOnly={readOnly}
+                    decorTag={decorTag}
                   />
                 ))}
                 <tr className="hsub">
@@ -186,6 +190,7 @@ function Row({
   mayAddProducts,
   quoteId,
   readOnly,
+  decorTag,
 }: {
   n: number;
   line: PricedLine;
@@ -203,6 +208,7 @@ function Row({
   mayAddProducts: boolean;
   quoteId: string | null;
   readOnly: boolean;
+  decorTag: boolean;
 }) {
   const [over, setOver] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -390,6 +396,23 @@ function Row({
           className="hcell hdetails"
         />
         <LineNoteButton note={line.note} product={line.product} readOnly={readOnly} onChange={(note) => onUpdate(line.key, { note })} />
+        {/* Decor element (owner, 12 Dec 2026: "a tag of decor element like the add, remove ones and manually addable"). */}
+        {decorTag && !readOnly ? (
+          <button
+            type="button"
+            aria-pressed={line.decor === true}
+            onClick={() => onUpdate(line.key, { decor: !line.decor })}
+            className={`hdecor${line.decor ? ' on' : ''}`}
+            title={line.decor ? 'Tagged as a decor element. Click to remove the tag.' : 'Tag this line as a decor element'}
+            data-testid="line-decor"
+          >
+            {line.decor ? 'Decor ✓' : '+ Decor'}
+          </button>
+        ) : line.decor ? (
+          <span className="hdecor on" data-testid="line-decor">
+            Decor
+          </span>
+        ) : null}
       </td>
 
       <td className="r">

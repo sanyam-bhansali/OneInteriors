@@ -255,6 +255,12 @@ export function QuotationDocument(props: QuotationDocProps) {
                       ) : (
                         <b>{row.product}</b>
                       )}
+                      {row.decor ? (
+                        <>
+                          <br />
+                          <span className="qd-tag qd-tag-decor">Decor</span>
+                        </>
+                      ) : null}
                     </td>
                     <td>{row.code}</td>
                     <td className="qd-details">
