@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeSentence, deltaText, finalCounts, finalRooms, sizeText, withKnownDetails, type FinalLineInput } from '@/modules/studio-quote/final-doc';
+import { changeSentence, deltaText, designMix, finalCounts, finalRooms, sizeText, withKnownDetails, type FinalLineInput } from '@/modules/studio-quote/final-doc';
 import { docRooms } from '@/modules/studio-quote/document';
 import { cleanNote, LINE_NOTE_MAX } from '@/modules/studio-quote/line-note';
 import { contentKey, readRevisionLines, type RevisionLine, type RevisionTerms } from '@/modules/studio-sales/revision-rules';
@@ -140,5 +140,27 @@ describe('decor element tag (owner, 12 Dec 2026)', () => {
     expect(rows([tagged], [a]).decor).toBe(false);
     expect(rows([tagged], []).decor).toBe(true);
     expect(rows([], [a]).decor).toBe(false);
+  });
+});
+
+describe('design mix pie (owner, 12 Dec 2026)', () => {
+  it('splits the design final into sales-final lines, additional elements and decor, as % of the sales final', () => {
+    const w = [line({ room: 'Living', product: 'TV unit', amountPaise: 100_000 }), line({ room: 'Living', product: 'Shoe rack', amountPaise: 20_000 }), line({ room: 'Living', product: 'Panel', amountPaise: 30_000 })];
+    const nw = [
+      line({ room: 'Living', product: 'TV unit', amountPaise: 110_000 }),
+      { ...line({ room: 'Living', product: 'Panel', amountPaise: 30_000 }), decor: true },
+      line({ room: 'Living', product: 'Study table', amountPaise: 15_000 }),
+      { ...line({ room: 'Living', product: 'Wallpaper', amountPaise: 12_000 }), decor: true },
+    ];
+    const rooms = finalRooms(w, nw, ['Living']);
+    const m = designMix(rooms, (r, side) => (side === 'was' ? r.wasPaise : r.nowPaise));
+    expect(m).toMatchObject({ salesFinalPaise: 150_000, carriedPaise: 110_000, additionalPaise: 15_000, decorPaise: 42_000, designFinalPaise: 167_000, removedPaise: 20_000 });
+    expect(m.decorPct).toBe(28);
+    expect(m.additionalPct).toBe(10);
+    expect(m.increasePct).toBe(11.3);
+  });
+  it('no sales final total gives no percentages', () => {
+    const m = designMix(finalRooms([], [line({ room: 'L', product: 'X', amountPaise: 5 })], ['L']), (r, s) => (s === 'was' ? r.wasPaise : r.nowPaise));
+    expect([m.decorPct, m.increasePct]).toEqual([null, null]);
   });
 });

@@ -210,3 +210,62 @@ export function withKnownDetails<T extends FinalLineInput>(lines: readonly T[], 
     return match ? { ...l, details: match.details } : l;
   });
 }
+
+/**
+ * What the design final is made of, against the sales final (owner, 12 Dec
+ * 2026: "a pie chart for decor, additional element, sales final etc that
+ * gives me the percentage increase of decor compared to sales final"):
+ * - `carried`: lines that were already in the sales final (as revised), not decor;
+ * - `additional`: new lines, not decor;
+ * - `decor`: every line tagged decor in the design final, new or carried.
+ * The three add up to the design final. `salesFinal` is the original's total.
+ * Each `…Pct` is that part as a percentage of the sales final (one decimal);
+ * `increasePct` is the whole design final against it. `money` gives a row's
+ * figure on a side (the page passes the discounted one).
+ */
+export interface DesignMix {
+  salesFinalPaise: number;
+  carriedPaise: number;
+  additionalPaise: number;
+  decorPaise: number;
+  designFinalPaise: number;
+  /** Removed lines' original value: what came off the sales final. */
+  removedPaise: number;
+  decorPct: number | null;
+  additionalPct: number | null;
+  increasePct: number | null;
+}
+
+export function designMix(rooms: readonly FinalRoom[], money: (row: FinalRow, side: 'was' | 'now') => number): DesignMix {
+  let salesFinal = 0;
+  let carried = 0;
+  let additional = 0;
+  let decor = 0;
+  let removed = 0;
+  for (const room of rooms) {
+    for (const r of room.rows) {
+      if (r.kind !== 'ADDED') salesFinal += money(r, 'was');
+      if (r.kind === 'REMOVED') {
+        removed += money(r, 'was');
+        continue;
+      }
+      const now = money(r, 'now');
+      if (r.decor) decor += now;
+      else if (r.kind === 'ADDED') additional += now;
+      else carried += now;
+    }
+  }
+  const pct = (p: number): number | null => (salesFinal > 0 ? Math.round((p / salesFinal) * 1000) / 10 : null);
+  const designFinal = carried + additional + decor;
+  return {
+    salesFinalPaise: salesFinal,
+    carriedPaise: carried,
+    additionalPaise: additional,
+    decorPaise: decor,
+    designFinalPaise: designFinal,
+    removedPaise: removed,
+    decorPct: pct(decor),
+    additionalPct: pct(additional),
+    increasePct: pct(designFinal - salesFinal),
+  };
+}
