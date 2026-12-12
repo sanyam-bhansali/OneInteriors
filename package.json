@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "e2e": "node e2e/run.mjs",
+    "e2e:report": "playwright show-report e2e/.report",
     "audit": "npm audit --omit=dev",
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
@@ -48,7 +50,10 @@
     "three": "^0.170.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite-socket": "0.3.1",
     "@eslint/eslintrc": "^3.3.1",
+    "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "^4.1.13",
     "@types/node": "^22.18.1",
     "@types/react": "^19.1.13",
