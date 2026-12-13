@@ -154,6 +154,8 @@ const PROJECT_APP = [
   '/app/agreement',
   '/app/decision',
   '/app/signoff',
+  /* The Locker's signed and design final quotations open here, the client's own project only (portal/choose.ts `finalQuoteView`; 13 Dec 2026). */
+  '/app/choose/quote',
   '/app/locker',
   '/app/me',
   '/app/notifications',

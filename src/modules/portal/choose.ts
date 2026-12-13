@@ -194,6 +194,10 @@ export interface FinalQuoteView {
   number: string;
   issuedOn: string | null;
   accepted: boolean;
+  /** The design final of their own project (opened from the Locker), not the quote they signed. */
+  designFinal: boolean;
+  /** A quote of their own running project, opened from the Locker: back goes there, not to choosing. */
+  own: boolean;
   rooms: { room: string; amountPaise: number; lines: { product: string; details: string | null; amountPaise: number }[] }[];
   lineCount: number;
   workPaise: number;
@@ -224,16 +228,23 @@ export async function finalQuoteView(quoteId: string, firstBeforeGst: (slug: str
   const mine = await myIntroductionIds(me.briefId);
   /* A studio's own client signed outside the app: their quote carries no
      introduction (it is the studio's own work), so it is theirs to read
-     because it is the signed quote of a project on their own brief. The
-     Locker's agreement and quotation open this page. */
+     because it is the signed quote, or the design final once design closed,
+     of a project on their own brief. The Locker's agreement and quotations
+     open this page. A brought-in project's signed quote may still read
+     ISSUED: it was signed at the office, so issued is enough here. */
   const ownSigned = await prisma.homeProject.findFirst({
-    where: { signedQuoteId: quoteId, introduction: { briefId: me.briefId, withdrawnAt: null, source: 'STUDIO_OWN_CLIENT' } },
-    select: { introductionId: true },
+    where: {
+      OR: [{ signedQuoteId: quoteId }, { designFinalQuoteId: quoteId, designClosedAt: { not: null } }],
+      cancelledAt: null,
+      introduction: { briefId: me.briefId, withdrawnAt: null, source: 'STUDIO_OWN_CLIENT' },
+    },
+    select: { introductionId: true, designFinalQuoteId: true },
   });
+  const designFinal = ownSigned?.designFinalQuoteId === quoteId;
   const q = await prisma.studioQuote.findFirst({
     // Scoped to this customer's own introductions (or their own signed project) in the query itself.
     where: ownSigned
-      ? { id: quoteId, status: 'ACCEPTED' }
+      ? { id: quoteId, status: { in: [...VISIBLE_QUOTE] } }
       : { id: quoteId, status: { in: [...VISIBLE_QUOTE] }, introductionId: { in: mine } },
     select: {
       id: true,
@@ -283,7 +294,10 @@ export async function finalQuoteView(quoteId: string, firstBeforeGst: (slug: str
     studioSlug: q.studio.slug,
     number: q.number,
     issuedOn: q.issuedOn?.toISOString() ?? null,
-    accepted: q.status === 'ACCEPTED',
+    // Their own project's quote was signed already, at the office or in the app: never a signing step.
+    accepted: Boolean(ownSigned) || q.status === 'ACCEPTED',
+    designFinal,
+    own: Boolean(ownSigned),
     rooms: [...rooms.values()],
     lineCount: q.lines.length,
     workPaise: totals.workPaise,
@@ -298,7 +312,7 @@ export async function finalQuoteView(quoteId: string, firstBeforeGst: (slug: str
     handoverDays:
       ownSigned && intro.homeProject ? intro.homeProject.totalDays : durationFor(intro.brief.scope, readProfile(q.studio.matchingProfile).durationDays),
     stages,
-    firstBeforeGstPaise: await firstBeforeGst(q.studio.slug).catch(() => null),
+    firstBeforeGstPaise: ownSigned ? null : await firstBeforeGst(q.studio.slug).catch(() => null),
     items: await itemRefsFor(q.studioId, q.lines.map((l) => l.product)).catch(() => ({})),
   };
 }

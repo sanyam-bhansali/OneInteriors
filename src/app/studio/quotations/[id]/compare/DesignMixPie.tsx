@@ -76,29 +76,10 @@ export function DesignMixPie({ mix }: { mix: DesignMix }) {
                 </td>
                 <td className="qd-lname">{s.label}</td>
                 <td className="r qd-lval">{r(s.paise)}</td>
-                <td className="r qd-pct">{vsSales[s.key] === null ? `${Math.round((s.paise / total) * 100)}%` : pctText(vsSales[s.key])}</td>
+                {/* Only the increases over the sales final (owner, 13 Dec 2026: "just have % increase of additional elements and decor"). */}
+                <td className="r qd-pct">{vsSales[s.key] === null ? null : pctText(vsSales[s.key])}</td>
               </tr>
             ))}
-            <tr className="qd-mix-sum">
-              <td />
-              <td className="qd-lname">Sales final</td>
-              <td className="r qd-lval">{r(mix.salesFinalPaise)}</td>
-              <td />
-            </tr>
-            {mix.removedPaise > 0 ? (
-              <tr>
-                <td />
-                <td className="qd-lname">Removed</td>
-                <td className="r qd-lval">−{r(mix.removedPaise)}</td>
-                <td />
-              </tr>
-            ) : null}
-            <tr className="qd-mix-sum">
-              <td />
-              <td className="qd-lname">Design final</td>
-              <td className="r qd-lval">{r(total)}</td>
-              <td className="r qd-pct">{pctText(mix.increasePct)}</td>
-            </tr>
           </tbody>
         </table>
       </div>

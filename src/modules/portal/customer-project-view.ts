@@ -70,7 +70,8 @@ import { projectStages, type StageView } from './tracker';
 import { daysLeft, decisionState, parseOptions, type DecisionOption, type DecisionState } from './decisions';
 import { snagLine } from './snags';
 import { CUSTOMER_SNAG_EVENT_SELECT, customerSnagProgress, type CustomerSnagProgress } from './snag-view';
-import { DOC_KINDS, docMeta, type DocKind } from './documents';
+import { DOC_KINDS, docMeta, generatedDocLink, signedQuoteDocKey, type DocKind } from './documents';
+import { siteUrlFor } from '@/lib/site';
 import { readSignedStages, type ChangesView, type MoneyView } from './payments';
 import { planName, type PlanName } from './plans';
 import { customerTracker, type CustomerStageStatus, type CustomerTracker } from './tracker-view';
@@ -330,6 +331,8 @@ export const CUSTOMER_PROJECT_SELECT = {
   },
   /* Studio OS Phase 2: the design card's columns (studio-design/customer-view.ts names them). */
   ...CUSTOMER_DESIGN_SELECT,
+  /* The design final quotation, filed in the Locker once design closes (owner, 13 Dec 2026). The id only: the page it opens reads the quote. */
+  designFinalQuoteId: true,
   /* On hold (owner, 12 Nov 2026): status, reason key and days only. Never `note`, `askedById` or who decided. */
   holds: { where: { status: { in: ['ON', 'ENDED'] } }, select: { status: true, reason: true, startedOn: true, endedOn: true } },
   /* Change orders: only those sent to the customer. Never `createdById`, `decidedById`, `releasedById`, `quoteId`, a line's rate or product id beyond saying it has a size. */
@@ -408,6 +411,22 @@ export function customerPhases(signedRaw: unknown, studioRaw: unknown): PaymentP
 }
 
 /** One project, as the customer (or their family) sees it. Field by field; never a spread row. */
+/**
+ * The design final quotation in the Locker (owner, 13 Dec 2026): once the
+ * studio closes design, the quotation the work is now built and billed on
+ * sits beside the signed one. Not a stored file, like the signed quotation
+ * (documents.ts `signedQuoteDocs`): a record opening the client's own quote
+ * page, so nothing is copied and nothing can disagree with the quote.
+ */
+export function designFinalDoc(p: { designFinalQuoteId?: string | null; designClosedAt?: Date | null; documents: readonly { storageKey: string }[] }): CustomerDocument[] {
+  const id = p.designFinalQuoteId;
+  if (!id || !p.designClosedAt) return [];
+  const key = signedQuoteDocKey(id, 'QUOTATION');
+  if (p.documents.some((d) => d.storageKey === key)) return [];
+  const day = p.designClosedAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+  return [{ id: `design-final-${id}`, kind: 'QUOTATION', title: 'Design final quotation', meta: `Design final · ${day}`, url: generatedDocLink(key, siteUrlFor('app')) ?? '', version: 1, decisionId: null }];
+}
+
 export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Date, links: CustomerProjectLinks = NO_LINKS): CustomerProject {
   const names = new Map(p.family.map((f) => [f.userId, f.name]));
   /* While design is under way, execution has no dates yet (owner, 21 Nov 2026): none of its stages reads as late. */
@@ -550,18 +569,21 @@ export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Da
       redo: d.redoAskedAt && !d.pickedOptionId ? { at: d.redoAskedAt.toISOString(), note: d.redoNote ?? null } : null,
     })),
     snags,
-    documents: visibleDocIndexes(p.documents).map((i) => {
-      const d = p.documents[i]!;
-      return {
-        id: d.id,
-        kind: (d.kind in DOC_KINDS ? d.kind : 'OTHER') as DocKind,
-        title: d.title,
-        meta: docMeta(d),
-        url: links.docUrls[i] ?? '',
-        version: d.version ?? 1,
-        decisionId: docDecisionId(d.storageKey),
-      };
-    }),
+    documents: [
+      ...designFinalDoc(p),
+      ...visibleDocIndexes(p.documents).map((i) => {
+        const d = p.documents[i]!;
+        return {
+          id: d.id,
+          kind: (d.kind in DOC_KINDS ? d.kind : 'OTHER') as DocKind,
+          title: d.title,
+          meta: docMeta(d),
+          url: links.docUrls[i] ?? '',
+          version: d.version ?? 1,
+          decisionId: docDecisionId(d.storageKey),
+        };
+      }),
+    ],
     tracker: tracked.tracker,
     progressPct: tracked.tracker ? tracked.tracker.progressPct : null,
 

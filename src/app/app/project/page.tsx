@@ -220,7 +220,7 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
               <span>
                 <span className="oa-row-title">On site</span>
                 <span className="oa-row-sub">
-                  {project.updates[0] ? `Last update ${dayLabel(project.updates[0].at)}: photos from every working day` : 'Photos from every working day, once work starts on site'}
+                  {siteCardLine(project)}
                 </span>
               </span>
               <span aria-hidden>→</span>
@@ -320,6 +320,19 @@ function RealProject({ project, reload }: { project: MyProject; reload: () => vo
       <Tabs />
     </Frame>
   );
+}
+
+/**
+ * The On site row's line: the newest post from the daily site log or an older
+ * update; "once work starts" only while site work has not begun (no post and
+ * no working day missed yet). 13 Dec 2026.
+ */
+function siteCardLine(project: MyProject): string {
+  const times = [project.siteLogs?.[0]?.postedAt, project.updates[0]?.at].filter((t): t is string => Boolean(t));
+  const last = times.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  if (last) return `Last update ${dayLabel(last)}: photos from every working day`;
+  if (project.siteMissedDays?.length) return 'Photos from every working day. No update posted yet';
+  return 'Photos from every working day, once work starts on site';
 }
 
 /** The next payment alone: amount, stage and when (the whole plan has the rest). */

@@ -441,13 +441,13 @@ describe('the project app (app.oneinteriors.in)', () => {
 
   it('opens the project pages and sends / to the client home', () => {
     expect(route(APP, '/', PROJECTS)).toEqual({ kind: 'redirect', to: '/app/home' });
-    for (const p of ['/app/home', '/app/project', '/app/project/moodboard', '/app/join/AB12CD', '/app/connect', '/app/chats', '/app/sign-in', '/app/password', '/app/signoff/x', '/app/me']) {
+    for (const p of ['/app/home', '/app/project', '/app/project/moodboard', '/app/join/AB12CD', '/app/connect', '/app/chats', '/app/sign-in', '/app/password', '/app/signoff/x', '/app/choose/quote/q1', '/app/me']) {
       expect(route(APP, p, PROJECTS).kind, p).toBe('next');
     }
   });
 
   it('keeps the choosing journey, the studio and ops off it', () => {
-    for (const p of ['/app', '/app/matches', '/app/coins', '/app/family', '/quiz', '/match', '/studio', '/ops', '/apply', '/studios']) {
+    for (const p of ['/app', '/app/choose', '/app/choose/sign/q1', '/app/matches', '/app/coins', '/app/family', '/quiz', '/match', '/studio', '/ops', '/apply', '/studios']) {
       expect(route(APP, p, PROJECTS).kind, p).toBe('notFound');
     }
   });
