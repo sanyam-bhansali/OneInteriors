@@ -14,6 +14,7 @@
  */
 
 import { STUDIO_HOME, type AppKey, type StudioApp } from './apps';
+import { isWorkFocus, type WorkFocus } from './my-work-rules';
 
 export interface HomePrefs {
   /** Their tile order. Apps not listed follow, in the role's own order. */
@@ -24,9 +25,11 @@ export interface HomePrefs {
   strip: boolean;
   /** Where sign-in sends them: the home, or one of their apps. */
   landing: 'home' | AppKey;
+  /** What My work shows first (owner, 13 Dec 2026); the rest is one link away. */
+  focus: WorkFocus;
 }
 
-export const DEFAULT_HOME_PREFS: HomePrefs = { order: [], hidden: [], strip: true, landing: 'home' };
+export const DEFAULT_HOME_PREFS: HomePrefs = { order: [], hidden: [], strip: true, landing: 'home', focus: 'all' };
 
 const KEYS = new Set<string>(['today', 'clients', 'quotes', 'projects', 'documents', 'site', 'money', 'vendors', 'calendar', 'chats', 'intros', 'rates', 'team', 'ask']);
 
@@ -42,7 +45,7 @@ export function parseHomePrefs(raw: unknown): HomePrefs {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_HOME_PREFS };
   const r = raw as Record<string, unknown>;
   const landing = typeof r.landing === 'string' && (r.landing === 'home' || KEYS.has(r.landing)) ? (r.landing as HomePrefs['landing']) : 'home';
-  return { order: keyList(r.order), hidden: keyList(r.hidden), strip: r.strip !== false, landing };
+  return { order: keyList(r.order), hidden: keyList(r.hidden), strip: r.strip !== false, landing, focus: isWorkFocus(r.focus) ? r.focus : 'all' };
 }
 
 /**
@@ -55,7 +58,7 @@ export function fitHomePrefs(prefs: HomePrefs, apps: readonly Pick<StudioApp, 'k
   let hidden = prefs.hidden.filter((k) => mine.has(k));
   if (apps.length > 0 && hidden.length >= apps.length) hidden = [];
   const landing = prefs.landing === 'home' || mine.has(prefs.landing) ? prefs.landing : 'home';
-  return { order, hidden, strip: prefs.strip, landing };
+  return { order, hidden, strip: prefs.strip, landing, focus: isWorkFocus(prefs.focus) ? prefs.focus : 'all' };
 }
 
 /** All of the member's apps in their chosen order (saved order first, then the rest as the role lists them). */

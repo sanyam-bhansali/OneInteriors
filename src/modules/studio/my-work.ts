@@ -57,6 +57,8 @@ import {
   MONTH_DAYS,
   SOON_DAYS,
   workDigest,
+  focusSources,
+  type WorkFocus,
   type Bucket,
   type DoneStep,
   type Me,
@@ -409,7 +411,7 @@ export interface WorkRun {
 }
 
 /** One member's work. Never throws: a failed read leaves that part out. */
-export async function workFor(m: WorkMember, now = new Date()): Promise<WorkRun | null> {
+export async function workFor(m: WorkMember, now = new Date(), opts: { focus?: WorkFocus } = {}): Promise<WorkRun | null> {
   const role = asRole(m.role);
   if (!role || m.status !== 'ACTIVE' || waitingForFullSoftware(m)) return null;
   const today = istDay(now);
@@ -426,7 +428,10 @@ export async function workFor(m: WorkMember, now = new Date()): Promise<WorkRun 
     holdWork(m),
   ]);
   const sources = [...holds, ...projects, ...extras, ...leads.sources];
-  return { work: buildMyWork(sources, today, { hidden: leads.hidden }), sources };
+  /* The person's focus (profile menu): the lists narrow to it, the rest is counted. The reminders keep every source. */
+  const focus = opts.focus ?? 'all';
+  const f = focusSources(sources, focus, today, leads.hidden);
+  return { work: { ...buildMyWork(f.shown, today, { hidden: f.hidden }), focus, other: f.other }, sources };
 }
 
 /** The signed-in member's work, for their home (and site mode). Null when they are not a studio member. */

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import './mywork.css';
-import { EMPTY_LINE, type Bucket, type MyWork as Work, type WorkGroup, type WorkItem } from '@/modules/studio/my-work-rules';
+import { EMPTY_LINE, FOCUS_LABEL, type WorkFocus, type Bucket, type MyWork as Work, type WorkGroup, type WorkItem } from '@/modules/studio/my-work-rules';
 
 /**
  * My work (owner, 15 Oct 2026): the first block on every role's home and on
@@ -109,7 +109,34 @@ function Section({ id, title, count, tone, more, labels, children }: { id: Bucke
   );
 }
 
-export function MyWork({ work, labels = WORK_LABELS, className = '' }: { work: Work; labels?: WorkLabels; className?: string }) {
+/**
+ * The focus line (owner, 13 Dec 2026): "Accounts · 5 other items · Show
+ * everything" when the person chose a focus, and "Show only accounts" while
+ * they look at everything. Links back to the home with or without ?work=all.
+ */
+function FocusLine({ work, chosen }: { work: Work; chosen: WorkFocus }) {
+  if (chosen === 'all') return null;
+  const narrowed = work.focus !== undefined && work.focus !== 'all';
+  return (
+    <span className="hstack sm" style={{ gap: 10 }} data-testid="mywork-focus">
+      {narrowed ? (
+        <>
+          <span className="chip ink">{FOCUS_LABEL[chosen]}</span>
+          {work.other ? <span className="muted">{work.other === 1 ? '1 other item' : `${work.other} other items`}</span> : null}
+          <Link href="/studio/home?work=all" className="acc-t" style={{ fontWeight: 600 }}>
+            Show everything
+          </Link>
+        </>
+      ) : (
+        <Link href="/studio/home" className="acc-t" style={{ fontWeight: 600 }}>
+          Show only {FOCUS_LABEL[chosen].toLowerCase()}
+        </Link>
+      )}
+    </span>
+  );
+}
+
+export function MyWork({ work, labels = WORK_LABELS, className = '', chosen = 'all' }: { work: Work; labels?: WorkLabels; className?: string; chosen?: WorkFocus }) {
   const todayItems = work.todayGroups.reduce((n, g) => n + g.items.length, 0);
   const soonItems = work.soonGroups.reduce((n, g) => n + g.items.length, 0);
   const monthItems = work.monthGroups.reduce((n, g) => n + g.items.length, 0);
@@ -117,6 +144,7 @@ export function MyWork({ work, labels = WORK_LABELS, className = '' }: { work: W
     <section className={`card mw ${className}`} aria-labelledby="mw-title" data-testid="my-work">
       <div className="chead">
         <h2 id="mw-title">{labels.title}</h2>
+        <FocusLine work={work} chosen={chosen} />
       </div>
       <div className="mw-cols">
         <Section id="today" title={labels.today} count={work.counts.today} tone="warn" more={work.counts.today - todayItems} labels={labels}>

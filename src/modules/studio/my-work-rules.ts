@@ -63,6 +63,31 @@ export const KIND_TITLE: Record<WorkKind, string> = {
 
 export const KIND_ORDER: readonly WorkKind[] = ['hold', 'design', 'site', 'step', 'snag', 'decision', 'payment', 'closure', 'change-order', 'sign-off', 'meeting', 'follow-up', 'task'];
 
+/**
+ * What a person's My work shows (owner, 13 Dec 2026: "only show relevant
+ * things like anshu sees account stuff on top chandravir sees execution
+ * stuff"). Set per person in the profile menu (`HomePrefs.focus`); the rest
+ * is one "Show everything" link away, never gone. A view only: who may see
+ * what is still the door and the module scopes.
+ */
+export type WorkFocus = 'all' | 'accounts' | 'execution' | 'design' | 'sales';
+export const WORK_FOCI: readonly WorkFocus[] = ['all', 'accounts', 'execution', 'design', 'sales'];
+export const FOCUS_LABEL: Record<WorkFocus, string> = {
+  all: 'Everything',
+  accounts: 'Accounts',
+  execution: 'Execution',
+  design: 'Design',
+  sales: 'Sales',
+};
+export const FOCUS_KINDS: Record<Exclude<WorkFocus, 'all'>, readonly WorkKind[]> = {
+  accounts: ['payment', 'change-order', 'closure'],
+  execution: ['site', 'step', 'snag', 'decision', 'change-order', 'closure'],
+  design: ['design', 'hold', 'decision', 'sign-off'],
+  sales: ['follow-up', 'meeting', 'task'],
+};
+export const isWorkFocus = (v: unknown): v is WorkFocus => typeof v === 'string' && (WORK_FOCI as readonly string[]).includes(v);
+export const inFocus = (kind: WorkKind, focus: WorkFocus): boolean => focus === 'all' || FOCUS_KINDS[focus].includes(kind);
+
 /** One thing to do, before it is placed in a list. */
 export interface WorkSource {
   /** Unique across the lists ("step:<id>"). */
@@ -129,6 +154,36 @@ export interface MyWork {
   more: Record<Bucket, number>;
   /** Steps waiting on a payment: one grey line, not late. */
   waiting: WaitingItem[];
+  /** The person's focus, when the lists were narrowed to it (workFor). */
+  focus?: WorkFocus;
+  /** Items due today, in the next 3 days or missed that the focus left out. */
+  other?: number;
+}
+
+/**
+ * Narrow the sources to a focus. `other` counts what was left out and is
+ * due today, in the next 3 days or missed (Next month is not counted), plus
+ * the follow-ups the reads counted but did not fetch when sales is left out.
+ */
+export function focusSources(
+  sources: readonly WorkSource[],
+  focus: WorkFocus,
+  today: string,
+  leadsHidden: Partial<Record<Bucket, number>> = {},
+): { shown: WorkSource[]; hidden: Partial<Record<Bucket, number>>; other: number } {
+  if (focus === 'all') return { shown: [...sources], hidden: leadsHidden, other: 0 };
+  const shown = sources.filter((s) => inFocus(s.kind, focus));
+  const salesShown = inFocus('follow-up', focus);
+  const seen = new Set<string>();
+  let other = 0;
+  for (const s of sources) {
+    if (inFocus(s.kind, focus) || seen.has(s.key) || s.waitingOn) continue;
+    seen.add(s.key);
+    const b = bucketOf(s.due, today);
+    if (b && b !== 'month') other += 1;
+  }
+  if (!salesShown) other += (leadsHidden.today ?? 0) + (leadsHidden.soon ?? 0) + (leadsHidden.missed ?? 0);
+  return { shown, hidden: salesShown ? leadsHidden : {}, other };
 }
 
 /** How far ahead "Next 3 days" looks. */

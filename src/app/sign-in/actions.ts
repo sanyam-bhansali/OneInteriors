@@ -153,7 +153,7 @@ export async function signInWithPasswordAction(
      `next` from the query string is still deliberately not honoured: an open
      redirect on a form that mints a staff session is not worth the
      convenience. */
-  redirect(result.role === 'OPS' || result.role === 'ADMIN' ? '/ops' : '/studio');
+  redirect(result.role === 'OPS' || result.role === 'ADMIN' ? '/ops' : '/studio/home');
 }
 
 // ── Customer sign-in: phone + WhatsApp OTP ─────────────────────

@@ -327,7 +327,7 @@ export function route(
   }
 
   if (audience === 'studio') {
-    if (path === '/') return { kind: 'rewrite', to: '/studio' };
+    if (path === '/') return { kind: 'rewrite', to: '/studio/home' };
     if (under(path, ['/studio', '/apply'])) return { kind: 'next' };
     return { kind: 'notFound' };
   }
