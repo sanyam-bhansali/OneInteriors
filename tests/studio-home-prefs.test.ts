@@ -15,6 +15,7 @@ describe('a member’s own home (profile menu)', () => {
       hidden: [],
       strip: true,
       landing: 'home',
+      focus: 'all',
     });
   });
 

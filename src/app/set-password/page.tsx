@@ -60,7 +60,7 @@ export default async function SetPasswordPage({
 
   const hasPassword = row?.passwordHash != null;
   const isFirstTime = first === '1' && !hasPassword;
-  const onward = next && next.startsWith('/') ? next : user.role === 'OPS' ? '/ops' : '/studio';
+  const onward = next && next.startsWith('/') ? next : user.role === 'OPS' ? '/ops' : '/studio/home';
 
   return (
     <div className="oi-tactile oi-quick relative min-h-screen">

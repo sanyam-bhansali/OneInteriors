@@ -41,7 +41,7 @@ import { ROLE_CARDS, codeDigits, defaultVia, stepDots, type PickedRole } from '.
 import { ROLE_TX, SI_WORDS, type SiWord } from './words';
 
 const RESEND_SECONDS = 30;
-const EMAIL_SIGN_IN = '/sign-in?next=/studio';
+const EMAIL_SIGN_IN = '/sign-in?next=/studio/home';
 
 type Step = 'role' | 'contact' | 'code' | 'done';
 

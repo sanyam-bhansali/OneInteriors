@@ -79,7 +79,7 @@ export async function GET(request: NextRequest) {
     (user?.role === 'OPS' || user?.role === 'ADMIN'
       ? '/ops'
       : user?.role === 'STUDIO'
-        ? '/studio'
+        ? '/studio/home'
         : claimed
           ? '/match'
           : '/');

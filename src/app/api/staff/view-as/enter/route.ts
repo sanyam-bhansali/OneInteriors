@@ -25,7 +25,7 @@ export async function GET(req: Request) {
   if (!entered.ok) return new Response(entered.error, { status: 403, headers: NO_STORE });
 
   const secure = process.env.NODE_ENV === 'production';
-  const res = NextResponse.redirect(new URL('/studio', req.url), 303);
+  const res = NextResponse.redirect(new URL('/studio/home', req.url), 303);
   res.headers.set('cache-control', 'no-store');
   res.headers.set('referrer-policy', 'no-referrer');
   if (entered.newToken) {
