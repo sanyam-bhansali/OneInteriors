@@ -29,10 +29,10 @@ export function FinalQuoteScreen({ q }: { q: FinalQuoteView }) {
 
   return (
     <Frame>
-      <Head back="/app/choose" meta={`${q.studioName} · after measuring your flat`} />
+      <Head back={q.own ? '/app/locker' : '/app/choose'} meta={q.designFinal ? `${q.studioName} · after your design` : `${q.studioName} · after measuring your flat`} />
       <Body>
-        <Steps at={3} />
-        <h1 className="oa-title">Your final quote</h1>
+        {q.own ? null : <Steps at={3} />}
+        <h1 className="oa-title">{q.designFinal ? 'Your design final quotation' : q.own ? 'Your signed quotation' : 'Your final quote'}</h1>
 
         <div className="oa-total">
           <p className="oa-note" style={{ margin: 0 }}>
@@ -114,9 +114,10 @@ export function FinalQuoteScreen({ q }: { q: FinalQuoteView }) {
           ) : null}
         </div>
 
-        <section className="oa-card">
-          <p className="oa-label" style={{ marginTop: 0 }}>
-            Locked once you sign
+        {q.own ? null : (
+          <section className="oa-card">
+            <p className="oa-label" style={{ marginTop: 0 }}>
+              Locked once you sign
           </p>
           <ul className="oa-bullets">
             <li>The price of every line above</li>
@@ -124,12 +125,13 @@ export function FinalQuoteScreen({ q }: { q: FinalQuoteView }) {
             {/* The handover date is given once the design is complete (owner, 21 Nov 2026). */}
             <li>A handover date as soon as your design is complete</li>
           </ul>
-        </section>
+          </section>
+        )}
 
         {/* The agreement filed in their Locker at signing opens here
             (portal/documents.ts `signedQuoteDocs`): what they agreed to is
             this quote and the studio's terms, so the terms are shown. */}
-        {q.accepted ? (
+        {q.accepted && !q.designFinal ? (
           <section className="oa-card" id="agreed">
             <p className="oa-label" style={{ marginTop: 0 }}>
               What you agreed
