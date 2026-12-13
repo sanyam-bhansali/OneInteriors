@@ -502,11 +502,16 @@ describe('the customer can read the project', () => {
     const introFind = vi.fn(async () => ({ brief: { scope: null }, homeProject: { totalDays: 100 } }));
     (db.client.introduction as Record<string, unknown>).findFirst = introFind;
     const v = await finalQuoteView('q1', async () => null);
-    expect(v).toMatchObject({ id: 'q1', accepted: true, handoverDays: 100 });
+    expect(v).toMatchObject({ id: 'q1', accepted: true, own: true, designFinal: false, handoverDays: 100 });
     const quoteWhere = (ops('studioQuote.findFirst').at(-1)!.args as { where: Record<string, unknown> }).where;
-    expect(quoteWhere).toEqual({ id: 'q1', status: 'ACCEPTED' });
+    // Signed at the office: a brought-in project's quote may still read ISSUED (13 Dec 2026).
+    expect(quoteWhere).toEqual({ id: 'q1', status: { in: ['ISSUED', 'ACCEPTED'] } });
     const projWhere = (ops('homeProject.findFirst').at(-1)!.args as { where: unknown }).where;
-    expect(projWhere).toMatchObject({ signedQuoteId: 'q1', introduction: { briefId: 'b-own', source: 'STUDIO_OWN_CLIENT' } });
+    expect(projWhere).toMatchObject({
+      OR: [{ signedQuoteId: 'q1' }, { designFinalQuoteId: 'q1', designClosedAt: { not: null } }],
+      cancelledAt: null,
+      introduction: { briefId: 'b-own', source: 'STUDIO_OWN_CLIENT' },
+    });
     currentUser.value = { id: 'u-ops', role: 'OPS', phone: null, name: 'Ops' };
   });
 });

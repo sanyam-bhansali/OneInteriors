@@ -76,6 +76,8 @@ const view: FinalQuoteView = {
   number: 'AKA-2026-014',
   issuedOn: null,
   accepted: false,
+  designFinal: false,
+  own: false,
   rooms: [],
   lineCount: 5,
   workPaise: 0,

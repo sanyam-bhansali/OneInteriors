@@ -90,7 +90,8 @@ async function storeIn(folder: string, file: File, allowed: Map<string, string>,
  * (portal/documents.ts `generatedDocLink`); "" where one could not be made.
  */
 export async function signedDocUrls(keys: string[]): Promise<string[]> {
-  const origin = siteUrlFor('public');
+  // The client's own pages (a quotation, a decision, a signed copy) answer on the app host, not the public site (13 Dec 2026).
+  const origin = siteUrlFor('app');
   const filed = keys.map((k) => generatedDocLink(k, origin));
   const stored = keys.filter((_, i) => filed[i] === null);
   const signed = await signedStorageUrls(stored);
