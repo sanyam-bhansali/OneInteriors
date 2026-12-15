@@ -34,12 +34,12 @@ import { sendNotice } from '@/modules/auth/email';
 import { send } from '@/modules/messaging/sender';
 import { notify } from '@/modules/notify/service';
 import { dueDates } from '@/modules/project/payment-ledger';
-import { activeSinceOf, needsDailyPost } from '@/modules/project/reminder-rules';
+import { activeSinceOf, isPostDay, needsDailyPost } from '@/modules/project/reminder-rules';
 import { ledgerFromRows } from '@/modules/project/snag-window-store';
 import { eventsOrLegacy, snagStatus } from '@/modules/project/snag-status';
-import { addDays, calendarOf, dayFromDb, dayToDb, isWorkingDay, istDay, istMinutesOfDay } from '@/modules/project/working-days';
+import { addDays, calendarOf, dayFromDb, dayToDb, istDay, istMinutesOfDay } from '@/modules/project/working-days';
 import { chainLocks } from '@/modules/studio-design/rules';
-import { HOLD_REASONS, isHoldReason, mayApproveHold } from '@/modules/studio-hold/rules';
+import { HOLD_REASONS, holdSpans, isHoldReason, mayApproveHold } from '@/modules/studio-hold/rules';
 import { meetingLabel } from '@/modules/studio-sales/lead-rules';
 import { openTasksDue } from '@/modules/studio-sales/tasks';
 import { buildToday, istDayBounds, type TodaySection } from '@/modules/studio-sales/today-rules';
@@ -152,6 +152,7 @@ function projectSelect(from: string, to: string, sinceSite: string) {
       },
     },
     siteLogs: { where: { date: { gte: dayToDb(sinceSite) }, kind: { in: ['UPDATE', 'NOBODY'] } }, select: { date: true } },
+    holds: { where: { status: { in: ['ON', 'ENDED'] } }, select: { status: true, startedOn: true, endedOn: true } },
   } as const satisfies Prisma.HomeProjectSelect;
 }
 
@@ -174,13 +175,13 @@ function factsOf(p: ProjectRow, now: Date, today: string): ProjectFacts {
     const calendar = calendarOf(p.introduction.studio);
     const posted = new Set(p.siteLogs.map((l) => dayFromDb(l.date)));
     const firstPostDay = [...posted].sort()[0] ?? null;
-    const since = activeSinceOf({ startOn: p.startOn, stages: p.stages, firstPostDay });
+    const days = { calendar, activeSince: activeSinceOf({ startOn: p.startOn, stages: p.stages, firstPostDay }), holds: holdSpans(p.holds) };
     const missedDays: string[] = [];
     for (let i = 1; i <= SITE_LOOKBACK; i += 1) {
       const d = addDays(today, -i);
-      if (d >= since && isWorkingDay(d, calendar) && !posted.has(d)) missedDays.push(d);
+      if (isPostDay(d, days) && !posted.has(d)) missedDays.push(d);
     }
-    site = { postedToday: posted.has(today), todayIsWorkingDay: today >= since && isWorkingDay(today, calendar), missedDays };
+    site = { postedToday: posted.has(today), todayIsWorkingDay: isPostDay(today, days), missedDays };
   }
 
   return {

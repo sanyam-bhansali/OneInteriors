@@ -4,6 +4,7 @@ import {
   activeSinceOf,
   combineScores,
   isMissed,
+  isPostDay,
   missedDays,
   needsDailyPost,
   reminderParts,
@@ -135,6 +136,45 @@ describe('updateScore', () => {
       ]),
     ).toEqual({ due: 20, posted: 14, pct: 70, streakMissed: 2 });
     expect(combineScores([]).pct).toBeNull();
+  });
+});
+
+describe('days on hold (owner, 15 Dec 2026): like a day off, no post is expected', () => {
+  const on = (startedOn: string) => [{ status: 'ON', startedOn, endedOn: null }];
+  const ended = (startedOn: string, endedOn: string) => [{ status: 'ENDED', startedOn, endedOn }];
+  const late = IST('2026-10-14', '21:30');
+
+  it('sends nobody a reminder while on hold, Assured or not', () => {
+    expect(kinds(base({ plan: 'ASSURED', postedDays: new Set(), now: late, holds: on('2026-10-13') }))).toEqual([]);
+    expect(kinds(base({ now: late, holds: on('2026-10-14') }))).toEqual([]); // the day it starts
+  });
+
+  it('reminds again from the day the hold is taken off', () => {
+    expect(kinds(base({ now: late, holds: ended('2026-10-13', '2026-10-14') }))).toEqual(['supervisor', 'flag']);
+  });
+
+  it('a hold only asked for, declined or withdrawn pauses nothing', () => {
+    for (const status of ['ASKED', 'DECLINED', 'WITHDRAWN']) expect(kinds(base({ now: late, holds: [{ status, startedOn: '2026-10-13', endedOn: null }] }))).toEqual(['supervisor', 'flag']);
+  });
+
+  it('held days are passed over for "in a row", as days off are', () => {
+    // Held Tue 13: Wed 14 missed, and the working day before it is Mon 12.
+    const holds = ended('2026-10-13', '2026-10-14');
+    expect(kinds(base({ postedDays: new Set(['2026-10-12']), now: late, holds }))).toEqual(['supervisor', 'flag']);
+    expect(kinds(base({ postedDays: new Set(), now: late, holds }))).toEqual(['supervisor', 'flag', 'owner']);
+  });
+
+  it('never missed, never in the score or its streak', () => {
+    const input = { now: IST('2026-10-17', '22:00'), calendar: DEFAULT_CALENDAR, postedDays: new Set(['2026-10-12', '2026-10-13']), activeSince: '2026-10-12' };
+    expect(updateScore(input)).toEqual({ due: 6, posted: 2, pct: 33, streakMissed: 4 });
+    expect(updateScore({ ...input, holds: on('2026-10-14') })).toEqual({ due: 2, posted: 2, pct: 100, streakMissed: 0 });
+    expect(updateScore({ ...input, holds: ended('2026-10-14', '2026-10-17') })).toEqual({ due: 3, posted: 2, pct: 67, streakMissed: 1 });
+    expect(missedDays('2026-10-12', '2026-10-17', { ...input, holds: ended('2026-10-14', '2026-10-17') })).toEqual(['2026-10-17']);
+  });
+
+  it('isPostDay: site work started, a working day, not held', () => {
+    const days = { calendar: DEFAULT_CALENDAR, activeSince: '2026-10-12', holds: ended('2026-10-13', '2026-10-15') };
+    expect(['2026-10-10', '2026-10-11', '2026-10-12', '2026-10-13', '2026-10-14', '2026-10-15', '2026-10-18'].filter((d) => isPostDay(d, days))).toEqual(['2026-10-12', '2026-10-15']);
   });
 });
 

@@ -17,6 +17,8 @@ import 'server-only';
  * - owner (21:00, second missed working day in a row): MessageSender to the
  *   studio's owners.
  * - ops (21:00, Assured projects): One Interiors ops, who call the studio.
+ *
+ * A project on hold gets none of them (reminder-rules.ts `isPostDay`).
  */
 
 import { prisma } from '@/lib/prisma';
@@ -24,6 +26,7 @@ import { send } from '@/modules/messaging/sender';
 import { notify, notifyOps } from '@/modules/notify/service';
 import { siteUrlFor } from '@/lib/site';
 import { homeLabel } from '@/modules/studio/workspace-view';
+import { holdSpans } from '@/modules/studio-hold/rules';
 import { dedupeKey, recordEventOnce } from './events';
 import { activeSinceOf, needsDailyPost, reminderParts, remindersDue, updateScore, type DueReminder } from './reminder-rules';
 import { addDays, calendarOf, dayFromDb, dayToDb, istDay } from './working-days';
@@ -47,6 +50,7 @@ export async function runSiteReminders(now = new Date()): Promise<ReminderRun> {
       doneStages: true,
       stages: { orderBy: { sortOrder: 'asc' }, select: { kind: true, actualEnd: true } },
       siteLogs: { where: { date: { gte: dayToDb(since) }, kind: { in: ['UPDATE', 'NOBODY'] } }, select: { date: true } },
+      holds: { where: { status: { in: ['ON', 'ENDED'] } }, select: { status: true, startedOn: true, endedOn: true } },
       team: { select: { member: { select: { role: true, status: true, user: { select: { id: true, name: true, phone: true } } } } } },
       introduction: {
         select: {
@@ -82,6 +86,7 @@ export async function runSiteReminders(now = new Date()): Promise<ReminderRun> {
       calendar,
       postedDays,
       activeSince: activeSinceOf({ startOn: p.startOn, stages: p.stages, firstPostDay }),
+      holds: holdSpans(p.holds),
       active: true,
       plan: p.plan === 'ASSURED' ? ('ASSURED' as const) : ('BASIC' as const),
     };

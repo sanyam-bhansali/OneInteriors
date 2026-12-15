@@ -12,7 +12,7 @@
  * tests/project-hold.test.ts.
  */
 
-import { addDays, daysBetween, EVERY_DAY, isDay, onWorkingDay, type StudioCalendar } from '@/modules/project/working-days';
+import { addDays, dayFromDb, daysBetween, EVERY_DAY, isDay, onWorkingDay, type StudioCalendar } from '@/modules/project/working-days';
 import { planMove, type MovePlan, type RuleStage } from '@/modules/project/project-rules';
 
 export const HOLD_REASONS = {
@@ -81,11 +81,18 @@ export function holdDays(startedOn: string | null, endedOn: string | null, today
   return Math.max(0, daysBetween(startedOn, end));
 }
 
+/** What tells which days were held: a hold's status and its days. */
+export type HoldSpan = Pick<HoldRow, 'status' | 'startedOn' | 'endedOn'>;
+
+/** Hold rows as Prisma reads them, with their dates as days. */
+export const holdSpans = (rows: readonly { status: string; startedOn: Date | null; endedOn: Date | null }[] | null | undefined): HoldSpan[] =>
+  (rows ?? []).map((h) => ({ status: h.status, startedOn: h.startedOn ? dayFromDb(h.startedOn) : null, endedOn: h.endedOn ? dayFromDb(h.endedOn) : null }));
+
 /**
  * Whether a day fell in a hold. The day it starts counts as held; the day it
  * is taken off does not (the same days `holdDays` counts).
  */
-export function isHeldDay(day: string, holds: readonly Pick<HoldRow, 'status' | 'startedOn' | 'endedOn'>[]): boolean {
+export function isHeldDay(day: string, holds: readonly HoldSpan[]): boolean {
   return holds.some((h) => {
     if (!h.startedOn || day < h.startedOn) return false;
     return h.status === 'ON' || (h.status === 'ENDED' && h.endedOn !== null && day < h.endedOn);

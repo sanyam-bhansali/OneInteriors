@@ -40,6 +40,7 @@ import { recordEvent } from './events';
 import { settleStageAfterTicks } from './stage-settle';
 import { doneLabel } from './step-rules';
 import { addDays, calendarOf, dayFromDb, dayToDb, istDay, isWorkingDay } from './working-days';
+import { holdSpans, isHeldDay } from '@/modules/studio-hold/rules';
 import { activeSinceOf, combineScores, missedDays, needsDailyPost, updateScore, type UpdateScore } from './reminder-rules';
 import {
   REASON_WORDS,
@@ -383,7 +384,7 @@ export interface SiteCard {
   /** Day n of the project, of m planned. */
   day: number;
   of: number;
-  /** A post is expected today (started, past design, a working day for the studio). */
+  /** A post is expected today (started, past design, a working day for the studio, not on hold). */
   expected: boolean;
   today: SiteToday | null;
   openSnags: number;
@@ -416,6 +417,7 @@ export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean 
           select: { kind: true, postedAt: true, reason: true, _count: { select: { photos: true } } },
         },
         snags: { where: { status: 'OPEN' }, select: { id: true } },
+        holds: { where: { status: { in: ['ON', 'ENDED'] } }, select: { status: true, startedOn: true, endedOn: true } },
       },
     }),
   ]);
@@ -433,7 +435,7 @@ export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean 
       stage: current?.name ?? null,
       day,
       of: p.totalDays,
-      expected: working && needsDailyPost({ startOn: p.startOn, now, stages: p.stages, doneStages: p.doneStages }),
+      expected: working && !isHeldDay(today, holdSpans(p.holds)) && needsDailyPost({ startOn: p.startOn, now, stages: p.stages, doneStages: p.doneStages }),
       today: original
         ? {
             kind: original.kind === 'NOBODY' ? 'NOBODY' : 'UPDATE',
@@ -617,6 +619,7 @@ export async function siteLogForOffice(projectId: string, now = new Date()): Pro
       startOn: true,
       stages: { orderBy: { sortOrder: 'asc' }, select: { kind: true, actualEnd: true } },
       introduction: { select: { studio: { select: { workingDays: true, holidays: { select: { day: true } } } } } },
+      holds: { where: { status: { in: ['ON', 'ENDED'] } }, select: { status: true, startedOn: true, endedOn: true } },
       siteLogs: {
         where: { date: { gte: dayToDb(since) } },
         orderBy: [{ date: 'desc' }, { postedAt: 'asc' }],
@@ -692,7 +695,7 @@ export async function siteLogForOffice(projectId: string, now = new Date()): Pro
   const cal = calendarOf(p.introduction.studio);
   const posted = new Set([...byDay.values()].filter((d) => d.original).map((d) => d.day));
   const activeSince = activeSinceOf({ startOn: p.startOn, stages: p.stages, firstPostDay: first ? dayFromDb(first.date) : null });
-  const input = { now, calendar: cal, postedDays: posted, activeSince };
+  const input = { now, calendar: cal, postedDays: posted, activeSince, holds: holdSpans(p.holds) };
   const active = needsDailyPost({ startOn: p.startOn, now, stages: p.stages });
   return {
     days: [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : -1)),
@@ -721,6 +724,7 @@ export async function studioUpdateScore(now = new Date()): Promise<UpdateScore |
         doneStages: true,
         stages: { orderBy: { sortOrder: 'asc' }, select: { kind: true, actualEnd: true } },
         siteLogs: { where: { date: { gte: dayToDb(since) }, kind: { in: ['UPDATE', 'NOBODY'] } }, select: { date: true } },
+        holds: { where: { status: { in: ['ON', 'ENDED'] } }, select: { status: true, startedOn: true, endedOn: true } },
       },
       take: 200,
     }),
@@ -731,7 +735,7 @@ export async function studioUpdateScore(now = new Date()): Promise<UpdateScore |
     .map((p) => {
       const posted = new Set(p.siteLogs.map((l) => dayFromDb(l.date)));
       const firstPostDay = [...posted].sort()[0] ?? null;
-      return updateScore({ now, calendar: cal, postedDays: posted, activeSince: activeSinceOf({ startOn: p.startOn, stages: p.stages, firstPostDay }) });
+      return updateScore({ now, calendar: cal, postedDays: posted, activeSince: activeSinceOf({ startOn: p.startOn, stages: p.stages, firstPostDay }), holds: holdSpans(p.holds) });
     });
   return combineScores(scores);
 }

@@ -17,10 +17,13 @@
  *   Interiors ops, who call the studio.
  *
  * "A post" is any UPDATE or NOBODY for the day: saying honestly that nobody
- * came is an update. A day off in the studio's calendar needs no post.
+ * came is an update. A day off in the studio's calendar needs no post, and
+ * neither does a day the project was on hold: both are passed over, so the
+ * working days either side of them are still "in a row".
  */
 
-import { addDays, daysBetween, istDay, istMinutesOfDay, isWorkingDay, previousWorkingDay, type StudioCalendar } from './working-days';
+import { isHeldDay, type HoldSpan } from '@/modules/studio-hold/rules';
+import { addDays, daysBetween, istDay, istMinutesOfDay, isWorkingDay, type StudioCalendar } from './working-days';
 
 export const REMIND_AT = '18:00';
 export const FLAG_AT = '21:00';
@@ -45,14 +48,27 @@ export interface ReminderInput {
    * Earlier days are never "missed".
    */
   activeSince: string;
+  /** The project's holds (`holdSpans`); left out means never on hold. */
+  holds?: readonly HoldSpan[];
   /** False once handed over, or while the project is only in design: nobody is expected on site. */
   active: boolean;
   plan: 'BASIC' | 'ASSURED';
 }
 
+/** Whether a post is expected on this day: site work has started, the studio works that day, and the project was not on hold. */
+export function isPostDay(day: string, input: Pick<ReminderInput, 'calendar' | 'activeSince' | 'holds'>): boolean {
+  return daysBetween(input.activeSince, day) >= 0 && isWorkingDay(day, input.calendar) && !isHeldDay(day, input.holds ?? []);
+}
+
+/** The last day before this one that needed a post; null when there was none since site work started. */
+function previousPostDay(day: string, input: Pick<ReminderInput, 'calendar' | 'activeSince' | 'holds'>): string | null {
+  for (let d = addDays(day, -1); daysBetween(input.activeSince, d) >= 0; d = addDays(d, -1)) if (isPostDay(d, input)) return d;
+  return null;
+}
+
 /** Whether a working day counts as missed by `now`: no post, and 21:00 has passed (or the day is over). */
-export function isMissed(day: string, input: Pick<ReminderInput, 'now' | 'calendar' | 'postedDays' | 'activeSince'>): boolean {
-  if (daysBetween(input.activeSince, day) < 0 || !isWorkingDay(day, input.calendar) || input.postedDays.has(day)) return false;
+export function isMissed(day: string, input: Pick<ReminderInput, 'now' | 'calendar' | 'postedDays' | 'activeSince' | 'holds'>): boolean {
+  if (!isPostDay(day, input) || input.postedDays.has(day)) return false;
   const today = istDay(input.now);
   const ago = daysBetween(day, today);
   if (ago < 0) return false;
@@ -67,15 +83,14 @@ export function isMissed(day: string, input: Pick<ReminderInput, 'now' | 'calend
 export function remindersDue(input: ReminderInput): DueReminder[] {
   const day = istDay(input.now);
   if (!input.active) return [];
-  if (daysBetween(input.activeSince, day) < 0) return [];
-  if (!isWorkingDay(day, input.calendar) || input.postedDays.has(day)) return [];
+  if (!isPostDay(day, input) || input.postedDays.has(day)) return [];
   const minutes = istMinutesOfDay(input.now);
   const out: DueReminder[] = [];
   if (minutes >= REMIND_MIN) out.push({ kind: 'supervisor', day });
   if (minutes >= FLAG_MIN) {
     out.push({ kind: 'flag', day });
     if (input.plan === 'ASSURED') out.push({ kind: 'ops', day });
-    const before = previousWorkingDay(day, input.calendar);
+    const before = previousPostDay(day, input);
     if (before && isMissed(before, input)) out.push({ kind: 'owner', day });
   }
   return out;
@@ -85,7 +100,7 @@ export function remindersDue(input: ReminderInput): DueReminder[] {
 export const reminderParts = (projectId: string, r: DueReminder): [string, string, string, string] => ['reminder', projectId, r.day, r.kind];
 
 /** Working days from `from` to `to` (inclusive) that count as missed by `now`. Newest first. */
-export function missedDays(from: string, to: string, input: Pick<ReminderInput, 'now' | 'calendar' | 'postedDays' | 'activeSince'>): string[] {
+export function missedDays(from: string, to: string, input: Pick<ReminderInput, 'now' | 'calendar' | 'postedDays' | 'activeSince' | 'holds'>): string[] {
   const out: string[] = [];
   if (daysBetween(from, to) < 0) return out;
   for (let d = to; daysBetween(from, d) >= 0; d = addDays(d, -1)) if (isMissed(d, input)) out.push(d);
@@ -108,7 +123,7 @@ export interface UpdateScore {
  * `activeSince` at the earliest), the share of working days with a post.
  * A day posted late from an offline phone counts for the day it was taken.
  */
-export function updateScore(input: Pick<ReminderInput, 'now' | 'calendar' | 'postedDays' | 'activeSince'>, window = 30): UpdateScore {
+export function updateScore(input: Pick<ReminderInput, 'now' | 'calendar' | 'postedDays' | 'activeSince' | 'holds'>, window = 30): UpdateScore {
   const today = istDay(input.now);
   const start = addDays(today, -(window - 1));
   const from = daysBetween(start, input.activeSince) > 0 ? input.activeSince : start;
@@ -117,7 +132,7 @@ export function updateScore(input: Pick<ReminderInput, 'now' | 'calendar' | 'pos
   let streakMissed = 0;
   let streakOpen = true;
   for (let d = today; daysBetween(from, d) >= 0; d = addDays(d, -1)) {
-    if (!isWorkingDay(d, input.calendar)) continue;
+    if (!isPostDay(d, input)) continue;
     const isDue = d !== today || istMinutesOfDay(input.now) >= FLAG_MIN || input.postedDays.has(d);
     if (!isDue) continue;
     due += 1;
