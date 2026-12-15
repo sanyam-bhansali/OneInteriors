@@ -81,6 +81,17 @@ export function holdDays(startedOn: string | null, endedOn: string | null, today
   return Math.max(0, daysBetween(startedOn, end));
 }
 
+/**
+ * Whether a day fell in a hold. The day it starts counts as held; the day it
+ * is taken off does not (the same days `holdDays` counts).
+ */
+export function isHeldDay(day: string, holds: readonly Pick<HoldRow, 'status' | 'startedOn' | 'endedOn'>[]): boolean {
+  return holds.some((h) => {
+    if (!h.startedOn || day < h.startedOn) return false;
+    return h.status === 'ON' || (h.status === 'ENDED' && h.endedOn !== null && day < h.endedOn);
+  });
+}
+
 /** Days of every ended hold plus the one on now: the client's waiting, never ours. */
 export function totalHoldDays(holds: readonly Pick<HoldRow, 'status' | 'startedOn' | 'endedOn'>[], today: string): number {
   return holds.filter((h) => h.status === 'ON' || h.status === 'ENDED').reduce((sum, h) => sum + holdDays(h.startedOn, h.endedOn, today), 0);

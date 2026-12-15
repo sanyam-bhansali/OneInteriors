@@ -721,6 +721,22 @@ describe('Phase 2: the site feed from the daily site log (portal/site-feed-view.
     expect(at('2026-10-13T16:00:00Z')).toEqual(['2026-10-13', '2026-10-12']); // 21:30 IST
     expect(at('2026-10-11T16:00:00Z')).toEqual([]); // Sunday: not a working day
   });
+
+  it('never lists a day the project was on hold as one with no update', () => {
+    const row = leakyRow() as unknown as Record<string, unknown>;
+    const day = (d: string) => D(`${d}T00:00:00Z`);
+    // Mon 12 to Wed 14 Oct are working days with nothing posted.
+    const at = (holds: unknown[]) =>
+      toCustomerProject({ ...row, updates: [], holds } as unknown as CustomerProjectRow, SECRET.customerId, D('2026-10-14T16:00:00Z')).siteMissedDays;
+    const hold = (status: string, from: string | null, to: string | null) => ({ status, reason: 'OTHER', startedOn: from ? day(from) : null, endedOn: to ? day(to) : null });
+    expect(at([])).toEqual(['2026-10-14', '2026-10-13', '2026-10-12']);
+    // Still on hold: the day it started and every day since.
+    expect(at([hold('ON', '2026-10-13', null)])).toEqual(['2026-10-12']);
+    // Taken off on the 14th: work is expected again that day.
+    expect(at([hold('ENDED', '2026-10-12', '2026-10-14')])).toEqual(['2026-10-14']);
+    // Started and taken off the same day: nothing was paused.
+    expect(at([hold('ENDED', '2026-10-13', '2026-10-13')])).toEqual(['2026-10-14', '2026-10-13', '2026-10-12']);
+  });
 });
 
 describe('Phase 3: the tracker, moved dates and computed statuses (portal/tracker-view.ts)', () => {

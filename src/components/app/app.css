@@ -3702,6 +3702,16 @@ a.oa-match {
 a.oa-bell {
   color: #fff;
 }
+/* On a plain page head (no photo behind it) the bell is ink on a white circle. */
+.oa-page-head > a.oa-bell {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--card-line);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--card-shadow);
+}
 .oa-status {
   display: flex;
   flex-wrap: wrap;
