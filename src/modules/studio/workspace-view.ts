@@ -202,7 +202,7 @@ const dayOfIso = (iso: string) => shortDay(new Date(`${iso}T12:00:00Z`));
 export function attentionToday(rows: WorkspaceRow[]): Attention[] {
   const out: Attention[] = [];
   for (const r of rows) {
-    if (r.started && r.stage && !r.postedToday) {
+    if (r.started && r.stage && !r.postedToday && !r.onHold) {
       out.push({ kind: 'no-update', projectId: r.id, home: r.home, text: `Nothing posted for ${r.stage.label.toLowerCase()} today. ${r.customer} sees today's update in their app.` });
     }
   }

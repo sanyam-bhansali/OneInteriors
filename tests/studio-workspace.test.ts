@@ -261,6 +261,11 @@ describe('workspace rows and the attention strip', () => {
     expect(attentionToday([calm])).toEqual([]);
   });
 
+  it('asks for no update while the project is on hold; what else needs the studio still shows', () => {
+    const held = attentionToday([{ ...workspaceRow(base, NOW), onHold: true }]);
+    expect(held.map((x) => x.kind)).toEqual(['snag-overdue', 'payment', 'waiting']);
+  });
+
   it('asks for no update from a handed-over home', () => {
     const done = workspaceRow({ ...base, doneStages: ['DESIGN', 'PRODUCTION', 'SITE', 'INSTALL', 'FINISH', 'HANDOVER'], snags: [], decisions: [], paidPhases: [] }, NOW);
     expect(done.stage).toBeNull();

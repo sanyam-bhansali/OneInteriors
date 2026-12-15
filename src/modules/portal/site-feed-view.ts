@@ -24,7 +24,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { activeSinceOf, missedDays, needsDailyPost } from '@/modules/project/reminder-rules';
-import { isHeldDay } from '@/modules/studio-hold/rules';
+import { holdSpans } from '@/modules/studio-hold/rules';
 import { REASON_WORDS, countsAgainstStudio, crewFirstName, isNobodyReason, reasonSlug } from '@/modules/project/site-log-rules';
 import { addDays, calendarOf, dayFromDb, istDay } from '@/modules/project/working-days';
 
@@ -173,11 +173,11 @@ export function siteMissedDays(
   const posted = new Set<string>([...p.siteLogs.map((l) => dayFromDb(l.date)), ...(p.updates ?? []).map((u) => istDay(u.createdAt))]);
   const firstPostDay = [...posted].sort()[0] ?? null;
   const today = istDay(now);
-  const holds = (p.holds ?? []).map((h) => ({ status: h.status, startedOn: h.startedOn ? dayFromDb(h.startedOn) : null, endedOn: h.endedOn ? dayFromDb(h.endedOn) : null }));
   return missedDays(addDays(today, -(MISSED_WINDOW_DAYS - 1)), today, {
     now,
     calendar: calendarOf({ workingDays: p.studio?.workingDays, holidays: p.studio?.holidays ?? [] }),
     postedDays: posted,
     activeSince: activeSinceOf({ startOn: p.startOn, stages, firstPostDay }),
-  }).filter((day) => !isHeldDay(day, holds));
+    holds: holdSpans(p.holds),
+  });
 }
