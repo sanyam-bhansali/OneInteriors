@@ -33,10 +33,10 @@ function ExampleLocker() {
             <div className="oa-section-head">
               <h2>What your home is made of</h2>
             </div>
-            <div className="oa-cmp-mini" style={{ rowGap: 18 }}>
+            <div className="oa-mats">
               {materials.map((m) => (
-                <div key={m.part}>
-                  <span style={{ display: 'block', height: 72, borderRadius: 12, background: m.swatch }} aria-hidden />
+                <div key={m.part} className="oa-mat">
+                  <span className="oa-mat-swatch" style={{ background: m.swatch }} aria-hidden />
                   <span className="oa-meta" style={{ display: 'block', marginTop: 10, fontSize: 13 }}>
                     {m.part}
                   </span>
@@ -53,12 +53,17 @@ function ExampleLocker() {
             <div className="oa-section-head" style={{ marginTop: 8 }}>
               <h2>Documents</h2>
             </div>
-            <div style={{ borderTop: '1px solid var(--line)' }}>
+            <div className="oa-docs">
               {documents.map((d) => (
                 <div key={d.name} className="oa-doc">
-                  <div>
-                    <b>{d.name}</b>
-                    <span>{d.meta}</span>
+                  <div className="oa-doc-lead">
+                    <span className="oa-doc-badge" aria-hidden>
+                      PDF
+                    </span>
+                    <div>
+                      <b>{d.name}</b>
+                      <span>{d.meta}</span>
+                    </div>
                   </div>
                   <span style={{ color: 'var(--ink-2)' }}>
                     <Arrow />
@@ -100,14 +105,19 @@ function RealLocker({ project }: { project: MyProject }) {
             Nothing filed yet. The agreement, drawings, receipts and warranties appear here as {project.studio} adds them.
           </p>
         ) : (
-          <div style={{ borderTop: '1px solid var(--line)' }}>
+          <div className="oa-docs">
             {docs.map((d) => (
               <a key={d.id} className="oa-doc" href={d.url || undefined} target="_blank" rel="noreferrer" aria-disabled={!d.url}>
-                <div>
-                  <b>{d.title}</b>
-                  <span>
-                    {DOC_KINDS[d.kind]} · {d.meta}
+                <div className="oa-doc-lead">
+                  <span className="oa-doc-badge" data-kind={d.kind} aria-hidden>
+                    {badgeOf(d.kind, d.meta)}
                   </span>
+                  <div>
+                    <b>{d.title}</b>
+                    <span>
+                      {DOC_KINDS[d.kind]} · {d.meta}
+                    </span>
+                  </div>
                 </div>
                 <span style={{ color: 'var(--ink-2)' }}>
                   <Arrow />
@@ -127,4 +137,13 @@ export default function AppLocker() {
   const mine = useMyProject();
   if (mine.state === 'loading') return <Frame>{null}</Frame>;
   return mine.state === 'real' ? <RealLocker project={mine.project} /> : <ExampleLocker />;
+}
+
+/** The file badge on a document card (13 Dec 2026): the file's type where the line names it, else what it is. */
+function badgeOf(kind: string, meta: string): string {
+  if (/^PDF\b/.test(meta)) return 'PDF';
+  if (/^Photo\b/.test(meta)) return 'IMG';
+  if (kind === 'QUOTATION') return '₹';
+  if (kind === 'RECEIPT') return '₹';
+  return 'DOC';
 }

@@ -4090,3 +4090,500 @@ html:is([lang="hi"], [lang="mr"]) .oa :is(.oa-sub, .oa-note, .oa-row-sub, p) {
 .oa-error {
   color: #b3261e;
 }
+
+/* ───────────────────────────────────────────────────────────────────────
+ * Craft pass (owner, 13 Dec 2026: "improve the UI", with the
+ * design-taste-frontend skill's rules for an app, not its landing pages).
+ * Same screens, same 8 Oct design; only the finish changes:
+ * - Text people read is 15–16px and every grey passes 4.5:1 on the ground.
+ * - One calm press and hover: no bounce or overshoot, 1px step, scale .985.
+ * - Lists and rows stand on arrival; only the page title enters, once.
+ * - Every tap target is 44px; a figure never breaks from its unit.
+ * Kept in one block so it can be read, tuned or taken out on its own.
+ * ─────────────────────────────────────────────────────────────────────── */
+
+.oa {
+  /* 4.6:1 on --bg (was #8c8a84, 3.1:1): dates, hints and quiet labels stay readable outdoors. */
+  --ink-3: #6e6c66;
+  /* A UI ease-out that never passes its mark (the old spring overshot). */
+  --spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-in: 150ms;
+  --m-out: 120ms;
+  --m-press: 90ms;
+}
+
+/* ── Reading sizes ── */
+.oa-sub {
+  font-size: 16px;
+  line-height: 1.55;
+}
+.oa-note {
+  font-size: 15px;
+  line-height: 1.55;
+}
+.oa-row-sub {
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+/* ── Figures keep their units ── */
+.oa-stats > div {
+  min-width: 0;
+}
+.oa-stats b {
+  font-size: clamp(17px, 5.2vw, 21px);
+  font-variant-numeric: tabular-nums;
+}
+.oa-stats small {
+  white-space: nowrap;
+}
+
+/* ── Motion: one calm press and hover ── */
+.oa a,
+.oa button {
+  transition:
+    transform var(--m-out) var(--spring),
+    box-shadow var(--m-out) ease,
+    background-color var(--m-out) ease,
+    color var(--m-out) ease,
+    border-color var(--m-out) ease;
+}
+.oa a:active,
+.oa button:not([disabled]):active {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: var(--m-press);
+}
+.oa button[aria-pressed="true"],
+.oa button[aria-checked="true"],
+.oa-tab[aria-current="page"] svg {
+  animation: none;
+}
+.oa-cta:hover {
+  filter: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .oa-cta:not([disabled]):not([aria-disabled="true"]):hover {
+    transform: translateY(-1px);
+    transition-duration: var(--m-in);
+    background-color: color-mix(in srgb, var(--accent) 86%, var(--ink));
+  }
+  .oa-cta.black:not([disabled]):hover {
+    background-color: color-mix(in srgb, var(--ink) 86%, #fff);
+  }
+  .oa-cta.light:not([disabled]):hover {
+    background-color: color-mix(in srgb, #fff 90%, var(--ink));
+  }
+  .oa-cta.ghost:not([disabled]):hover {
+    background-color: rgba(241, 240, 236, 0.08);
+  }
+  .oa-cta.outline:not([disabled]):hover {
+    background-color: rgba(14, 14, 13, 0.04);
+  }
+  /* A linked row's title darkens to the accent; a linked card or document lifts 2px. */
+  a.oa-row:hover .oa-row-title,
+  button.oa-row:hover .oa-row-title {
+    color: var(--accent-ink);
+  }
+  a.oa-card:hover,
+  a.oa-doc:hover {
+    transform: translateY(-2px);
+    transition-duration: var(--m-in);
+  }
+}
+
+/* ── Arrival: the page title enters once; lists and rows stand ── */
+.oa-chips > *,
+.oa-list > *,
+.oa-days > *,
+.oa-times > *,
+.oa-suggest > *,
+.oa-grid3 > *,
+.oa-timeline > li,
+.oa-items > li,
+.oa-stats > *,
+.oa-thumbs > *,
+.oa-photo-pair > *,
+.oa-cmp-mini > *,
+[role="radiogroup"] > *,
+.oa-qrow,
+.oa-match,
+.oa-snag,
+.oa-doc,
+.oa-cmp > *,
+.oa-sub,
+.oa-welcome .copy p,
+.oa-page-head .oa-meta {
+  animation: none;
+}
+.oa-title,
+.oa-page-head h1,
+.oa-welcome h1,
+.oa-hero h1,
+.oa-section-head {
+  animation: oa-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── Tap targets ── */
+.oa-back {
+  width: 44px;
+  height: 44px;
+  margin-left: -10px;
+}
+.oa-link {
+  min-height: 44px;
+  padding: 10px 6px;
+}
+.oa :focus-visible {
+  transition: none;
+}
+
+/* ───────────────────────────────────────────────────────────────────────
+ * Surfaces v2 (owner, 13 Dec 2026: "it should be much better").
+ * The warm ground stays; what the client reads now sits on white cards:
+ * grouped rows with an icon tile each, documents with a file badge, the
+ * stats as three tiles, the current stage's steps on a card, a profile
+ * card on Me. One card recipe, one radius scale (14 / 18 / 22), one shadow.
+ * ─────────────────────────────────────────────────────────────────────── */
+
+.oa {
+  --card: #ffffff;
+  --card-line: rgba(14, 14, 13, 0.07);
+  --card-shadow: 0 1px 2px rgba(14, 14, 13, 0.04), 0 12px 32px -20px rgba(14, 14, 13, 0.22);
+  --r-sm: 14px;
+  --r-md: 18px;
+  --r-lg: 22px;
+}
+
+/* ── Page frame and headings ── */
+.oa-body {
+  gap: 20px;
+  padding: 22px 18px 32px;
+}
+.oa-page-head {
+  padding: calc(env(safe-area-inset-top, 0px) + 22px) 18px 0;
+}
+.oa-page-head h1 {
+  font-size: 38px;
+  letter-spacing: -0.045em;
+}
+.oa-section-head {
+  margin-top: 6px;
+}
+.oa-section-head h2 {
+  font-size: 21px;
+}
+
+/* ── One card recipe ── */
+.oa-card {
+  padding: 18px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+
+/* ── Grouped rows: a white card, hairlines between, an icon tile in front ── */
+.oa-list {
+  padding: 0 16px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa-list > .oa-row {
+  padding: 15px 0;
+}
+.oa-list > .oa-row:last-child {
+  border-bottom: 0;
+}
+.oa-list .oa-row {
+  border-bottom-color: var(--card-line);
+}
+.oa-row > span:first-child {
+  min-width: 0;
+}
+.oa-row-lead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.oa-row-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+.oa-row-icon[data-tone="ink"] {
+  background: #ecebe7;
+  color: var(--ink);
+}
+.oa-row-icon[data-tone="green"] {
+  background: #e3efe6;
+  color: var(--ok);
+}
+.oa-row-icon[data-tone="gold"] {
+  background: #f8ecd6;
+  color: #8a5a14;
+}
+.oa-row-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.oa-list .oa-row-title {
+  font-size: 17px;
+}
+.oa-list .oa-row-end {
+  color: var(--ink-3);
+}
+
+/* ── Stats: three tiles ── */
+.oa-stats {
+  gap: 8px;
+  border: 0;
+}
+.oa-stats > div,
+.oa-stats > div + div {
+  padding: 12px 12px 14px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa-stats b {
+  margin-top: 8px;
+}
+
+/* ── Project timeline: the stage under way stands out ── */
+.oa-tl::after {
+  background: var(--bg);
+}
+.oa-tl.now .oa-items {
+  margin-top: 12px;
+  padding: 2px 14px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa-tl.now .oa-items li {
+  border-bottom-color: var(--card-line);
+}
+.oa-tl.now .oa-items li:last-child {
+  border-bottom: 0;
+}
+.oa-flag {
+  border-radius: var(--r-sm);
+}
+
+/* ── Locker: search on a card, documents as cards with a file badge ── */
+.oa-search {
+  border-color: var(--card-line);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa-docs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.oa-docs .oa-doc {
+  padding: 12px 14px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+  color: inherit;
+}
+.oa-doc-lead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.oa-doc-lead > div {
+  min-width: 0;
+}
+.oa-doc-lead b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oa-doc .oa-doc-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 48px;
+  border-radius: 10px;
+  background: #f3e1d8;
+  color: var(--accent-ink);
+  font: 700 11px var(--mono);
+  letter-spacing: 0.02em;
+}
+.oa-doc .oa-doc-badge[data-kind="QUOTATION"],
+.oa-doc .oa-doc-badge[data-kind="RECEIPT"] {
+  background: #e3efe6;
+  color: var(--ok);
+}
+.oa-doc .oa-doc-badge[data-kind="AGREEMENT"],
+.oa-doc .oa-doc-badge[data-kind="SIGNED_AGREEMENT"] {
+  background: #ecebe7;
+  color: var(--ink);
+}
+.oa-doc .oa-doc-badge[data-kind="WARRANTY"] {
+  background: #f8ecd6;
+  color: #8a5a14;
+}
+.oa-doc[aria-disabled="true"] {
+  opacity: 0.6;
+}
+
+/* ── Me: a profile card ── */
+.oa-me {
+  padding: 18px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa-me .oa-avatar {
+  width: 60px;
+  height: 60px;
+  background: linear-gradient(140deg, var(--accent-warm), var(--accent) 55%, var(--accent-ink));
+  box-shadow: 0 8px 18px -10px rgba(186, 83, 41, 0.8);
+}
+.oa-me-home {
+  display: block;
+  margin-top: 4px;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.oa-row-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: 600 12px var(--sans);
+}
+.oa-list .oa-row-end {
+  display: inline-flex;
+  align-items: center;
+}
+.oa-group-label {
+  margin: 4px 4px -10px;
+  font: 500 13px var(--mono);
+  color: var(--ink-2);
+}
+
+/* ── Locker: what the home is made of, one card per material ── */
+.oa-mats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.oa-mat {
+  padding: 8px 8px 14px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa-mat > :not(.oa-mat-swatch) {
+  padding: 0 6px;
+}
+.oa-mat-swatch {
+  display: block;
+  height: 84px;
+  border-radius: 12px;
+  /* A soft light across the sample, so a flat colour reads as a surface. */
+  background-image: linear-gradient(150deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.06)) !important;
+  background-blend-mode: normal;
+  box-shadow: inset 0 0 0 1px rgba(14, 14, 13, 0.06);
+}
+
+/* ── On site: each day is a card, its photograph first and edge to edge ── */
+.oa-day {
+  padding: 16px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa-day .oa-section-head {
+  margin: 0;
+}
+.oa-day .oa-section-head h2 {
+  font-size: 19px;
+}
+.oa-day .oa-photo-main {
+  border-radius: 14px;
+  box-shadow: none;
+}
+.oa-day .oa-photo-pair img {
+  border-radius: 10px;
+  box-shadow: none;
+}
+.oa-day .oa-who {
+  border-color: var(--card-line);
+  background: var(--bg);
+}
+
+/* ── Chats: the conversations on a card, each avatar in its own colour ── */
+.oa .chat-rows {
+  padding: 0 14px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: var(--card-shadow);
+}
+.oa .chat-row {
+  padding: 14px 0;
+  border-bottom-color: var(--card-line);
+}
+.oa .chat-rows > li:last-child .chat-row {
+  border-bottom: 0;
+}
+.oa .chat-avatar {
+  width: 48px;
+  height: 48px;
+  background: linear-gradient(140deg, var(--accent-warm), var(--accent) 60%);
+  color: #fff;
+}
+.oa .chat-avatar[data-kind="TEAM"] {
+  background: linear-gradient(140deg, #4f8a62, var(--ok));
+}
+.oa .chat-avatar[data-kind="ONE_INTERIORS"] {
+  background: var(--ink);
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+.oa .chat-row-top b {
+  font-size: 16.5px;
+}
+.oa .chat-row-sub span {
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.oa .chat-tools input {
+  min-height: 48px;
+  border-color: var(--card-line);
+  box-shadow: var(--card-shadow);
+}
+.oa .chat-empty,
+.oa .chat-error {
+  padding: 18px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-lg);
+  background: var(--card);
+  text-align: center;
+}

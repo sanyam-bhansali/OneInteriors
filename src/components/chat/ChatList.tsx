@@ -134,7 +134,7 @@ export function ChatList({ target, empty, showHome = false, selected }: { target
         return (
           <li key={key}>
             <Link href={hrefFor(target, c)} className={`chat-row${selected === key ? ' on' : ''}`}>
-              <span className="chat-avatar" aria-hidden>
+              <span className="chat-avatar" data-kind={c.kind} aria-hidden>
                 {c.kind === 'ONE_INTERIORS' ? 'OI' : c.kind === 'TEAM' ? '⌂' : (c.title.trim()[0] ?? '?').toUpperCase()}
               </span>
               <span className="chat-row-main">
