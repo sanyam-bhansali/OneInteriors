@@ -82,7 +82,7 @@ export default async function SignInPage({
       user.role === 'OPS' || user.role === 'ADMIN'
         ? { href: '/ops', label: 'the ops console' }
         : user.role === 'STUDIO'
-          ? { href: '/studio', label: 'your studio dashboard' }
+          ? { href: '/studio/home', label: 'your studio home' }
           : { href: '/account', label: 'your project' };
 
     return (

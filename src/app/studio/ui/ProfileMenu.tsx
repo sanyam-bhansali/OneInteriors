@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Profile } from '@/modules/studio/profile';
 import type { HomePrefs } from '@/modules/studio/home-prefs';
+import { FOCUS_LABEL, WORK_FOCI } from '@/modules/studio/my-work-rules';
 import { LANG_COOKIE, LANGS, asLang, type Lang } from '@/modules/i18n/site';
 import { STUDIO_LANG_LABEL } from '@/modules/i18n/studio';
 import { setLang } from '@/components/app/i18n';
@@ -293,12 +294,22 @@ function ProfileSheet({ signOut, onClose }: { signOut: () => Promise<void>; onCl
                       ))}
                     </select>
                   </div>
+                  <div className="pfrow">
+                    <label htmlFor="pf-focus">My work shows</label>
+                    <select id="pf-focus" className="fld" style={{ maxWidth: 220 }} value={prefs.focus} onChange={(e) => edit({ ...prefs, focus: e.target.value as HomePrefs['focus'] })}>
+                      {WORK_FOCI.map((f) => (
+                        <option key={f} value={f}>
+                          {FOCUS_LABEL[f]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="hstack" style={{ justifyContent: 'space-between' }}>
                     <span className="sm muted" role="status">
                       {saved}
                     </span>
                     <span className="hstack">
-                      <button type="button" className="btn ghost sm" onClick={() => edit({ order: [], hidden: [], strip: true, landing: 'home' })}>
+                      <button type="button" className="btn ghost sm" onClick={() => edit({ order: [], hidden: [], strip: true, landing: 'home', focus: 'all' })}>
                         Reset
                       </button>
                       <button type="button" className="btn pri sm" disabled={saving} onClick={save}>

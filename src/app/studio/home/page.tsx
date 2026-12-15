@@ -48,7 +48,7 @@ export const dynamic = 'force-dynamic';
  * already asked the door (`mayOpen`); the counts come from `myToday`, which
  * is scoped to what this person may see (a salesperson's own leads only).
  */
-export default async function StudioHomePage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function StudioHomePage({ searchParams }: { searchParams: Promise<{ tab?: string; work?: string }> }) {
   const [user, member] = await Promise.all([getCurrentUser(), currentMember()]);
   /* Without the full software site mode is closed, so a supervisor stays here and is told why. */
   if (member?.role === 'SUPERVISOR' && member.fullSoftware !== false) redirect(SITE_HOME);
@@ -61,6 +61,9 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
   const allApps = member ? appsFor(member) : [...APPS];
   const prefs = member ? await myHomePrefs(member.id).catch(() => DEFAULT_HOME_PREFS) : DEFAULT_HOME_PREFS;
   const tiles = homeTiles(allApps, prefs);
+  const sp = await searchParams;
+  /* My work's focus (owner, 13 Dec 2026): the person's own, unless they asked for everything. */
+  const focus = sp.work === 'all' ? 'all' : prefs.focus;
   /* A director (owner, 24 Nov 2026): projects first; Leads and Quotations under More, read only. */
   const director = member ? isDirector(member) : false;
   /* No Team or Product master for a director (owner, 24 Nov 2026: "Remove team and product master option"). */
@@ -86,11 +89,11 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
     /* The owner's (and a PM's) "N project closures remaining". */
     member && ['OWNER', 'PM'].includes(member.role) ? closuresRemainingFor().catch(() => null) : Promise.resolve(null),
     /* My work (owner, 15 Oct 2026): Today, Next 3 days, Missed — the first thing on every home. */
-    member ? workFor(member, new Date()).then((r) => r?.work ?? null).catch(() => null) : Promise.resolve(null),
+    member ? workFor(member, new Date(), { focus }).then((r) => r?.work ?? null).catch(() => null) : Promise.resolve(null),
     /* Office meetings (owner, 27 Oct 2026): ones asked of them, and suggested times on theirs. */
     /* Each panel degrades to empty on its own (owner, 24 Nov 2026: protect from crashing): a failed count never takes the home down. */
     member ? meetingsWaiting(member).catch(() => 0) : Promise.resolve(0),
-    searchParams,
+    Promise.resolve(sp),
     /* New projects to assign a designer to (owner, 13 Nov 2026): null for those who do not assign. */
     member && ['OWNER', 'PM', 'DESIGNER'].includes(member.role) ? newProjectsForMe().catch(() => null) : Promise.resolve(null),
   ]);
@@ -100,6 +103,8 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
   const open = studio ? crmIsOpen({ status: studio.status, submittedForReview: hasSubmittedForReview(studio.onboardingSteps) }) : false;
   const prompt = member?.role === 'OWNER' && member.status === 'ACTIVE' && open ? quizPrompt(studio?.setupQuiz ?? null) : null;
   if (prompt === 'quiz') redirect(SETUP_PATH);
+  /* A studio still setting up has no home yet: /studio sends it to its next onboarding step (the bare address now opens here). */
+  if (studio && !open) redirect('/studio');
   /* Apps their studio does not have yet: greyed "Coming soon" tiles, owner only. */
   const soon = member ? comingSoonApps(member) : [];
 
@@ -252,7 +257,7 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
           ) : null}
         </div>
 
-        {work ? <MyWork work={work} /> : null}
+        {work ? <MyWork work={work} chosen={prefs.focus} /> : null}
 
 
         <section aria-labelledby="h-apps" className="hm-desk" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { audienceFor, isAlwaysAllowed, normaliseHost, route, type HostEnv } from '@/lib/host';
@@ -36,7 +36,7 @@ describe('reading the host', () => {
     /**
      * A prefix match on "studio." would serve our practice software from
      * `studio.someone-elses-domain.example` the moment they pointed it at this
-     * deployment — a domain we do not control, showing a login that looks like
+     * deployment â€” a domain we do not control, showing a login that looks like
      * ours. Exact matches only.
      */
     expect(audienceFor('studio.oneinteriors.in.evil.example', SPLIT)).toBe('all');
@@ -65,7 +65,7 @@ describe('reading the host', () => {
 
 describe('the studio host', () => {
   it('serves the practice software at the root', () => {
-    expect(route(STUDIO, '/', SPLIT)).toEqual({ kind: 'rewrite', to: '/studio' });
+    expect(route(STUDIO, '/', SPLIT)).toEqual({ kind: 'rewrite', to: '/studio/home' });
   });
 
   it('keeps studio paths and the application form', () => {
@@ -100,7 +100,7 @@ describe('the ops host', () => {
 });
 
 describe('the apex, while the marketplace is closed', () => {
-  it('leaves the root alone — the waitlist is a separate deployment', () => {
+  it('leaves the root alone â€” the waitlist is a separate deployment', () => {
     expect(route(APEX, '/', SPLIT)).toEqual({ kind: 'next' });
   });
 
@@ -117,7 +117,7 @@ describe('the apex, while the marketplace is closed', () => {
   });
 
   it('hides the roster and the verification page too', () => {
-    // "A bare waitlist page only" — these are marketing, but they are still
+    // "A bare waitlist page only" â€” these are marketing, but they are still
     // the marketplace showing itself before it opens.
     expect(route(APEX, '/studios', SPLIT)).toEqual({ kind: 'redirect', to: '/' });
     expect(route(APEX, '/studios/openplan-studio', SPLIT)).toEqual({ kind: 'redirect', to: '/' });
@@ -160,7 +160,7 @@ describe('one origin, the way it runs today', () => {
   });
 });
 
-// ── The link inside the email ────────────────────────────────────────
+// â”€â”€ The link inside the email â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe('magic-link base URLs', () => {
   const env = {
@@ -195,7 +195,7 @@ describe('magic-link base URLs', () => {
      * The whole reason this is checked rather than trusted. `Host` is
      * attacker-controlled on some stacks, and a link built from it unchecked
      * is a phishing link carrying our name, our wording and a real working
-     * token — sent by us, to an address we chose.
+     * token â€” sent by us, to an address we chose.
      */
     for (const evil of [
       'evil.example',
@@ -213,7 +213,7 @@ describe('magic-link base URLs', () => {
   });
 });
 
-// ── The status code, not just the body ───────────────────────────────
+// â”€â”€ The status code, not just the body â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe('a hidden path answers 404, not 200 with a 404 page', () => {
   it('the middleware sets an explicit status on the notFound rewrite', () => {
@@ -226,7 +226,7 @@ describe('a hidden path answers 404, not 200 with a 404 page', () => {
      * each returned HTTP 200. Every manual check passed, because a browser
      * shows you the body.
      *
-     * Nothing leaked — the wall itself held. The cost is that each hidden
+     * Nothing leaked â€” the wall itself held. The cost is that each hidden
      * path becomes a crawlable, indexable page, which is the opposite of
      * what the host split is for: the marketplace we are keeping out of
      * sight would be advertised to search engines from the studio host.
@@ -236,7 +236,7 @@ describe('a hidden path answers 404, not 200 with a 404 page', () => {
      * runtime test that does not exist.
      */
     const src = readFileSync(join(__dirname, '..', 'src/middleware.ts'), 'utf8');
-    // To the end of the statement, not to the first `)` — the first one
+    // To the end of the statement, not to the first `)` â€” the first one
     // closes `new URL(...)` and the init object we care about comes after it.
     const rewrite = /NextResponse\.rewrite\(\s*new URL\('\/404'[^;]*/.exec(src);
 
@@ -250,7 +250,7 @@ describe('a hidden path answers 404, not 200 with a 404 page', () => {
   it('has a not-found page of our own for that rewrite to land on', () => {
     /**
      * Without `app/not-found.tsx`, the rewrite above lands on Next's built-in
-     * "404: This page could not be found." — the framework's font, on white,
+     * "404: This page could not be found." â€” the framework's font, on white,
      * with no link anywhere. That is what every miss looked like for months.
      *
      * Asserted on the file rather than on its contents, because the copy will
@@ -275,7 +275,7 @@ describe('the cookie pre-filter cannot redirect to the page it is refusing', () 
    *
    *     path === '/ops' || path.startsWith('/ops/') || audienceFor(host) === 'ops'
    *
-   * and on the ops subdomain that last clause is true for EVERY path — so it
+   * and on the ops subdomain that last clause is true for EVERY path â€” so it
    * fired on `/sign-in`, found no session cookie, and redirected to
    * `/sign-in`. Which it then refused again.
    *
@@ -301,7 +301,7 @@ describe('the cookie pre-filter cannot redirect to the page it is refusing', () 
   });
 
   it('the middleware applies that list to the pre-filter, not only to routing', () => {
-    // Source-level, because middleware cannot run here — and because the
+    // Source-level, because middleware cannot run here â€” and because the
     // failure was precisely that one of the two decisions dropped the check.
     const src = readFileSync(join(__dirname, '..', 'src/middleware.ts'), 'utf8');
     const filter = /const servingOps =[\s\S]*?;/.exec(src);
@@ -312,7 +312,7 @@ describe('the cookie pre-filter cannot redirect to the page it is refusing', () 
     ).toMatch(/isAlwaysAllowed/);
   });
 
-  it('ops paths are still filtered — the fix must not open the console', () => {
+  it('ops paths are still filtered â€” the fix must not open the console', () => {
     // The obvious wrong fix is to loosen the condition until the loop stops.
     expect(isAlwaysAllowed('/ops')).toBe(false);
     expect(isAlwaysAllowed('/ops/applications')).toBe(false);
@@ -321,8 +321,8 @@ describe('the cookie pre-filter cannot redirect to the page it is refusing', () 
 
 describe('the sign-in page offers only what the host can deliver', () => {
   /**
-   * `ops.oneinteriors.in/sign-in` showed the customer WhatsApp form — name,
-   * mobile number, "send me a code" — as the primary action.
+   * `ops.oneinteriors.in/sign-in` showed the customer WhatsApp form â€” name,
+   * mobile number, "send me a code" â€” as the primary action.
    *
    * It could never have worked. Every customer route 404s on the ops and
    * studio hosts, so a customer who completed that form would have signed in
@@ -360,7 +360,7 @@ describe('the whole sign-in round trip is reachable on every host', () => {
   /**
    * `/set-password` was not on the allow-list, so ops.oneinteriors.in 404'd
    * it. Redeeming an approval link signed you in, redirected you to choose a
-   * password, and dead-ended on the page meant to finish the job — a real
+   * password, and dead-ended on the page meant to finish the job â€” a real
    * session, and nothing at the address.
    *
    * Second time a path in this round trip has been missed; `/sign-in` was left
@@ -378,7 +378,7 @@ describe('the whole sign-in round trip is reachable on every host', () => {
   });
 
   it('is the same list the cookie pre-filter skips', () => {
-    // Being routable is not enough — the /ops pre-filter runs afterwards, and
+    // Being routable is not enough â€” the /ops pre-filter runs afterwards, and
     // a path it acts on will bounce a signed-out visitor to /sign-in even
     // though route() let it through.
     for (const path of ['/sign-in', '/auth/verify', '/set-password']) {
@@ -402,7 +402,7 @@ describe('the whole sign-in round trip is reachable on every host', () => {
      * A studio copies `/f/<slug>` from the studio host and pastes it into an
      * Instagram bio, where strangers open it on whatever host the link
      * carries. Off this list it is dead for everybody except the studio that
-     * tested it while signed in — which is exactly how the `/set-password`
+     * tested it while signed in â€” which is exactly how the `/set-password`
      * and `/sign-in` failures went unnoticed.
      */
     expect(isAlwaysAllowed('/f/teakline-studio')).toBe(true);
