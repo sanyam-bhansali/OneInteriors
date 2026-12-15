@@ -190,8 +190,7 @@ function RealSite({ project }: { project: MyProject }) {
           ) : it.kind === "note" ? (
             <section
               key={it.key}
-              className="flex flex-col gap-3"
-              style={{ borderTop: "1px solid var(--line)", paddingTop: 14 }}
+              className="oa-day flex flex-col gap-3"
             >
               <div className="oa-section-head">
                 <h2>{dayLabel(it.u.at)}</h2>
@@ -303,8 +302,7 @@ function SiteDayView({
   }
   return (
     <section
-      className="flex flex-col gap-3"
-      style={{ borderTop: "1px solid var(--line)", paddingTop: 14 }}
+      className="oa-day flex flex-col gap-3"
     >
       <div className="oa-section-head">
         <h2>{title}</h2>
