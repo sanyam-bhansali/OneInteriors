@@ -112,8 +112,8 @@ describe('wiring', () => {
     const store = readFileSync('src/modules/petty-cash/store.ts', 'utf8');
     expect(store).toContain("return { ok: false, error: 'Take a photo of the bill. It is needed.' }");
     const ui = readFileSync('src/app/studio/site/cash/CashUi.tsx', 'utf8');
-    expect(ui).toContain('<optgroup label="My sites">');
-    expect(ui).toContain('<optgroup label="Other sites">');
+    expect(ui).toContain("<optgroup label={t('mySites')}>");
+    expect(ui).toContain("<optgroup label={t('otherSites')}>");
   });
 
   it('only accounts gives cash and reviews', () => {

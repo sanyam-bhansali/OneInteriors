@@ -130,6 +130,18 @@ export const lifecycleWords = {
     hi: 'कोई कमी बाकी नहीं है। साइन-ऑफ़ का मतलब है कि आपका घर तय के अनुसार सौंप दिया गया; आपकी वारंटी आज से शुरू होती है।',
     mr: 'कोणतीही त्रुटी उरलेली नाही. साइन-ऑफ म्हणजे तुमचे घर ठरल्याप्रमाणे सोपवले गेले; तुमची वॉरंटी आजपासून सुरू होते.',
   },
+  'life.signoff.ask': {
+    en: 'Your home is handed over as agreed? This cannot be undone: your warranty starts today.',
+    hi: 'क्या आपका घर तय के अनुसार सौंप दिया गया है? इसे वापस नहीं किया जा सकता: आपकी वारंटी आज से शुरू होगी।',
+    mr: 'तुमचे घर ठरल्याप्रमाणे सोपवले गेले का? हे परत घेता येणार नाही: तुमची वॉरंटी आजपासून सुरू होईल.',
+  },
+  'life.signoff.yes': { en: 'Yes, sign off', hi: 'हाँ, साइन-ऑफ़ करें', mr: 'हो, साइन-ऑफ करा' },
+  'life.signoff.notYet': { en: 'Not yet', hi: 'अभी नहीं', mr: 'आत्ता नाही' },
+  'life.sign.gst': {
+    en: 'GST is extra. Your payment plan adds {gst} of GST to this quotation, on the later stages. With it, the project comes to {total}.',
+    hi: 'GST अलग है। आपकी भुगतान योजना में इस कोटेशन पर {gst} GST जुड़ता है, बाद के चरणों में। उसके साथ प्रोजेक्ट {total} का होता है।',
+    mr: 'GST वेगळा आहे. तुमच्या पेमेंट योजनेत या कोटेशनवर {gst} GST जोडला जातो, नंतरच्या टप्प्यांत. त्यासह प्रोजेक्ट {total} चा होतो.',
+  },
   'life.signoff.button': { en: 'Sign off the handover', hi: 'हैंडओवर पर साइन-ऑफ़ करें', mr: 'हँडओव्हरवर साइन-ऑफ करा' },
   'life.signoff.done': { en: 'Signed off. Your warranty runs until {date}.', hi: 'साइन-ऑफ़ हो गया। आपकी वारंटी {date} तक है।', mr: 'साइन-ऑफ झाले. तुमची वॉरंटी {date} पर्यंत आहे.' },
   'life.signoff.failed': { en: 'Could not sign off. Try again.', hi: 'साइन-ऑफ़ नहीं हो सका। फिर कोशिश करें।', mr: 'साइन-ऑफ झाले नाही. पुन्हा प्रयत्न करा.' },

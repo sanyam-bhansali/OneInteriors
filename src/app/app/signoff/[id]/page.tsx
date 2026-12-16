@@ -42,6 +42,7 @@ export default async function SignoffPage({
       hash={d.hash}
       changedSince={d.changedSince}
       signed={d.signed}
+      gst={d.gst}
     >
       {d.kind === "AGREEMENT" ? (
         <div

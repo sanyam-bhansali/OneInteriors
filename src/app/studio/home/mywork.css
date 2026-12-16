@@ -111,11 +111,15 @@
   border-top: 1px solid var(--line);
 }
 .oi-studio .mw-month > summary {
+  justify-content: flex-start;
   cursor: pointer;
   list-style: none;
 }
 .oi-studio .mw-month > summary::-webkit-details-marker {
   display: none;
+}
+.oi-studio .mw-month > summary > .chip {
+  margin-left: auto;
 }
 .oi-studio .mw-month > summary::before {
   content: '▸';

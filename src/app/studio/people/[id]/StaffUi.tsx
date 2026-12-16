@@ -58,6 +58,7 @@ export function ProfileBox({ r }: { r: StaffRecordView }) {
   return (
     <form
       className="card flex flex-wrap items-end gap-2"
+      style={{ flexDirection: 'row' }}
       onSubmit={(e) => {
         e.preventDefault();
         run(() => saveProfileAction({ memberId: r.memberId, designation, joinedOn, address }));

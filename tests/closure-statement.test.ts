@@ -172,7 +172,7 @@ describe('money due', () => {
 
 describe('money due: filter and sort (owner, 5 Dec 2026)', () => {
   const r = (customer: string, total: number, paid: number, nextStage: string | null, idx: number, due: number): MoneyDueRow => ({
-    id: customer, label: `${customer} site`, customer, totalPaise: total, paidPaise: paid, remainingPaise: total - paid, nextStage, nextStageIndex: idx, nextDuePaise: due,
+    id: customer, label: `${customer} site`, customer, totalPaise: total, paidPaise: paid, remainingPaise: total - paid, nextStage, nextStageIndex: idx, nextDuePaise: due, extraDuePaise: 0,
   });
   const rows = [
     r('Kunal', 100, 0, 'Booking advance', 0, 10),

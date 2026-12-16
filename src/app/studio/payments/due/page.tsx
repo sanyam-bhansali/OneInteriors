@@ -41,7 +41,7 @@ export default async function MoneyDuePage({ searchParams }: { searchParams: Pro
         <div>
           <h1>Money due</h1>
           <p className="muted" style={{ maxWidth: '72ch' }}>
-            Who owes how much. Paid is what your team recorded. Remaining is the total less paid. Due now is what is still open on the stage to ask for next. Click a column to sort; click again to flip it.
+            Who owes how much. Paid is what your team recorded. Remaining is the total less paid. Due now is what is still open on the stage to ask for next, with approved extra work not yet paid. Click a column to sort; click again to flip it.
           </p>
         </div>
         <div className="hstack">
@@ -111,7 +111,10 @@ export default async function MoneyDuePage({ searchParams }: { searchParams: Pro
                   <td className="mono text-right">{formatINR(r.paidPaise)}</td>
                   <td className="mono text-right font-semibold">{formatINR(r.remainingPaise)}</td>
                   <td className="mono text-right">{r.nextDuePaise > 0 ? formatINR(r.nextDuePaise) : '—'}</td>
-                  <td className="sm">{r.nextStage ?? (r.remainingPaise > 0 ? '—' : 'Paid in full')}</td>
+                  <td className="sm">
+                    {r.nextStage ?? (r.remainingPaise > 0 ? '—' : 'Paid in full')}
+                    {r.extraDuePaise > 0 ? <span className="muted"> + extra work {formatINR(r.extraDuePaise)}</span> : null}
+                  </td>
                 </tr>
               ))}
               <tr>

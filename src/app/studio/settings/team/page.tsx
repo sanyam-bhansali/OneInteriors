@@ -110,10 +110,10 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
             <span className="muted sm">Everyone signs in with their mobile number. A project manager or site supervisor only sees the sites listed against them.</span>
           </div>
           <div className="tscroll">
-            <table className="tbl" style={{ minWidth: 1020 }}>
+            <table className="tbl" style={{ minWidth: 940 }}>
               <thead>
                 <tr>
-                  {['Name', 'Role', 'Can see', 'Sales role and reports to', 'Last active', 'Language', 'Status'].map((h) => (
+                  {['Name', 'Role', 'Can see', 'Sales role and reports to', 'Last active', 'Status'].map((h) => (
                     <th key={h} scope="col">
                       {h}
                     </th>
@@ -160,9 +160,11 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                         <span className="muted sm">—</span>
                       )}
                     </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{p.lastActive ?? '—'}</td>
-                    <td style={{ whiteSpace: 'nowrap' }} className="muted">
-                      {p.language}
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {p.lastActive ?? '—'}
+                      <div className="muted sm" style={{ marginTop: 3 }}>
+                        {p.language}
+                      </div>
                     </td>
                     <td>
                       <span className={p.status === 'ACTIVE' ? 'chip good' : p.status === 'SUSPENDED' ? 'chip bad' : 'chip warn'}>

@@ -93,6 +93,17 @@ export function formatINR(
   return `${negative ? '-' : ''}${symbol ? '₹' : ''}${body}`;
 }
 
+/**
+ * What is left, in whole rupees, so that it adds up with the total and the
+ * paid figure printed beside it: each is cut to the rupee, and cutting the
+ * balance on its own could leave the three ₹1 apart (16 Dec 2026). A balance
+ * that is not simply total less paid prints as it is.
+ */
+export function formatBalanceINR(total: Paise, paid: Paise, balance: Paise): string {
+  const whole = (Math.trunc(total / PAISE_PER_RUPEE) - Math.trunc(paid / PAISE_PER_RUPEE)) * PAISE_PER_RUPEE;
+  return formatINR(Math.abs(whole - balance) < PAISE_PER_RUPEE ? whole : balance);
+}
+
 /** For cards and charts, where the exact rupee is noise. 850000000 -> "₹85 L" */
 export function formatINRCompact(paise: Paise): string {
   assertInteger(paise);

@@ -46,9 +46,9 @@ export const snags = {
   'snags.walk': { en: 'Handover walk-through, {date}', hi: 'हैंडओवर पर साथ में जाँच, {date}', mr: 'हँडओव्हरला एकत्र पाहणी, {date}' },
   'snags.walkNoDate': { en: 'Handover walk-through', hi: 'हैंडओवर पर साथ में जाँच', mr: 'हँडओव्हरला एकत्र पाहणी' },
   'snags.walkBody': {
-    en: 'We walk the flat with you room by room and add everything here. The last payment is due only once these are closed.',
-    hi: 'हम आपके साथ फ़्लैट का हर कमरा देखते हैं और सब कुछ यहाँ जोड़ते हैं। आख़िरी भुगतान तभी देना है जब ये सब ठीक हो जाएँ।',
-    mr: 'आम्ही तुमच्यासोबत फ्लॅटची प्रत्येक खोली पाहतो आणि सगळे इथे नोंदवतो. हे सगळे दुरुस्त झाल्यावरच शेवटचे पेमेंट द्यायचे.',
+    en: 'Once your payments are up to date, we walk the flat with you room by room and add everything here. Your warranty starts after these are fixed.',
+    hi: 'भुगतान पूरे होने पर हम आपके साथ फ़्लैट का हर कमरा देखते हैं और सब कुछ यहाँ जोड़ते हैं। इनके ठीक होने के बाद आपकी वारंटी शुरू होती है।',
+    mr: 'पेमेंट पूर्ण झाल्यावर आम्ही तुमच्यासोबत फ्लॅटची प्रत्येक खोली पाहतो आणि सगळे इथे नोंदवतो. हे दुरुस्त झाल्यावर तुमची वॉरंटी सुरू होते.',
   },
 
   // Phase 4: the customer closes a snag — Confirm or Not fixed, before and after side by side.

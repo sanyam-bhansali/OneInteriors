@@ -497,7 +497,7 @@ function Payments({
   );
 }
 
-/** Every option chosen on a decision, and what together they add (trust fix 7). */
+/** Every option chosen on a decision, and what together they add (trust fix 7). `contractPaise` is today's total: the changes and any GST are in it. */
 function Changes({ changes, contractPaise }: { changes: MyProject['changes']; contractPaise: number | null }) {
   return (
     <section className="oa-card oa-changes">
@@ -507,7 +507,7 @@ function Changes({ changes, contractPaise }: { changes: MyProject['changes']; co
       <b className="big">{changes.totalPaise ? `+${formatINR(changes.totalPaise)}` : 'Nothing added'}</b>
       <p className="oa-note">
         Across {changes.items.length} decision{changes.items.length === 1 ? '' : 's'}
-        {contractPaise !== null && changes.totalPaise ? `. Now ${formatINR(contractPaise + changes.totalPaise)} in all, before GST.` : '.'}
+        {contractPaise !== null && changes.totalPaise ? `. Now ${formatINR(contractPaise)} in all.` : '.'}
       </p>
       <ul>
         {changes.items.map((c) => (

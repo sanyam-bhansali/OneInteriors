@@ -1271,11 +1271,13 @@
   color: var(--ink-2);
   font-size: 15px;
 }
+/* Typing boxes are 16px or more: an iPhone zooms the page into anything smaller. */
 .oa-search input {
   flex: 1;
   border: 0;
   background: transparent;
   font: inherit;
+  font-size: 16px;
   color: var(--ink);
   outline: none;
 }
@@ -1949,7 +1951,7 @@
   min-width: 0;
   border: 0;
   background: transparent;
-  font: 400 15px var(--sans);
+  font: 400 16px var(--sans);
   color: var(--ink);
   outline: none;
 }

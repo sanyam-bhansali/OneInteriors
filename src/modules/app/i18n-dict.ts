@@ -258,7 +258,7 @@ export const DICT = {
   'chats.noHits': { en: 'No messages with those words.', hi: 'इन शब्दों वाला कोई संदेश नहीं।', mr: 'या शब्दांचा कोणताही संदेश नाही.' },
   'chats.noArchived': { en: 'Nothing archived.', hi: 'कुछ भी संग्रहीत नहीं।', mr: 'काहीही संग्रहित नाही.' },
   'chats.start': { en: 'Start the conversation', hi: 'बातचीत शुरू करें', mr: 'संवाद सुरू करा' },
-  'chats.private': { en: 'Your phone number stays private: your studio sees your name, not your number.', hi: 'आपका फ़ोन नंबर निजी रहता है: स्टूडियो आपका नाम देखता है, नंबर नहीं।', mr: 'तुमचा फोन नंबर खाजगी राहतो: स्टुडिओला तुमचे नाव दिसते, नंबर नाही.' },
+  'chats.private': { en: 'Messages here go to your studio. They can also see your phone number, to call you about your home.', hi: 'यहाँ के संदेश आपके स्टूडियो को जाते हैं। घर के काम के लिए कॉल करने को वे आपका फ़ोन नंबर भी देख सकते हैं।', mr: 'इथले संदेश तुमच्या स्टुडिओकडे जातात. घराच्या कामासाठी कॉल करायला त्यांना तुमचा फोन नंबरही दिसतो.' },
   'chat.opening': { en: 'Opening…', hi: 'खुल रहा है…', mr: 'उघडत आहे…' },
   'chat.first': { en: 'No messages yet. Say hello; everyone in this conversation sees it.', hi: 'अभी कोई संदेश नहीं। नमस्ते कहें; इस बातचीत में सब देखेंगे।', mr: 'अजून संदेश नाहीत. नमस्कार म्हणा; या संवादातील सर्वांना दिसेल.' },
   'chat.message': { en: 'Message', hi: 'संदेश', mr: 'संदेश' },

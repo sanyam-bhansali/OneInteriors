@@ -501,14 +501,14 @@ export function checkFixBy(day: unknown, now: Date): { ok: true; day: string } |
 
 /**
  * Who a snag may be given to: an active owner, or a PM or supervisor on this
- * project. Accounts never fix things.
+ * project. Accounts never fix things, and nor does a director (16 Dec 2026).
  */
 export async function assigneesFor(projectId: string, studioId: string): Promise<{ id: string; name: string; role: string }[]> {
   const members = await prisma.studioMember.findMany({
     where: {
       studioId,
       status: 'ACTIVE',
-      OR: [{ role: 'OWNER' }, { role: { in: ['PM', 'SUPERVISOR'] }, projects: { some: { homeProjectId: projectId } } }],
+      OR: [{ role: 'OWNER', director: false }, { role: { in: ['PM', 'SUPERVISOR'] }, projects: { some: { homeProjectId: projectId } } }],
     },
     select: { id: true, role: true, user: { select: { name: true } } },
     orderBy: { createdAt: 'asc' },

@@ -12,6 +12,7 @@ import { QuotationDocument } from '../../../quotations/doc/QuotationDocument';
 import { ElectricalBillDoc } from '../../../quotations/doc/ElectricalBillDoc';
 import { ExtrasAfterSignOff } from '../ExtrasAfterSignOff';
 import { PrintStatement } from '../statement/PrintStatement';
+import { formatBalanceINR, formatINR } from '@/lib/money';
 import '../../../quotations/doc/quote-doc.css';
 
 export const metadata: Metadata = { title: 'Final PDF', robots: { index: false, follow: false } };
@@ -27,7 +28,7 @@ export const dynamic = 'force-dynamic';
  * as the Payments tab and the Statement.
  */
 
-const inr = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
+const inr = (paise: number) => formatINR(paise);
 
 export default async function FinalPdfPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -96,7 +97,7 @@ export default async function FinalPdfPage({ params }: { params: Promise<{ id: s
                   </tr>
                   <tr>
                     <td style={{ fontWeight: 700 }}>Pending</td>
-                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{inr(s.totals.remainingPaise)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatBalanceINR(s.totals.totalPaise, s.totals.paidPaise, s.totals.remainingPaise)}</td>
                   </tr>
                 </tbody>
               </table>

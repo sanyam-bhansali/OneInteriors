@@ -97,11 +97,10 @@ export function DesignCard({
         </div>
       ) : null}
 
-      {booked.map((v) => (
-        <VisitCard key={v.id} visit={v} owner={owner} onChanged={onChanged} />
-      ))}
+      {/* Once the design is done, nothing is left to fill in or meet about (16 Dec 2026); a form already sent stays readable. */}
+      {design.done ? null : booked.map((v) => <VisitCard key={v.id} visit={v} owner={owner} onChanged={onChanged} />)}
 
-      {design.requirementForm ? (
+      {design.requirementForm && (!design.done || design.requirementForm === 'filled') ? (
         <Link href="/app/requirements" className="oa-row" style={{ textDecoration: 'none' }} data-testid="requirements-row">
           <span>
             <span className="oa-row-title">{design.requirementForm === 'filled' ? 'Your requirement form' : 'Fill in your requirement form'}</span>
@@ -113,7 +112,7 @@ export function DesignCard({
         </Link>
       ) : null}
 
-      {design.moodBoard.shared ? (
+      {design.moodBoard.shared && !design.done ? (
         <Link href="/app/project/moodboard" className="oa-row" style={{ textDecoration: 'none' }}>
           <span>
             <span className="oa-row-title">Fill your mood board</span>
@@ -246,7 +245,7 @@ function Drawing({ d, url, owner, onChanged }: { d: Design['drawings'][number]; 
           <label className="oa-meta" htmlFor={`c-${d.id}`}>
             The codes or names you picked
           </label>
-          <textarea id={`c-${d.id}`} value={comment} onChange={(e) => setComment(e.target.value)} rows={2} maxLength={1000} style={{ width: '100%', font: 'inherit', padding: 8, borderRadius: 8, border: '1px solid var(--line)' }} />
+          <textarea id={`c-${d.id}`} value={comment} onChange={(e) => setComment(e.target.value)} rows={2} maxLength={1000} style={{ width: '100%', font: 'inherit', fontSize: 16, padding: 8, borderRadius: 8, border: '1px solid var(--line)' }} />
           <button type="button" className="oa-cta" disabled={busy || comment.trim().length < 2} onClick={() => void send('APPROVED')} style={{ alignSelf: 'flex-start' }}>
             Send my pick
           </button>
@@ -267,7 +266,7 @@ function Drawing({ d, url, owner, onChanged }: { d: Design['drawings'][number]; 
           <label className="oa-meta" htmlFor={`c-${d.id}`}>
             What would you like changed?
           </label>
-          <textarea id={`c-${d.id}`} value={comment} onChange={(e) => setComment(e.target.value)} rows={3} maxLength={1000} style={{ width: '100%', font: 'inherit', padding: 8, borderRadius: 8, border: '1px solid var(--line)' }} />
+          <textarea id={`c-${d.id}`} value={comment} onChange={(e) => setComment(e.target.value)} rows={3} maxLength={1000} style={{ width: '100%', font: 'inherit', fontSize: 16, padding: 8, borderRadius: 8, border: '1px solid var(--line)' }} />
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="oa-cta" disabled={busy || comment.trim().length < 3} onClick={() => void send('CHANGES')}>
               Send to your designer

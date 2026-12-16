@@ -37,6 +37,8 @@ import { clientName, firstName, homeLabel, placeLabel } from '@/modules/studio/w
 import { langOfLocale } from '@/modules/i18n/studio';
 import { asSpeechLang, listen, type Heard, type SpeechLang, type TickItem } from '@/modules/speech';
 import { recordEvent } from './events';
+import { isSnagsClosedStep } from './lifecycle-rules';
+import { openSnagsOn } from './snag-flow';
 import { settleStageAfterTicks } from './stage-settle';
 import { doneLabel } from './step-rules';
 import { addDays, calendarOf, dayFromDb, dayToDb, istDay, isWorkingDay } from './working-days';
@@ -57,7 +59,7 @@ import { readVoice, signedPhotoMap, unstoredAllowed } from './site-log-storage';
 /* Studio OS Phase 3: a step waiting for a client payment (material procurement, dispatch) is not ticked. */
 import { lockedSteps } from '@/modules/studio-crews/locks';
 
-export type SiteError = ParseError | 'sign_in' | 'not_yours' | 'not_your_role' | 'gone' | 'crew' | 'items' | 'busy' | 'locked';
+export type SiteError = ParseError | 'sign_in' | 'not_yours' | 'not_your_role' | 'gone' | 'crew' | 'items' | 'busy' | 'locked' | 'snags_open';
 
 const ACCESS_CODE: Record<string, SiteError> = {
   [ACCESS_ERRORS.signIn]: 'sign_in',
@@ -182,6 +184,7 @@ export async function postSiteLog(raw: unknown, now = new Date()): Promise<PostR
   if (input.ticks.length) {
     const locked = await lockedSteps(input.projectId);
     if (input.ticks.some((t) => locked.has(t.itemId))) return { ok: false, error: 'locked' };
+    if (input.ticks.some((t) => isSnagsClosedStep(allItems.get(t.itemId)!.label)) && (await openSnagsOn(input.projectId, now)) > 0) return { ok: false, error: 'snags_open' };
   }
 
   const member = check.member;
@@ -386,6 +389,8 @@ export interface SiteCard {
   of: number;
   /** A post is expected today (started, past design, a working day for the studio, not on hold). */
   expected: boolean;
+  /** On hold now: no work and no post until the office takes it off. */
+  onHold: boolean;
   today: SiteToday | null;
   openSnags: number;
 }
@@ -436,6 +441,7 @@ export async function mySitesToday(now = new Date(), opts: { siteMode?: boolean 
       day,
       of: p.totalDays,
       expected: working && !isHeldDay(today, holdSpans(p.holds)) && needsDailyPost({ startOn: p.startOn, now, stages: p.stages, doneStages: p.doneStages }),
+      onHold: p.holds.some((h) => h.status === 'ON'),
       today: original
         ? {
             kind: original.kind === 'NOBODY' ? 'NOBODY' : 'UPDATE',
@@ -470,6 +476,8 @@ export interface PostContext {
   stage: { name: string } | null;
   /** The in-scope steps of the stage under way and the one after it, in plan order: what may get done today. */
   items: PostStep[];
+  /** Open snags holding back a "snags closed" step of these stages; 0 when none is held back. */
+  snagsOpen: number;
   /** Rooms a photo can be tagged with, on an older plan built from quote lines; empty on a plan of steps. */
   rooms: string[];
   crew: { id: string; name: string; role: string }[];
@@ -513,7 +521,9 @@ export async function postContext(projectId: string, now = new Date()): Promise<
   const shown = at >= 0 ? p.stages.slice(at, at + 2).filter((s) => s.actualEnd === null) : [];
   // Steps waiting for a client payment (Studio OS Phase 3) are not offered for a tick.
   const locked = await lockedSteps(projectId);
-  const items: PostStep[] = shown.flatMap((s) => s.items.filter((i) => !locked.has(i.id)).map((i) => ({ id: i.id, stage: s.name, group: i.room, label: i.label, done: i.doneAt !== null })));
+  // "Snag list closed" and "Final snags closed" wait until no snag is open; the screen says so.
+  const snagsOpen = shown.some((s) => s.items.some((i) => i.doneAt === null && isSnagsClosedStep(i.label))) ? await openSnagsOn(projectId, now) : 0;
+  const items: PostStep[] = shown.flatMap((s) => s.items.filter((i) => !locked.has(i.id) && !(snagsOpen > 0 && i.doneAt === null && isSnagsClosedStep(i.label))).map((i) => ({ id: i.id, stage: s.name, group: i.room, label: i.label, done: i.doneAt !== null })));
   const original = p.siteLogs[0];
   return {
     ok: true,
@@ -524,6 +534,7 @@ export async function postContext(projectId: string, now = new Date()): Promise<
       customerLang: customerLang(p.introduction.brief),
       stage: stage ? { name: stage.name } : null,
       items,
+      snagsOpen,
       // Rooms come from an older plan's quote-line items; a plan of steps has groups, not rooms.
       rooms: [...new Set((stage?.items ?? []).filter((i) => i.quoteLineId !== null).map((i) => i.room))],
       crew,

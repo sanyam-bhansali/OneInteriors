@@ -198,17 +198,20 @@ export function moneyFromLedger(l: Ledger | null, marks: unknown): MoneyView | n
   if (!l) return null;
   const due = dueDates(marks);
   let nextFound = false;
+  const open = new Map(l.stages.map((s) => [s.index, s.openPaise]));
   const stages: PayStage[] = l.stages.map((s) => {
     const paid = s.state === 'paid';
     const state: PayStage['state'] = paid ? 'paid' : nextFound ? 'later' : 'next';
     if (!paid) nextFound = true;
     return { label: s.label, pct: s.pct, amountPaise: s.amountPaise, index: s.index, dueOn: due.get(s.index) ?? null, paidOn: s.paidOn, state };
   });
+  const next = stages.find((s) => s.state === 'next') ?? null;
   return {
     contractPaise: l.totalPaise,
     paidPaise: l.paidPaise,
-    next: stages.find((s) => s.state === 'next') ?? null,
-    laterPaise: stages.filter((s) => s.state === 'later').reduce((n, s) => n + s.amountPaise, 0),
+    /* What is still to pay: a part payment on the stage comes off. `stages` keeps the full amounts. */
+    next: next ? { ...next, amountPaise: open.get(next.index) ?? next.amountPaise } : null,
+    laterPaise: stages.filter((s) => s.state === 'later').reduce((n, s) => n + (open.get(s.index) ?? s.amountPaise), 0),
     stages,
   };
 }

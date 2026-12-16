@@ -47,6 +47,7 @@ export const SITE_WORDS = {
   'card.lineNoStage': { en: 'Day {day} of {of}', hi: '{of} में से दिन {day}', mr: '{of} पैकी दिवस {day}' },
   'card.notPosted': { en: 'Not posted yet today', hi: 'आज अभी अपडेट नहीं डाला', mr: 'आज अजून अपडेट टाकले नाही' },
   'card.notNeeded': { en: 'No post needed today', hi: 'आज अपडेट ज़रूरी नहीं', mr: 'आज अपडेट गरजेचे नाही' },
+  'card.onHold': { en: 'On hold. No work until the office restarts it.', hi: 'काम रोका हुआ है। ऑफ़िस के शुरू करने तक काम नहीं।', mr: 'काम थांबवले आहे. ऑफिसने सुरू करेपर्यंत काम नाही.' },
   'card.posted': { en: 'Posted {time} · {n} photos', hi: '{time} पर डाला · {n} फ़ोटो', mr: '{time} ला टाकले · {n} फोटो' },
   'card.posted1': { en: 'Posted {time} · 1 photo', hi: '{time} पर डाला · 1 फ़ोटो', mr: '{time} ला टाकले · 1 फोटो' },
   'card.postedNoPhoto': { en: 'Posted {time}', hi: '{time} पर डाला', mr: '{time} ला टाकले' },
@@ -207,6 +208,16 @@ export const SITE_WORDS = {
     mr: '{n} टिक केलेल्या कामासाठी फोटो आणि वाक्य जोडा',
   },
   'tick.voice': { en: 'from your voice note', hi: 'आपके वॉइस नोट से', mr: 'तुमच्या व्हॉइस नोटमधून' },
+  'tick.snags1': {
+    en: '“Snags closed” opens here once the open snag is fixed.',
+    hi: 'खुला स्नैग ठीक होने पर "Snags closed" यहाँ दिखेगा।',
+    mr: 'उघडा स्नॅग दुरुस्त झाल्यावर "Snags closed" इथे दिसेल.',
+  },
+  'tick.snags': {
+    en: '“Snags closed” opens here once the {n} open snags are fixed.',
+    hi: '{n} खुले स्नैग ठीक होने पर "Snags closed" यहाँ दिखेगा।',
+    mr: '{n} उघडे स्नॅग दुरुस्त झाल्यावर "Snags closed" इथे दिसेल.',
+  },
   'tick.earlier': { en: 'Done before', hi: 'पहले हो चुका', mr: 'आधीच झाले' },
 
   's4.h': { en: '{customer} will read, in {lang}', hi: '{customer} पढ़ेंगे, {lang} में', mr: '{customer} वाचतील, {lang} मध्ये' },
@@ -231,7 +242,7 @@ export const SITE_WORDS = {
   },
   'done.sent.h': { en: 'Posted. {customer} can see it now.', hi: 'डाल दिया। {customer} अब देख सकते हैं।', mr: 'टाकले. {customer} आता पाहू शकतात.' },
   'done.line': {
-    en: '{photos} photos, {crew} on site, {ticked} ticked off',
+    en: 'Photos {photos}, on site {crew}, ticked off {ticked}',
     hi: '{photos} फ़ोटो, {crew} लोग साइट पर, {ticked} काम टिक',
     mr: '{photos} फोटो, {crew} जण साइटवर, {ticked} कामे टिक',
   },
@@ -249,6 +260,7 @@ export const SITE_WORDS = {
   'me.queueNone': { en: 'Nothing waiting to send.', hi: 'भेजने के लिए कुछ बाकी नहीं।', mr: 'पाठवायचे काही बाकी नाही.' },
   'me.sendNow': { en: 'Send now', hi: 'अभी भेजें', mr: 'आत्ता पाठवा' },
   'me.nobody': { en: 'Nobody on site', hi: 'साइट पर कोई नहीं', mr: 'साइटवर कोणी नाही' },
+  'me.update1': { en: 'Update · 1 photo', hi: 'अपडेट · 1 फ़ोटो', mr: 'अपडेट · 1 फोटो' },
   'me.update': { en: 'Update · {n} photos', hi: 'अपडेट · {n} फ़ोटो', mr: 'अपडेट · {n} फोटो' },
 
   'err.sign_in': { en: 'Sign in again, then it sends.', hi: 'फिर से साइन इन करें, फिर यह चला जाएगा।', mr: 'पुन्हा साइन इन करा, मग हे जाईल.' },
@@ -260,6 +272,11 @@ export const SITE_WORDS = {
     en: 'Each ticked step needs its own photo with a sentence. Post it again from Today.',
     hi: 'हर टिक किए काम के लिए उसकी अपनी फ़ोटो और वाक्य चाहिए। "आज" से फिर से डालें।',
     mr: 'प्रत्येक टिक केलेल्या कामासाठी त्याचा स्वतःचा फोटो आणि वाक्य हवे. "आज" मधून पुन्हा टाका.',
+  },
+  'err.snags_open': {
+    en: 'Snags are still open on this site. Fix them first, then tick this step.',
+    hi: 'इस साइट पर स्नैग अभी खुले हैं। पहले उन्हें ठीक करें, फिर यह काम टिक करें।',
+    mr: 'या साइटवर स्नॅग अजून उघडे आहेत. आधी ते दुरुस्त करा, मग हे काम टिक करा.',
   },
   'err.other': { en: 'Something is wrong with this post. Ask your office.', hi: 'इस अपडेट में कुछ गड़बड़ है। ऑफ़िस से पूछें।', mr: 'या अपडेटमध्ये काहीतरी चूक आहे. ऑफिसला विचारा.' },
 } satisfies Record<string, Tx>;
@@ -273,7 +290,7 @@ export const CREW_ROLES = ['Carpenter', 'Helper', 'Electrician', 'Plumber', 'Pai
 
 /** A failure code from the site routes, as words. */
 export function errorWords(t: SiteT, code: string | undefined): string {
-  if (code === 'sign_in' || code === 'not_yours' || code === 'not_your_role' || code === 'too_old' || code === 'storage' || code === 'tick_photo') return t(`err.${code}`);
+  if (code === 'sign_in' || code === 'not_yours' || code === 'not_your_role' || code === 'too_old' || code === 'storage' || code === 'tick_photo' || code === 'snags_open') return t(`err.${code}`);
 
   return t('err.other');
 }

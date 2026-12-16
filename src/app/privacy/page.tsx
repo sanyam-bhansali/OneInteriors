@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { AppFooter, AppHeader } from '@/components/oi/Chrome';
 import { Chapter, Sheet, Wrap } from '@/components/oi';
+import { audienceFor } from '@/lib/host';
 import { POLICY_VERSION } from '@/modules/consent/policy';
 
 export const metadata: Metadata = {
@@ -73,10 +75,24 @@ const SECTIONS = [
   'When this changes',
 ] as const;
 
-export default function PrivacyPage() {
+export default async function PrivacyPage() {
+  /* The website's menu and footer lead to pages that only answer on the website. On the clients' app and the studio's address they were dead links (16 Dec 2026), so there the notice stands alone. */
+  const where = audienceFor((await headers()).get('host'));
+  const onSite = where === 'public' || where === 'all';
+  const home = where === 'app' ? '/app/home' : '/';
   return (
     <div className="oi-app oi-quick min-h-dvh bg-[var(--bg)]">
-      <AppHeader />
+      {onSite ? (
+        <AppHeader />
+      ) : (
+        <header className="border-b border-[var(--line)] py-4 print:hidden">
+          <Wrap>
+            <Link href={home} className="inline-flex min-h-[44px] items-center text-[15px] font-semibold text-[var(--ink)] no-underline">
+              ← One Interiors
+            </Link>
+          </Wrap>
+        </header>
+      )}
 
       <Wrap className="py-12">
         <Chapter
@@ -200,7 +216,7 @@ export default function PrivacyPage() {
             <li>To correct it, or to delete it.</li>
             <li>
               To withdraw your agreement at any time — from{' '}
-              <Link href="/account">your account</Link>, or by writing to us. It is as easy to
+              {where === 'app' ? <Link href="/app/me">Me</Link> : onSite ? <Link href="/account">your account</Link> : 'your account'}, or by writing to us. It is as easy to
               withdraw as it was to give, and it stops what it covered from then on.
             </li>
             <li>To name someone who can act for you if you cannot.</li>
@@ -241,7 +257,7 @@ export default function PrivacyPage() {
         </div>
       </Wrap>
 
-      <AppFooter />
+      {onSite ? <AppFooter /> : null}
     </div>
   );
 }

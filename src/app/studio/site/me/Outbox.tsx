@@ -29,7 +29,7 @@ export function Outbox({ lang }: { lang: Lang }) {
             <li key={p.clientRef} className="st-said-box" style={{ gap: 6 }}>
               <span style={{ fontSize: 15.5, fontWeight: 600 }}>{p.home}</span>
               <span className="st-line">
-                {time(p.postedAt)} · {p.kind === 'NOBODY' ? t('me.nobody') : t('me.update', { n: p.photos.length })}
+                {time(p.postedAt)} · {p.kind === 'NOBODY' ? t('me.nobody') : p.photos.length === 1 ? t('me.update1') : t('me.update', { n: p.photos.length })}
               </span>
               <span className={`st-status ${tone}`}>
                 <i aria-hidden="true" />

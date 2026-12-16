@@ -683,6 +683,8 @@ function tickError(code: unknown): string {
       return 'Someone posted to this site at the same moment. Try again.';
     case 'locked':
       return 'This step opens once its payment is recorded by accounts. Nothing was ticked.';
+    case 'snags_open':
+      return 'Snags are still open on this project. Close them on the Snags tab first. Nothing was ticked.';
     default:
       return 'That did not post, and nothing was ticked. Try again.';
   }

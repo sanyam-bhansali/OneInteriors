@@ -10,20 +10,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Frame, Head, Tabs } from '@/components/app/ui';
 import { useMyProject } from '@/components/app/useMyProject';
 import { shortDate } from '@/modules/app/project-view';
+import { storyFrames } from '@/modules/app/story';
 
 const FRAME_MS = 900;
 
 export default function AppStory() {
   const mine = useMyProject();
   const project = mine.state === 'real' ? mine.project : null;
-  const frames = useMemo(
-    () =>
-      (project?.updates ?? [])
-        .slice()
-        .reverse()
-        .flatMap((u) => u.photos.map((src) => ({ src, at: u.at, note: u.note }))),
-    [project],
-  );
+  const frames = useMemo(() => (project ? storyFrames(project) : []), [project]);
   const [i, setI] = useState(0);
   const [playing, setPlaying] = useState(true);
 
@@ -34,8 +28,8 @@ export default function AppStory() {
   }, [playing, frames.length]);
 
   if (mine.state === 'loading') return <Frame>{null}</Frame>;
-  const days = new Set((project?.updates ?? []).map((u) => u.at.slice(0, 10))).size;
-  const f = frames[i];
+  const days = new Set(frames.map((x) => x.day)).size;
+  const f = frames[i] ?? frames[0];
 
   return (
     <Frame>
@@ -46,7 +40,7 @@ export default function AppStory() {
           <p className="oa-sub">Every site photo is stitched into one film here. It starts with the first update from your studio.</p>
         ) : (
           <>
-            <p className="oa-sub">Every site photo, in order. The full film is ready on handover day.</p>
+            <p className="oa-sub">Every site photo, in order. Tap it to pause.</p>
             <button type="button" className="oa-story" onClick={() => setPlaying((p) => !p)} aria-label={playing ? 'Pause' : 'Play'}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={f!.src} alt={`Site, ${shortDate(f!.at)}`} />

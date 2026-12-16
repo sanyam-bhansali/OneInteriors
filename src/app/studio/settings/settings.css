@@ -20,9 +20,10 @@
 .oi-studio .st-seats{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:14px;background:var(--paper)}
 .oi-studio .st-seat{width:18px;height:18px;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--ring)}
 .oi-studio .st-seat.on{background:var(--ink);box-shadow:none}
-.oi-studio .st-people{flex:999 1 560px;min-width:0}
+/* The table takes the row to itself until both fit: beside "Add someone" on a laptop its last column, the buttons, was out of sight (16 Dec 2026). */
+.oi-studio .st-people{flex:999 1 980px;min-width:0}
 .oi-studio .st-people .tbl td{vertical-align:top}
-.oi-studio .st-invite{flex:1 1 340px;min-width:0}
+.oi-studio .st-invite{flex:1 1 340px;min-width:0;max-width:760px}
 .oi-studio .st-role{min-height:56px;padding:10px 14px;border:0;border-radius:14px;text-align:left;cursor:pointer;background:var(--fill);color:var(--ink);display:flex;flex-direction:column;gap:3px;width:100%}
 .oi-studio .st-role b{font-size:15px;font-weight:600}
 .oi-studio .st-role span{font-size:13px;line-height:1.4;color:var(--muted)}

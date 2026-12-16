@@ -1,4 +1,4 @@
-import { formatINR } from '@/lib/money';
+import { formatBalanceINR, formatINR } from '@/lib/money';
 import type { StageInvoice } from '@/modules/project/invoice';
 import { amountInWords } from '@/modules/project/invoice-rules';
 import { DocFooter, DocHeader, PaymentNote, SignBlock, longDay } from '../../MoneyDoc';
@@ -139,7 +139,7 @@ export function InvoiceDoc({ inv }: { inv: StageInvoice }) {
           </div>
           <div>
             <span>Balance on this stage</span>
-            <b>{formatINR(f.balancePaise)}</b>
+            <b>{formatBalanceINR(f.totalPaise, f.paidPaise, f.balancePaise)}</b>
           </div>
         </div>
 
@@ -147,7 +147,7 @@ export function InvoiceDoc({ inv }: { inv: StageInvoice }) {
           <p>
             Project total: {formatINR(inv.project.totalPaise)}
             {inv.project.gstPaise > 0 && pct !== null ? ` (${formatINR(inv.project.totalPaise - inv.project.gstPaise)} + GST ${formatINR(inv.project.gstPaise)} on ${pct}% of it)` : ''} · Paid to date:{' '}
-            {formatINR(inv.project.paidPaise)} · Still to come: {formatINR(inv.project.remainingPaise)}.
+            {formatINR(inv.project.paidPaise)} · Still to come: {formatBalanceINR(inv.project.totalPaise, inv.project.paidPaise, inv.project.remainingPaise)}.
           </p>
           <PaymentNote issuer={inv.issuer} />
           <p>This is a computer-generated invoice from the project&rsquo;s Payments tab.</p>
