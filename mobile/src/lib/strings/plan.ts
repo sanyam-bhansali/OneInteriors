@@ -84,9 +84,9 @@ export const plan = {
   },
   'plan.basic.snags': { en: 'Photograph it and your studio is told', hi: 'फ़ोटो लें, आपके स्टूडियो को बता दिया जाएगा', mr: 'फोटो काढा, तुमच्या स्टुडिओला कळवले जाईल' },
   'plan.basic.walk': {
-    en: 'Walk the flat with your studio room by room and add everything here. The last payment is due once these are closed.',
-    hi: 'अपने स्टूडियो के साथ फ़्लैट का हर कमरा देखें और सब कुछ यहाँ जोड़ें। आख़िरी भुगतान इनके ठीक होने के बाद देना है।',
-    mr: 'तुमच्या स्टुडिओसोबत फ्लॅटची प्रत्येक खोली पाहा आणि सगळे इथे नोंदवा. हे दुरुस्त झाल्यावर शेवटचे पेमेंट द्यायचे.',
+    en: 'Once your payments are up to date, walk the flat with your studio room by room and add everything here. Your warranty starts after these are fixed.',
+    hi: 'भुगतान पूरे होने पर अपने स्टूडियो के साथ फ़्लैट का हर कमरा देखें और सब कुछ यहाँ जोड़ें। इनके ठीक होने के बाद आपकी वारंटी शुरू होती है।',
+    mr: 'पेमेंट पूर्ण झाल्यावर तुमच्या स्टुडिओसोबत फ्लॅटची प्रत्येक खोली पाहा आणि सगळे इथे नोंदवा. हे दुरुस्त झाल्यावर तुमची वॉरंटी सुरू होते.',
   },
   'plan.basic.gap': {
     en: '{studio} posted no photos or note for this working day. You can ask them directly.',

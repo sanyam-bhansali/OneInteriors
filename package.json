@@ -12,7 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "audit": "npm audit --omit=dev",
-    "postinstall": "prisma generate",
+    "postinstall": "node scripts/patch-next.mjs && prisma generate",
     "db:generate": "prisma generate",
     "db:migrate": "tsx prisma/guard-destructive.ts \"prisma migrate dev\" && prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

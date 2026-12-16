@@ -96,7 +96,7 @@ export function DesignStepsForm({ initial, custom }: { initial: DesignTemplateSt
   return (
     <div className="flex flex-col gap-3">
       <div className="card overflow-x-auto p-0">
-        <table className="w-full min-w-[1080px] border-collapse text-[13.5px]">
+        <table className="w-full min-w-[1240px] border-collapse text-[13.5px]">
           <thead>
             <tr className="text-left text-[12px] muted">
               <th className="px-2 py-2 font-medium" title="A milestone: one of the big moments">
@@ -129,7 +129,7 @@ export function DesignStepsForm({ initial, custom }: { initial: DesignTemplateSt
                   <input aria-label={`Step ${i + 1}: a milestone`} type="checkbox" checked={r.milestone} onChange={(e) => set(i, { milestone: e.target.checked })} className="h-4 w-4" />
                 </td>
                 <td className="px-2 py-1.5">
-                  <select aria-label={`Step ${i + 1} part`} value={r.group} onChange={(e) => set(i, { group: e.target.value })} className="fld">
+                  <select aria-label={`Step ${i + 1} part`} value={r.group} onChange={(e) => set(i, { group: e.target.value })} className="fld" style={{ minWidth: 132 }}>
                     <option value={DESIGN_GROUP}>Design</option>
                     <option value={PRE_EXECUTION_GROUP}>Pre-execution</option>
                   </select>
@@ -138,7 +138,7 @@ export function DesignStepsForm({ initial, custom }: { initial: DesignTemplateSt
                   <input aria-label={`Step ${i + 1} name`} value={r.label} onChange={(e) => set(i, { label: e.target.value })} maxLength={120} className="fld w-full min-w-[200px]" />
                 </td>
                 <td className="px-2 py-1.5">
-                  <select aria-label={`Step ${i + 1} who`} value={r.responsible} onChange={(e) => set(i, { responsible: e.target.value, ...(e.target.value === 'CLIENT' ? {} : { approval: '' }) })} className="fld">
+                  <select aria-label={`Step ${i + 1} who`} value={r.responsible} onChange={(e) => set(i, { responsible: e.target.value, ...(e.target.value === 'CLIENT' ? {} : { approval: '' }) })} className="fld" style={{ minWidth: 132 }}>
                     {RESPONSIBLES.map((x) => (
                       <option key={x} value={x}>
                         {RESPONSIBLE_LABEL[x]}

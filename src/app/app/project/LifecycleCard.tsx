@@ -14,17 +14,19 @@ import { useLang } from '@/components/app/i18n';
 import type { MyProject } from '@/components/app/useMyProject';
 import { formatINR } from '@/lib/money';
 import { lifecycleLines, lw } from '@/modules/app/lifecycle-words';
-import { shortDate } from '@/modules/app/project-view';
+import { shortDate, yearDate } from '@/modules/app/project-view';
 
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 
 export function LifecycleCard({ project, onChanged }: { project: MyProject; onChanged: () => void }) {
   const lang = useLang();
   const [busy, setBusy] = useState(false);
+  /** Signing off cannot be undone: asked once more before it goes (16 Dec 2026). */
+  const [asking, setAsking] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const l = project.lifecycle;
   if (!l) return null;
-  const lines = lifecycleLines(l, lang, { studio: project.studio, money: (p) => formatINR(p), date: (d) => shortDate(d), today: today() });
+  const lines = lifecycleLines(l, lang, { studio: project.studio, money: (p) => formatINR(p), date: (d) => shortDate(d), yearDate, today: today() });
 
   async function signOff() {
     setBusy(true);
@@ -33,13 +35,14 @@ export function LifecycleCard({ project, onChanged }: { project: MyProject; onCh
       const res = await fetch(`/api/app/v1/project/${encodeURIComponent(project.id)}/handover`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
       const body = (await res.json().catch(() => null)) as { ok?: boolean; warrantyEndsOn?: string; error?: string } | null;
       if (res.ok && body?.ok && body.warrantyEndsOn) {
-        setMsg(lw(lang, 'life.signoff.done', { date: shortDate(body.warrantyEndsOn) }));
+        setMsg(lw(lang, 'life.signoff.done', { date: yearDate(body.warrantyEndsOn) }));
         onChanged();
       } else setMsg(body?.error ?? lw(lang, 'life.signoff.failed'));
     } catch {
       setMsg(lw(lang, 'life.signoff.failed'));
     } finally {
       setBusy(false);
+      setAsking(false);
     }
   }
 
@@ -91,9 +94,21 @@ export function LifecycleCard({ project, onChanged }: { project: MyProject; onCh
           <p className="oa-note" style={{ margin: 0 }}>
             {lw(lang, 'life.signoff.body')}
           </p>
-          <button type="button" className="oa-cta" disabled={busy} onClick={signOff}>
-            {lw(lang, 'life.signoff.button')}
-          </button>
+          {asking ? (
+            <div role="group" aria-label={lw(lang, 'life.signoff.title')} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <p style={{ margin: 0, fontWeight: 600 }}>{lw(lang, 'life.signoff.ask')}</p>
+              <button type="button" className="oa-cta" disabled={busy} onClick={signOff} data-testid="signoff-yes">
+                {lw(lang, 'life.signoff.yes')}
+              </button>
+              <button type="button" className="oa-cta light" style={{ boxShadow: 'inset 0 0 0 1px var(--line)' }} disabled={busy} onClick={() => setAsking(false)}>
+                {lw(lang, 'life.signoff.notYet')}
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="oa-cta" onClick={() => setAsking(true)}>
+              {lw(lang, 'life.signoff.button')}
+            </button>
+          )}
         </div>
       ) : null}
       {msg ? (

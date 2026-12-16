@@ -96,7 +96,7 @@ export function RecordPayment({
       if (receipt) data.set('receipt', receipt);
       const r = await recordPaymentAction(data);
       if (r.ok) {
-        setMessage({ ok: true, text: `Recorded as paid. ${customer} is told, and the receipt is in the locker.` });
+        setMessage({ ok: true, text: `Recorded as paid. ${customer} is told${receipt ? ', and the receipt is in the locker' : ''}.` });
         setShow(false);
         setReceipt(null);
         setNote('');

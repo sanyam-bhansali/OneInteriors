@@ -56,6 +56,7 @@ import {
 } from "@/modules/studio-sales/payment-template";
 import { recordEvent, type ProjectActor } from "./events";
 import { staffOn } from "./flow-access";
+import { gstOn } from "./project-gst";
 import {
   agreeTextOf,
   checkSignerName,
@@ -466,6 +467,8 @@ export interface SignoffDocument {
   canSign: boolean;
   /** Who is reading: the customer (owner or family) or the studio. */
   viewer: "owner" | "family" | "studio";
+  /** GST the payment plan adds on top of this quotation (project-gst.ts); null when none, or when the quotation itself carries its GST. */
+  gst: { gstPaise: number; totalPaise: number } | null;
   signed: {
     name: string;
     on: string;
@@ -541,6 +544,7 @@ export async function signoffDocument(
           introduction: {
             select: { studioId: true, brief: { select: { userId: true } } },
           },
+          gstPctOfValue: true,
           family: {
             where: { joinedAt: { not: null }, removedAt: null },
             select: { userId: true },
@@ -626,6 +630,10 @@ export async function signoffDocument(
     s,
     s.revision.quote.revisions[0]?.n ?? s.revisionN,
   );
+  const gstPaise =
+    s.kind !== "AGREEMENT" && terms.gstBps === 0 && s.project.gstPctOfValue
+      ? gstOn(totals.totalPaise, s.project.gstPctOfValue)
+      : 0;
   const termsText = quote.terms?.trim()
     ? quote.terms
     : (branding?.terms ?? null);
@@ -659,6 +667,7 @@ export async function signoffDocument(
     canSign:
       viewer === "owner" && state === "waiting" && hash === s.contentHash,
     viewer,
+    gst: gstPaise > 0 ? { gstPaise, totalPaise: totals.totalPaise + gstPaise } : null,
     signed:
       s.signedAt && s.signerName
         ? {

@@ -29,6 +29,7 @@ export function HolidaysForm({ view }: { view: HolidaysView }) {
         <>
           <form
             className="card flex flex-wrap items-end gap-2 p-3"
+            style={{ flexDirection: 'row' }}
             onSubmit={(e) => {
               e.preventDefault();
               run(() => addHolidayAction(day, name), () => {

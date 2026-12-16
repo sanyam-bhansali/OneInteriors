@@ -13,6 +13,28 @@ import { useEffect, useRef, useState } from 'react';
 import { Body, Cta, Foot, Frame, Head } from '@/components/app/ui';
 import type { CustomerRequirementForm } from '@/modules/project/requirement-form';
 
+const draftKey = (projectId: string) => `oi-requirements-${projectId}`;
+/* Storage can be off (private browsing): the form still works, without the draft. */
+function readDraft(projectId: string): Record<string, string> | null {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(draftKey(projectId)) ?? 'null');
+    if (!v || typeof v !== 'object') return null;
+    return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch {
+    return null;
+  }
+}
+function saveDraft(projectId: string, answers: Record<string, string>) {
+  try {
+    localStorage.setItem(draftKey(projectId), JSON.stringify(answers));
+  } catch {}
+}
+function clearDraft(projectId: string) {
+  try {
+    localStorage.removeItem(draftKey(projectId));
+  } catch {}
+}
+
 type Load = { state: 'loading' } | { state: 'none' } | { state: 'error'; text: string } | { state: 'ready'; form: CustomerRequirementForm };
 
 export default function RequirementsPage() {
@@ -28,7 +50,9 @@ export default function RequirementsPage() {
       const b = (await res.json()) as { ok: boolean; form?: CustomerRequirementForm | null; error?: string };
       if (!b.ok) return setLoad({ state: 'error', text: b.error ?? 'Could not open the form.' });
       if (!b.form) return setLoad({ state: 'none' });
-      setAnswers(b.form.answers);
+      const draft = b.form.state === 'sent' ? readDraft(b.form.projectId) : null;
+      if (b.form.state === 'filled') clearDraft(b.form.projectId);
+      setAnswers({ ...b.form.answers, ...draft });
       setLoad({ state: 'ready', form: b.form });
     } catch {
       setLoad({ state: 'error', text: 'No connection. Try again in a moment.' });
@@ -37,6 +61,12 @@ export default function RequirementsPage() {
   useEffect(() => {
     void fetchForm();
   }, []);
+
+  /* Half filled and left: the answers stay on this phone until the form is sent (16 Dec 2026: a reload lost them). */
+  const draftOf = load.state === 'ready' && load.form.state === 'sent' ? load.form.projectId : null;
+  useEffect(() => {
+    if (draftOf) saveDraft(draftOf, answers);
+  }, [draftOf, answers]);
 
   const send = async () => {
     setBusy(true);

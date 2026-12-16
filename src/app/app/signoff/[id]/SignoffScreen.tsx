@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { Body, Cta, Foot, Frame, Head } from '@/components/app/ui';
 import { useLang } from '@/components/app/i18n';
+import { formatINR } from '@/lib/money';
 import { lw } from '@/modules/app/lifecycle-words';
 import { shortDate } from '@/modules/app/project-view';
 import type { SignoffKind, SignoffState } from '@/modules/project/signoff-rules';
@@ -26,6 +27,7 @@ export function SignoffScreen({
   hash,
   changedSince,
   signed,
+  gst = null,
   children,
 }: {
   id: string;
@@ -38,6 +40,8 @@ export function SignoffScreen({
   hash: string;
   changedSince: boolean;
   signed: { name: string; on: string; line: string; ip: string | null; userAgent: string | null } | null;
+  /** GST the payment plan adds on top of the quotation below: said before they sign (16 Dec 2026). */
+  gst?: { gstPaise: number; totalPaise: number } | null;
   children: ReactNode;
 }) {
   const lang = useLang();
@@ -100,6 +104,11 @@ export function SignoffScreen({
         <div style={{ overflow: 'auto', maxHeight: kind === 'AGREEMENT' ? '40vh' : '70vh', borderRadius: 12, border: '1px solid var(--line)' }} data-testid="signoff-document">
           {children}
         </div>
+        {gst ? (
+          <p className="oa-note" data-testid="signoff-gst" style={{ fontWeight: 600 }}>
+            {lw(lang, 'life.sign.gst', { gst: formatINR(gst.gstPaise), total: formatINR(gst.totalPaise) })}
+          </p>
+        ) : null}
         {kind === 'AGREEMENT' && open ? <p className="oa-note">{lw(lang, 'life.sign.paper')}</p> : null}
 
         {open ? (

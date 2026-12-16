@@ -199,7 +199,7 @@ export default async function ProjectWorkspacePage({
             {life ? (
               <span className={`chip ${life.phase === 'CLOSURE' ? 'warn' : life.phase === 'WARRANTY' ? 'good' : life.phase === 'SNAGS' ? 'bad' : 'ink'}`} data-testid="phase-chip">
                 {life.label}
-                {life.phase === 'WARRANTY' && life.warrantyEndsOn ? ` until ${shortDay(new Date(`${life.warrantyEndsOn}T00:00:00Z`))}` : ''}
+                {life.phase === 'WARRANTY' && life.warrantyEndsOn ? ` until ${new Date(`${life.warrantyEndsOn}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}` : ''}
               </span>
             ) : null}
             {snagWin && life && (life.phase === 'CLOSURE' || life.phase === 'SNAGS') ? (
@@ -386,10 +386,14 @@ function CustomerPanel({ w, now }: { w: ProjectWorkspace; now: Date }) {
   const todays = v.updates.find((u) => istDay(new Date(u.at)) === today) ?? null;
   /* Phase 2: today's post from site mode comes first. */
   const todaysLog = v.siteLogs.find((d) => d.day === today) ?? null;
+  /* With what was added later in the day (16 Dec 2026: only the first post was counted). */
+  const entries = todaysLog ? [todaysLog, ...todaysLog.corrections] : [];
+  const shots = entries.flatMap((e) => e.photos);
+  const said = shots.find((p) => p.text)?.text ?? entries.find((e) => e.text)?.text ?? null;
   const siteLine = todaysLog
-    ? todaysLog.kind === 'nobody'
+    ? todaysLog.kind === 'nobody' && shots.length === 0
       ? `Nobody on site: ${(todaysLog.reasonText ?? 'no reason').toLowerCase()}.`
-      : `${todaysLog.photos.length} photo${todaysLog.photos.length === 1 ? '' : 's'}${todaysLog.photos[0]?.text ? `: ${todaysLog.photos[0].text}` : todaysLog.text ? `: ${todaysLog.text}` : ''} (${clock(new Date(todaysLog.postedAt))})`
+      : `${shots.length} photo${shots.length === 1 ? '' : 's'}${said ? `: ${said}` : ''} (${clock(new Date(entries.at(-1)!.postedAt))})`
     : null;
   const decision = v.decisions.find((d) => d.state !== 'chosen') ?? null;
   const next = v.money?.next ?? null;

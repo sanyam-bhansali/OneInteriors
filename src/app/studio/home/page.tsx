@@ -54,7 +54,7 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
   if (member?.role === 'SUPERVISOR' && member.fullSoftware !== false) redirect(SITE_HOME);
   /* The pilot switch (studio/pilot.ts): a designer, project manager,
      supervisor or accounts member of a studio without the full software. */
-  if (member && waitingForFullSoftware(member)) return <NotSwitchedOn name={user?.name ?? null} />;
+  if (member && waitingForFullSoftware(member)) return <NotSwitchedOn name={user?.name ?? null} plan={member.solo ? 'Free' : 'Pro'} />;
 
   /* The person's own home (profile menu): their tile order, hidden tiles and
      the "Right now" strip. Only ever a subset of `appsFor`. */
@@ -384,15 +384,15 @@ function SetupCard() {
  * whose full software is not switched on (owner, 14 Oct 2026): nothing of the
  * studio, just the plain reason and a way out.
  */
-function NotSwitchedOn({ name }: { name: string | null }) {
+function NotSwitchedOn({ name, plan }: { name: string | null; plan: 'Free' | 'Pro' }) {
   const first = (name ?? '').trim().split(/\s+/)[0] || null;
   return (
     <div style={{ minHeight: '100vh', background: 'var(--ground)', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px 16px' }}>
       <section className="card" style={{ maxWidth: 520, width: '100%', padding: 24 }} data-testid="not-switched-on">
         <span className="eyebrow">{first ? `Hi, ${first}` : 'Hello'}</span>
-        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 500, letterSpacing: '-.03em' }}>Your studio is on the Pro plan.</h1>
+        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 500, letterSpacing: '-.03em' }}>Your studio is on the {plan} plan.</h1>
         <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
-          Projects, design, site updates, payments and crews are part of the Max plan. On Pro there is nothing here for your role yet. Your studio owner will tell you when the studio moves to Max.
+          Projects, design, site updates, payments and crews are part of the Max plan. On {plan} there is nothing here for your role yet. Your studio owner will tell you when the studio moves to Max.
         </p>
         <div className="hstack">
           <ThemeToggle />

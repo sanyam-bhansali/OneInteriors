@@ -46,6 +46,9 @@ export function ScopeCard({ view, customer }: { view: ScopeView; customer: strin
   if (!canSend && view.drafts.length === 0 && view.sent.length === 0) return null;
 
   const totalPaise = rows.reduce((a, r) => a + (rupeesIn(r.amount) ?? 0), 0);
+  /* A minus stays as typed and is refused: dropping it would send a credit to the client as a charge. */
+  const badCost = rows.some((r) => r.amount.trim() !== '' && rupeesIn(r.amount) === null);
+  const badDays = impact === 'MOVES_PROJECT' && moveDays.trim() !== '' && !/^[1-9]\d{0,2}$/.test(moveDays.trim());
   const setRow = (i: number, patch: Partial<Row>) => setRows(rows.map((r, n) => (n === i ? { ...r, ...patch } : r)));
   const reset = () => {
     setRows([blank()]);
@@ -114,7 +117,7 @@ export function ScopeCard({ view, customer }: { view: ScopeView; customer: strin
                         aria-label={`Cost ${i + 1}`}
                         inputMode="decimal"
                         value={r.amount}
-                        onChange={(e) => setRow(i, { amount: e.target.value.replace(/[^0-9.,]/g, '') })}
+                        onChange={(e) => setRow(i, { amount: e.target.value.replace(/[^0-9.,-]/g, '') })}
                         placeholder="25000"
                       />
                     </td>
@@ -140,6 +143,11 @@ export function ScopeCard({ view, customer }: { view: ScopeView; customer: strin
               </tbody>
             </table>
           </div>
+          {badCost ? (
+            <p role="alert" className="m-0 text-[12.5px] text-[var(--bad)]">
+              Write each cost as a plain amount above zero, like 25000. A credit to the client goes on the project closure, as a deduction.
+            </p>
+          ) : null}
           {rows.length < SCOPE_LINES_MAX ? (
             <button type="button" className="btn ghost sm self-start" onClick={() => setRows([...rows, blank()])}>
               + Add a line
@@ -159,7 +167,7 @@ export function ScopeCard({ view, customer }: { view: ScopeView; customer: strin
             {impact === 'MOVES_PROJECT' ? (
               <label className="flex flex-col gap-1 text-[13px]">
                 Days it moves the project
-                <input className="fld w-[110px]" inputMode="numeric" required value={moveDays} onChange={(e) => setMoveDays(e.target.value.replace(/[^0-9]/g, ''))} placeholder="e.g. 7" />
+                <input className="fld w-[110px]" inputMode="numeric" required value={moveDays} onChange={(e) => setMoveDays(e.target.value.replace(/[^0-9.-]/g, ''))} placeholder="e.g. 7" />
               </label>
             ) : null}
             {impact === 'ITEM_ONLY' ? (
@@ -168,11 +176,16 @@ export function ScopeCard({ view, customer }: { view: ScopeView; customer: strin
                 <input className="fld w-[170px]" type="date" required min={view.today} value={itemDate} onChange={(e) => setItemDate(e.target.value)} />
               </label>
             ) : null}
-            {impact ? <span className={muted}>{customer} sees: &ldquo;{preview(impact, moveDays, itemDate)}&rdquo;</span> : null}
+            {badDays ? (
+              <span role="alert" className="text-[12.5px] text-[var(--bad)]">
+                Write whole days, 1 to 365.
+              </span>
+            ) : null}
+            {impact && !badDays ? <span className={muted}>{customer} sees: &ldquo;{preview(impact, moveDays, itemDate)}&rdquo;</span> : null}
           </fieldset>
 
           <div className="flex flex-wrap gap-2">
-            <button type="submit" className="btn pri sm" disabled={pending || totalPaise <= 0 || !impact} data-testid="scope-send">
+            <button type="submit" className="btn pri sm" disabled={pending || totalPaise <= 0 || badCost || badDays || !impact} data-testid="scope-send">
               Send to {customer} for approval
             </button>
             <button type="button" className="btn ghost sm" disabled={pending} onClick={reset}>
@@ -212,7 +225,7 @@ export function ScopeCard({ view, customer }: { view: ScopeView; customer: strin
             <>
               <label className="flex flex-col gap-1 text-[13px]">
                 Days it moves the project
-                <input className="fld w-[110px]" inputMode="numeric" required value={days[d.id] ?? ''} onChange={(e) => setDays({ ...days, [d.id]: e.target.value.replace(/[^0-9]/g, '') })} placeholder="e.g. 7" />
+                <input className="fld w-[110px]" inputMode="numeric" required value={days[d.id] ?? ''} onChange={(e) => setDays({ ...days, [d.id]: e.target.value.replace(/[^0-9.-]/g, '') })} placeholder="e.g. 7" />
               </label>
               <button type="submit" className="btn pri sm" disabled={pending || d.lines === 0}>
                 Send to {customer} for approval

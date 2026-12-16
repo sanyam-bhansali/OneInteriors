@@ -267,14 +267,25 @@ export function checkDoneOn(raw: unknown, today: string): { ok: true; day: strin
 }
 
 /** May this design step be ticked now? In scope, open, its payment recorded, and its file there when one is needed. */
-export function checkDesignTick(step: { done: boolean; inScope: boolean; needsDocument: boolean; label: string }, gate: GateState, hasFile: boolean, note = ''): DesignCheck {
+export function checkDesignTick(step: { done: boolean; inScope: boolean; needsDocument: boolean; label: string; responsible?: string | null }, gate: GateState, hasFile: boolean, note = '', agreementSigned = false): DesignCheck {
   if (!step.inScope) return { ok: false, error: 'This step is not in scope for this home.' };
   if (step.done) return { ok: false, error: 'Already ticked.' };
   if (!gate.open) return { ok: false, error: `${step.label} opens when the ${gate.payment} is recorded. Ask accounts to record it.` };
   if (step.needsDocument && !hasFile) return { ok: false, error: `${step.label} needs its file. Attach it, then tick.` };
   if (note.length > DONE_NOTE_MAX) return { ok: false, error: `Keep the note under ${DONE_NOTE_MAX} characters.` };
+  /* A client's step ticked by the studio says how they agreed (16 Dec 2026): their approval was one bare tap. */
+  if (isAgreementStep(step.label)) {
+    if (!agreementSigned && !hasFile) return { ok: false, error: 'No signed agreement is on this project yet. Attach the signed copy, or send it to the client to sign, then tick.' };
+  } else if (step.responsible === 'CLIENT' && note.length < CLIENT_NOTE_MIN) {
+    return { ok: false, error: `${step.label} is the client's step. Say how they agreed (a call, a message, at the meeting), then tick.` };
+  }
   return { ok: true };
 }
+
+/** The shortest "how they agreed" on a client's step. */
+export const CLIENT_NOTE_MIN = 5;
+/** The step the signed client agreement finishes (template.ts). */
+export const isAgreementStep = (label: string): boolean => /^agreement signed$/i.test(label.trim());
 
 /** The step to do next: the first open, in-scope one, in order. */
 export function nextStep<T extends { done: boolean; inScope: boolean }>(steps: readonly T[]): T | null {

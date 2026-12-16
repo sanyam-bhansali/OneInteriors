@@ -147,7 +147,7 @@ function Tiles({ data }: { data: LeadAnalytics }) {
       label: 'Won value',
       value: null,
       display: data.wonValuePaise > 0n ? `₹${paiseToLakhs(data.wonValuePaise).toFixed(1)}L` : '—',
-      note: data.wonValuePaise > 0n ? 'quoted, on won leads' : 'no quotes on won leads yet',
+      note: data.wonValuePaise > 0n ? 'sales finals of won leads' : 'no sales final on a won lead yet',
       href: '/studio/quotations',
       tone: 'good',
     },

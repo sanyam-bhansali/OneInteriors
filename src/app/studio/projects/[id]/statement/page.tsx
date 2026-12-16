@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import { formatINR } from '@/lib/money';
+import { formatBalanceINR, formatINR } from '@/lib/money';
 import { projectStatement } from '@/modules/project/statement';
 import type { StatementOrder } from '@/modules/project/statement-rules';
 import { nameWord } from '@/modules/studio-design/documents';
@@ -113,7 +113,7 @@ export default async function StatementPage({ params }: { params: Promise<{ id: 
               <h3>Summary</h3>
               Paid: <b className="paid">{formatINR(s.totals.paidPaise)}</b>
               <br />
-              Remaining: <b>{formatINR(s.totals.remainingPaise)}</b>
+              Remaining: <b>{formatBalanceINR(s.totals.totalPaise, s.totals.paidPaise, s.totals.remainingPaise)}</b>
             </div>
           </div>
 
@@ -150,7 +150,7 @@ export default async function StatementPage({ params }: { params: Promise<{ id: 
                   <td className="r">{formatINR(st.signedPaise)}</td>
                   <td className="r">{formatINR(st.owedPaise)}</td>
                   <td className={`r${st.paidPaise > 0 ? ' paid' : ''}`}>{formatINR(st.paidPaise)}</td>
-                  <td className="r">{formatINR(st.remainingPaise)}</td>
+                  <td className="r">{formatBalanceINR(st.owedPaise, st.paidPaise, st.remainingPaise)}</td>
                 </tr>
               ))}
               <tr className="mdoc-grand">
@@ -197,7 +197,7 @@ export default async function StatementPage({ params }: { params: Promise<{ id: 
               </tr>
               <tr className="rem">
                 <td>Remaining</td>
-                <td className="r">{formatINR(s.totals.remainingPaise)}</td>
+                <td className="r">{formatBalanceINR(s.totals.totalPaise, s.totals.paidPaise, s.totals.remainingPaise)}</td>
               </tr>
             </tbody>
           </table>

@@ -55,7 +55,7 @@ export interface StageCount {
 export interface LeadAnalytics {
   /** Every live lead this studio has ever had, including closed ones. */
   total: number;
-  /** In an OPEN or WON column — work in flight. */
+  /** In an OPEN column: still being sold to. A converted lead is won, not open (16 Dec 2026). */
   open: number;
   /** Nobody has taken it, and it is still open. */
   pooled: number;
@@ -69,7 +69,7 @@ export interface LeadAnalytics {
   newThisMonth: number;
   /** Won ÷ (won + lost), as a percentage. Null until anything has closed. */
   winRate: number | null;
-  /** Total quoted value against WON clients. */
+  /** The marked sales finals of the won clients, one each: what they booked at. */
   wonValuePaise: Paise;
   byStage: StageCount[];
   bySource: SourceCount[];
@@ -107,7 +107,7 @@ export async function leadAnalytics(): Promise<LeadAnalytics | null> {
     const idsOfKind = (...kinds: string[]) =>
       stages.filter((s) => kinds.includes(s.kind)).map((s) => s.id);
 
-    const openIds = idsOfKind('OPEN', 'WON');
+    const openIds = idsOfKind('OPEN');
     const wonIds = idsOfKind('WON', 'DONE');
     const lostIds = idsOfKind('LOST');
 
@@ -126,7 +126,7 @@ export async function leadAnalytics(): Promise<LeadAnalytics | null> {
       bySourceRaw,
       wonSourceRaw,
       lostReasonRaw,
-      wonValue,
+      wonFinals,
     ] = await Promise.all([
       prisma.studioClient.count({ where: { studioId, ...LIVE, AND: [fence] } }),
       prisma.studioClient.count({ where: { studioId, ...LIVE, AND: [fence], stageId: { in: openIds } } }),
@@ -176,19 +176,22 @@ export async function leadAnalytics(): Promise<LeadAnalytics | null> {
         where: { studioId, ...LIVE, AND: [fence], stageId: { in: lostIds }, lostReason: { not: null } },
         _count: { _all: true },
       }),
-      /* Summed from the LINES, not from a stored total — StudioQuote has no
-         total column, on purpose, so a quotation edited today shows through
-         immediately. `clients.ts` says the same thing where it computes the
-         value on a card: "the same rule as everywhere else". Aggregating the
-         line table directly keeps it one query instead of loading every
-         quote and folding it in JavaScript. */
-      prisma.studioQuoteLine.aggregate({
-        where: {
-          quote: { studioId, client: { ...LIVE, AND: [fence], stageId: { in: wonIds } } },
-        },
-        _sum: { amountPaise: true },
+      /* What a won client booked at is the revision marked as their sales
+         final. Adding up every quotation's lines counted the sales quotation
+         and the design quotation of the same home together (16 Dec 2026). */
+      prisma.studioQuote.findMany({
+        where: { studioId, salesFinalRevisionId: { not: null }, client: { ...LIVE, AND: [fence], stageId: { in: wonIds } } },
+        orderBy: { salesFinalAt: 'desc' },
+        select: { clientId: true, salesFinalRevisionId: true },
       }),
     ]);
+
+    /* One sales final per client, the latest marked. */
+    const finalOf = new Map<string, string>();
+    for (const q of wonFinals) if (q.clientId && q.salesFinalRevisionId && !finalOf.has(q.clientId)) finalOf.set(q.clientId, q.salesFinalRevisionId);
+    const wonValue = finalOf.size
+      ? await prisma.studioQuoteRevision.aggregate({ where: { studioId, id: { in: [...finalOf.values()] } }, _sum: { totalPaise: true } })
+      : null;
 
     const stageCount = new Map(byStageRaw.map((r) => [r.stageId, r._count._all]));
     const ownNames = new Map(
@@ -215,7 +218,7 @@ export async function leadAnalytics(): Promise<LeadAnalytics | null> {
          should read "nothing has closed yet", not "0%" — which is a verdict
          on work they have not finished. */
       winRate: closed === 0 ? null : Math.round((won / closed) * 100),
-      wonValuePaise: fromDb(wonValue._sum.amountPaise ?? 0n),
+      wonValuePaise: fromDb(wonValue?._sum.totalPaise ?? 0n),
       byStage: stages.map((s) => ({
         stageId: s.id,
         name: s.name,

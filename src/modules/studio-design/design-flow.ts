@@ -55,6 +55,7 @@ import {
   asksApproval,
   checkAnswer,
   checkDesignTick,
+  isAgreementStep,
   checkDoneOn,
   checkMeasurements,
   checkVisit,
@@ -173,6 +174,15 @@ export function designItemData(stageId: string, st: PlanItem): Prisma.HomeCheckl
   };
 }
 
+/** Signed in the app, or recorded as signed on paper: the client agreement, or the older in-app sign-off of it. */
+async function agreementSignedOn(projectId: string, studioId: string): Promise<boolean> {
+  const [a, s] = await Promise.all([
+    prisma.clientAgreement.count({ where: { projectId, studioId, status: 'SIGNED' } }),
+    prisma.homeQuoteSignoff.count({ where: { projectId, kind: 'AGREEMENT', signedAt: { not: null } } }),
+  ]);
+  return a + s > 0;
+}
+
 const STEP_SELECT = {
   id: true,
   label: true,
@@ -226,7 +236,8 @@ export async function tickDesignStep(
   const all = await prisma.homeChecklistItem.findMany({ where: { stageId: step.stageId }, orderBy: { sortOrder: 'asc' }, select: { id: true, gatePayment: true, doneAt: true, inScope: true } });
   const waitingOn = chainLocks(all.map((i) => ({ gatePayment: i.gatePayment, done: i.doneAt !== null, inScope: i.inScope })), gateStages)[all.findIndex((i) => i.id === step.id)] ?? null;
   const gate = waitingOn ? ({ open: false, payment: waitingOn } as const) : gateOf(step.gatePayment, gateStages);
-  const ok = checkDesignTick({ done: step.doneAt !== null, inScope: step.inScope, needsDocument: step.needsDocument, label: step.label }, gate, hasFile, note);
+  const agreementSigned = isAgreementStep(step.label) && (await agreementSignedOn(projectId, check.member.studioId));
+  const ok = checkDesignTick({ done: step.doneAt !== null, inScope: step.inScope, needsDocument: step.needsDocument, label: step.label, responsible: step.responsible }, gate, hasFile, note, agreementSigned);
   if (!ok.ok) return ok;
   // The handover documentation step needs the handover pack (DESIGN-PROCESS-PLAN.md §3.5).
   if (isHandoverDocsStep(step.label)) {

@@ -39,7 +39,7 @@ export interface PayStage extends SignedStage {
 export interface MoneyView {
   contractPaise: number;
   paidPaise: number;
-  /** The first unpaid stage, if any. */
+  /** The first unpaid stage, if any; its amount is what is still to pay on it. */
   next: PayStage | null;
   /** Unpaid, after the next stage. */
   laterPaise: number;

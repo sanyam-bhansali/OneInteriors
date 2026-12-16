@@ -21,9 +21,18 @@ import { LineIcon } from '../ui/icons';
  */
 function RateCell({ product }: { product: ProductRow }) {
   const [state, action, pending] = useActionState(saveRateAction, IDLE);
+  const [, start] = useTransition();
 
   return (
-    <form action={action} className="prate">
+    /* onSubmit, not action: React empties a form after its action, so a refused rate was wiped along with what was wrong with it. */
+    <form
+      className="prate"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        start(() => action(data));
+      }}
+    >
       <input type="hidden" name="id" value={product.id} />
       <span className="muted sm">₹</span>
       <input
@@ -41,7 +50,9 @@ function RateCell({ product }: { product: ProductRow }) {
         <span className="good-t sm">Saved</span>
       ) : null}
       {'ok' in state && !state.ok ? (
-        <span className="perr">{state.error}</span>
+        <span className="perr" role="alert">
+          {state.error}
+        </span>
       ) : null}
     </form>
   );

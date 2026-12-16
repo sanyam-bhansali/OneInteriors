@@ -30,6 +30,8 @@ export function HoldCard({ view, customer }: { view: HoldView; customer: string 
       if (r.ok) after?.();
     });
   const o = view.open;
+  /* A hold taken off the day it started cost nothing: not worth a mention. */
+  const past = view.past.filter((p) => p.days > 0);
   if (!o && !view.canAsk && !message) return null;
 
   return (
@@ -116,7 +118,7 @@ export function HoldCard({ view, customer }: { view: HoldView; customer: string 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className={muted}>
             {customer} not responding, needs time, or possession late? Put the project on hold: those days do not count as our delay.
-            {view.past.length ? ` On hold before: ${view.past.map((p) => `${plural(p.days)} (${p.reason.toLowerCase()})`).join(', ')}.` : ''}
+            {past.length ? ` On hold before: ${past.map((p) => `${plural(p.days)} (${p.reason.toLowerCase()})`).join(', ')}.` : ''}
           </span>
           <button type="button" className="btn ghost sm" onClick={() => setAsking(true)}>
             {view.canApprove ? 'Put on hold' : 'Ask for a hold'}

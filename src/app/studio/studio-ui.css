@@ -106,6 +106,7 @@ kbd{font-family:var(--font-geist-mono),ui-monospace,monospace;font-size:12px;pad
 .team{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--muted)}
 .tbl{width:100%;border-collapse:collapse}
 .tbl th{font-size:12.5px;font-weight:600;color:var(--muted);text-align:left;padding:10px 14px;white-space:nowrap;border-bottom:1px solid var(--fill2)}
+.tbl th.text-right{text-align:right}
 .tbl td{font-size:14px;padding:13px 14px;border-bottom:1px solid var(--soft);vertical-align:middle}
 .tbl tr:last-child td{border-bottom:0}
 .tbl tbody tr:hover td{background:var(--soft)}

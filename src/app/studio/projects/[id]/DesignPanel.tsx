@@ -7,6 +7,7 @@ import type { DesignStepView, DesignTab, FinalView } from '@/modules/studio-desi
 import type { DocType } from '@/modules/studio-design/documents';
 import { UploadDocument } from './UploadDocument';
 import { RESPONSIBLE_LABEL, RESPONSIBLES } from '@/modules/studio-design/template';
+import { CLIENT_NOTE_MIN, isAgreementStep } from '@/modules/studio-design/rules';
 import { formatINR } from '@/lib/money';
 import { CustomerSees, OnlyYourTeam } from '../marks';
 
@@ -469,6 +470,8 @@ function TickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onD
   const counted = !tab.onHold && st.plannedOn && /^\d{4}-\d{2}-\d{2}$/.test(doneOn) ? workingDaysBetween(st.plannedOn, doneOn, cal) : 0;
   const late = Math.max(0, counted);
   const early = Math.max(0, -counted);
+  /* A client's step says how they agreed; the agreement step needs the signed copy instead (rules.ts checkDesignTick). */
+  const needsHow = st.responsible === 'CLIENT' && !isAgreementStep(st.label);
   return (
     <form
       className="mt-2 flex flex-col gap-2 rounded-[14px] bg-[var(--soft)] p-3"
@@ -550,8 +553,8 @@ function TickForm({ tab, st, onDone }: { tab: DesignTab; st: DesignStepView; onD
       ) : null}
       <OnlyYourTeam>
         <label className="flex flex-col gap-1 text-[13px]">
-          What was done (optional)
-          <textarea name="note" rows={2} maxLength={500} className="fld" />
+          {needsHow ? `How ${tab.customerFirst} agreed (a call, a message, at the meeting)` : 'What was done (optional)'}
+          <textarea name="note" rows={2} minLength={needsHow ? CLIENT_NOTE_MIN : undefined} required={needsHow} maxLength={500} className="fld" />
         </label>
       </OnlyYourTeam>
       <div className="flex flex-wrap items-center gap-2">

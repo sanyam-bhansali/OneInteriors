@@ -133,6 +133,20 @@ export function leadPhone(raw: string | null | undefined): string | null {
 }
 
 /**
+ * Why a number typed by hand may not be saved, or null (16 Dec 2026: "12345"
+ * and "98abc45678" were saved without a word). Foreign numbers and landlines
+ * pass, as everywhere (`leadPhone`); lists and ad leads are never refused,
+ * they keep whatever came.
+ */
+export function typedPhoneError(raw: string): string | null {
+  const v = raw.trim();
+  if (!v) return null;
+  if (/[a-z]/i.test(v.replace(/\b(ext|extn|x)\.?\s*\d+$/i, ''))) return 'The phone number has letters in it. Check it and type it again.';
+  if (!leadPhone(v)) return 'That phone number is too short or too long. Type all its digits, with the country code if it is from abroad.';
+  return null;
+}
+
+/**
  * Good enough to be worth storing.
  *
  * Deliberately not RFC 5322. A regex that accepts every legal address rejects

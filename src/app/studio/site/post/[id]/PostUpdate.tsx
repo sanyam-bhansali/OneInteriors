@@ -210,9 +210,34 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
     saveRef.current = save;
   });
 
+  /* Leaving, locking the phone or closing the app during the five seconds posts it at once: it was lost before (16 Dec 2026). */
+  const waiting = useRef(false);
+  useEffect(() => {
+    waiting.current = countdown !== null;
+  }, [countdown]);
+  useEffect(() => {
+    const flush = () => {
+      if (!waiting.current) return;
+      waiting.current = false;
+      setCountdown(null);
+      void saveRef.current();
+    };
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', hidden);
+      flush();
+    };
+  }, []);
+
   useEffect(() => {
     if (countdown === null) return;
     if (countdown <= 0) {
+      waiting.current = false;
       setCountdown(null);
       void saveRef.current();
       return;
@@ -418,6 +443,7 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
                 </div>
               ))
             : null}
+          {c.snagsOpen > 0 && c.canTick ? <span className="hint">{c.snagsOpen === 1 ? t('tick.snags1') : t('tick.snags', { n: c.snagsOpen })}</span> : null}
           {doneItems.length ? (
             <span className="hint">
               {t('tick.earlier')}: {doneItems.length}

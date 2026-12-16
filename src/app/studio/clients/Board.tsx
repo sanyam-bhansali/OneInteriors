@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useActionState, useEffect, useMemo, useState, useTransition } from 'react';
+import { startTransition, useActionState, useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { LineIcon } from '../ui/icons';
 import { SOCIETY_LIST_ID, SocietyNames } from './societies/SocietyNames';
@@ -604,7 +604,15 @@ function AddClient({ label, fields, sources = [], startOpen = false }: { label: 
   return (
     <div className="overlay" style={{ overflowY: 'auto', padding: '48px 16px' }}>
       <button type="button" aria-label="Cancel" onClick={() => setOpen(false)} className="scrim" />
-      <form action={action} className="cl-sheet" style={{ width: 'min(32rem, 100%)', padding: 20, gap: 14, maxHeight: 'none', overflow: 'visible' }}>
+      {/* Sent by hand, not `action=`: React empties a form after its action, so the duplicate warning wiped what was typed (16 Dec 2026). */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          startTransition(() => action(data));
+        }}
+        className="cl-sheet"
+        style={{ width: 'min(32rem, 100%)', padding: 20, gap: 14, maxHeight: 'none', overflow: 'visible' }}>
         <p style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Add a client</p>
 
         <label className="flex flex-col gap-1.5">

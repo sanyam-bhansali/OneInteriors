@@ -103,6 +103,7 @@ const PROJECT_SELECT = {
   provisionalHandoverAt: true,
   closedOutAt: true,
   contractPaise: true,
+  gstPaise: true,
   signedQuoteId: true,
   designFinalQuoteId: true,
   designClosedAt: true,
@@ -164,7 +165,8 @@ function toVersion(r: VersionRow): ClosureVersion {
 /** The starting figures: contract (design final, else signed), decision changes (not the closure's own), approved change orders, GST rate, paid. */
 async function baseOf(db: Prisma.TransactionClient | typeof prisma, p: ProjectRow) {
   const design = p.designClosedAt ? readDesignChanges(p.designChanges) : null;
-  const contractPaise = design ? design.designTotalPaise : p.contractPaise === null ? 0 : fromDb(p.contractPaise);
+  /* The design final's total is before the project's GST (`gstPaise`, on the later stages); the signed `contractPaise` has it in already. */
+  const contractPaise = design ? design.designTotalPaise + fromDb(p.gstPaise) : p.contractPaise === null ? 0 : fromDb(p.contractPaise);
   const changesPaise = p.quoteChanges.filter((c) => c.label !== CLOSURE_CHANGE_LABEL && !c.changeOrderId).reduce((a, c) => a + fromDb(c.deltaPaise), 0);
   /* Change orders land on the ledger when the client approves them; counted once, here, never typed again on the closure. */
   const changeOrdersPaise = p.quoteChanges.filter((c) => c.changeOrderId).reduce((a, c) => a + fromDb(c.deltaPaise), 0);

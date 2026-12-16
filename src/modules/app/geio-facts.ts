@@ -74,7 +74,7 @@ export function geioFacts(expert: string): GeioFacts {
     `CARPENTRY ITEMS: ${CARPENTRY.map((c) => `${c.item} — ${c.status}`).join('; ')}.`,
     `THIS WEEK ON SITE: ${WEEK.map((d) => `${d.day} ${d.state}`).join(', ')}. Today: Ramesh (carpenter) and one helper on site from 9:40 am; wardrobe frames fitted in both bedrooms; kitchen carcass levelled and fixed to the wall. Tue 6 Oct nobody came (the carpenter was on another site); the day is added to the schedule, not the bill.`,
     `DECISION DUE ${DECISION.due}: ${DECISION.title}. ${DECISION.why} Options: ${DECISION.options.map((o) => `${o.name} (${o.note}; ${o.price})`).join('; ')}.`,
-    `SNAGS OPEN: ${SNAGS.open.map((s) => `${s.title} — ${s.where}; ${s.status}`).join('; ')}. FIXED: ${SNAGS.fixed.map((s) => `${s.title} — ${s.status}`).join('; ')}. The last payment is due only once snags close.`,
+    `SNAGS OPEN: ${SNAGS.open.map((s) => `${s.title} — ${s.where}; ${s.status}`).join('; ')}. FIXED: ${SNAGS.fixed.map((s) => `${s.title} — ${s.status}`).join('; ')}. The warranty starts once the snags are closed and the handover is signed off.`,
     `MATERIALS: ${MATERIALS.map((m) => `${m.part}: ${m.name} (${m.note})`).join('; ')}.`,
     `ROOMS: ${ROOMS_3D.map((r) => `${r.name} — ${r.status}: ${r.note}`).join(' ')}`,
     `DOCUMENTS IN THE LOCKER: ${DOCUMENTS.map((d) => `${d.name} (${d.meta})`).join('; ')}.`,
@@ -166,7 +166,7 @@ export function projectFacts(expert: string, project: CustomerProject, brief: Ho
 
   const m = project.money;
   if (m) {
-    paise.push(m.contractPaise, m.paidPaise, m.contractPaise - m.paidPaise, m.laterPaise, ...m.stages.map((s) => s.amountPaise));
+    paise.push(m.contractPaise, m.paidPaise, m.contractPaise - m.paidPaise, m.laterPaise, m.next?.amountPaise ?? 0, ...m.stages.map((s) => s.amountPaise));
     lines.push(
       `MONEY: signed total ${formatINRCompact(m.contractPaise)} (${formatINR(m.contractPaise)}, GST included), paid ${formatINR(m.paidPaise)} so far, ${formatINR(m.contractPaise - m.paidPaise)} still to pay. They pay the studio directly; One Interiors only keeps the record.`,
       m.next

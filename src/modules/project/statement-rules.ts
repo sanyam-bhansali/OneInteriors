@@ -142,6 +142,8 @@ export interface MoneyDueInput {
   label: string;
   customer: string;
   ledger: Ledger | null;
+  /** Approved extra work not yet paid, with the stage its price landed on: due now, whatever the stage (16 Dec 2026). */
+  extras?: readonly { openPaise: number; stageIndex: number }[];
 }
 
 export interface MoneyDueRow {
@@ -153,8 +155,10 @@ export interface MoneyDueRow {
   remainingPaise: number;
   /** The first stage with money still open: what to ask for next. */
   nextStage: string | null;
-  /** What is still open on that stage: what to ask for now (owner, 5 Dec 2026). 0 when paid in full. */
+  /** What is still open on that stage, and approved extra work that waits on a later one: what to ask for now (owner, 5 Dec 2026). 0 when paid in full. */
   nextDuePaise: number;
+  /** The extra work inside `nextDuePaise` that is not in the stage's own figure; 0 = none. */
+  extraDuePaise: number;
   /** That stage's place in the payment plan (0 = first); a project paid in full sorts after every stage. */
   nextStageIndex: number;
 }
@@ -163,17 +167,25 @@ export interface MoneyDueRow {
 export function moneyDue(projects: readonly MoneyDueInput[]): { rows: MoneyDueRow[]; totals: { totalPaise: number; paidPaise: number; remainingPaise: number } } {
   const rows: MoneyDueRow[] = projects
     .filter((p): p is MoneyDueInput & { ledger: Ledger } => p.ledger !== null)
-    .map((p) => ({
-      id: p.id,
-      label: p.label,
-      customer: p.customer,
-      totalPaise: p.ledger.totalPaise,
-      paidPaise: p.ledger.paidPaise,
-      remainingPaise: p.ledger.balancePaise,
-      nextStage: p.ledger.stages.find((s) => s.openPaise > 0)?.label ?? null,
-      nextDuePaise: p.ledger.stages.find((s) => s.openPaise > 0)?.openPaise ?? 0,
-      nextStageIndex: p.ledger.stages.findIndex((s) => s.openPaise > 0) === -1 ? 999 : p.ledger.stages.findIndex((s) => s.openPaise > 0),
-    }))
+    .map((p) => {
+      const at = p.ledger.stages.findIndex((s) => s.openPaise > 0);
+      const next = p.ledger.stages[at];
+      /* Extra work is paid 100% in advance, but its price sits on a later stage: without this it was asked for only at the handover. */
+      const later = p.ledger.stages.filter((s) => s !== next).reduce((n, s) => n + s.openPaise, 0);
+      const extraDuePaise = Math.min(later, (p.extras ?? []).filter((e) => e.stageIndex !== next?.index).reduce((n, e) => n + Math.max(0, e.openPaise), 0));
+      return {
+        id: p.id,
+        label: p.label,
+        customer: p.customer,
+        totalPaise: p.ledger.totalPaise,
+        paidPaise: p.ledger.paidPaise,
+        remainingPaise: p.ledger.balancePaise,
+        nextStage: next?.label ?? null,
+        nextDuePaise: (next?.openPaise ?? 0) + extraDuePaise,
+        extraDuePaise,
+        nextStageIndex: at === -1 ? 999 : at,
+      };
+    })
     .sort((a, b) => b.remainingPaise - a.remainingPaise || a.label.localeCompare(b.label));
   const sum = (k: 'totalPaise' | 'paidPaise' | 'remainingPaise') => rows.reduce((n, r) => n + r[k], 0);
   return { rows, totals: { totalPaise: sum('totalPaise'), paidPaise: sum('paidPaise'), remainingPaise: sum('remainingPaise') } };

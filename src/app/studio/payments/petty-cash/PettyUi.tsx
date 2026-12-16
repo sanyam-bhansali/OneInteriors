@@ -44,6 +44,7 @@ export function GiveCash({ team, today }: { team: { id: string; name: string }[]
   return (
     <form
       className="card flex flex-wrap items-end gap-2"
+      style={{ flexDirection: 'row' }}
       aria-label="Give petty cash"
       onSubmit={(e) => {
         e.preventDefault();
