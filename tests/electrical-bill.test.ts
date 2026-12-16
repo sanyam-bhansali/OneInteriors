@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_DISCOUNT_BPS, WHOLE_HOME, byRoom, checkElectricalLines, electricalAmount, electricalOpen, electricalTotals, parseDiscount, parseQty, qtyWords, spreadOverUnpaid, type ElectricalItem } from '@/modules/project/electrical-rules';
+import { ELECTRICAL_TERMS } from '@/modules/project/electrical-terms';
+import { parseTerms } from '@/modules/studio-quote/document';
 
 /* Owner, 22 Nov 2026: the electrical bill — picked from the admin's rate list, quantity and note by the designer, approved by the client, spread over the unpaid stages, in one PDF with the quotation. */
 const ITEMS = new Map<string, ElectricalItem>([
@@ -151,6 +153,19 @@ describe('a PDF of each electrical bill (owner, 22 Nov 2026)', () => {
     expect(page).toContain('title="ELECTRICAL BILL"');
     expect(page).toContain('Discount ({bill.discountBps / 100}%)');
     expect(page).toContain('<SignBlock issuer={view.issuer} />');
+  });
+  it('ends with the studio’s electrical terms, on their own page (owner, 16 Dec 2026)', () => {
+    const page = readFileSync('src/app/studio/projects/[id]/electrical/[billId]/page.tsx', 'utf8');
+    expect(page).toContain('electricalTerms(id)');
+    expect(page).toContain('<TermsBody blocks={parseTerms(terms)} />');
+    expect(readFileSync('src/app/studio/projects/[id]/money-doc.css', 'utf8')).toContain('.mdoc-terms { break-before: page;');
+  });
+  it('prints Hauspire’s own electrical terms, and only for Hauspire', () => {
+    expect(Object.keys(ELECTRICAL_TERMS)).toEqual(['hauspire-luxury-design-studio']);
+    const blocks = parseTerms(ELECTRICAL_TERMS['hauspire-luxury-design-studio']);
+    expect(blocks.flatMap((b) => (b.kind === 'heading' ? [b.text] : []))).toEqual(['Note', 'Material used', 'Client\'s scope']);
+    expect(blocks.filter((b) => b.kind === 'bullet')).toHaveLength(6);
+    expect(blocks.some((b) => b.kind === 'text')).toBe(false);
   });
 });
 
