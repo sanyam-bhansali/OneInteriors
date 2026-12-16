@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { COMING_SOON, type StudioFeature } from '@/modules/studio/features';
 import { PILOT_SOON, type PilotArea } from '@/modules/studio/pilot';
+import { currentMember } from '@/modules/studio/access';
 import './office-ui.css';
 
 /**
@@ -24,17 +25,18 @@ import './office-ui.css';
  *
  * Nothing here is an apology. The feature is not late; it is not in the pilot.
  */
-export function ComingSoon(props: { feature: keyof typeof COMING_SOON } | { area: PilotArea }) {
+export async function ComingSoon(props: { feature: keyof typeof COMING_SOON } | { area: PilotArea }) {
   /* `area`: closed for this studio by the pilot switch (studio/pilot.ts), not for everyone. */
   const copy = 'area' in props ? PILOT_SOON[props.area] : COMING_SOON[props.feature];
   const pilot = 'area' in props;
+  const plan = pilot && (await currentMember().catch(() => null))?.solo ? 'Free' : 'Pro';
 
   return (
     <main className="content ox-page">
       <div className="phead">
         <div>
           <h1>{copy.title}</h1>
-          <p className="muted">{pilot ? 'Part of the Max plan. Your studio is on Pro.' : 'Not in this release.'}</p>
+          <p className="muted">{pilot ? `Part of the Max plan. Your studio is on ${plan}.` : 'Not in this release.'}</p>
         </div>
       </div>
       <section className="card" style={{ maxWidth: '46rem' }}>

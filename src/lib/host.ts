@@ -140,13 +140,15 @@ const CUSTOMER_APP = [
  * (owner, 1 Nov 2026: Hauspire's clients first, before the choosing journey
  * opens). `CUSTOMER_PROJECTS_LIVE` opens these alone; `CUSTOMER_LIVE` opens
  * them with everything else. `/app` itself is the choosing journey's welcome,
- * so it is not here, and nor are Coins, family, referrals, the dream board,
- * the story and 3D, which wait for their own plan.
+ * so it is not here, and nor are Coins, family, referrals, the dream board and
+ * 3D, which wait for their own plan.
  */
 const PROJECT_APP = [
   '/app/home',
   '/app/project',
   '/app/site',
+  /* Every site photo played in order; the On site screen links to it (16 Dec 2026: the link was dead on the live app). */
+  '/app/story',
   '/app/snags',
   /* Warranty claims and paid service visits after the handover (owner, 20 Nov 2026; docs/studio-os/AFTERCARE.md). */
   '/app/aftercare',

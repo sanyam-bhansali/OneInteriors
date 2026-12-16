@@ -15,7 +15,7 @@ export default async function DesignStepsPage() {
   const template = await myDesignTemplate();
   return (
     <>
-      <div className="max-w-[60rem]">
+      <div className="max-w-[84rem]">
         {!template ? (
           <p className="m-0 text-[14.5px] muted">Only the studio owner sets the design steps.</p>
         ) : (

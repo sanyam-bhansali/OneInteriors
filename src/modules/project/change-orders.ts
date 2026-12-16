@@ -57,11 +57,12 @@ import {
   TEXT_MAX,
   type ChangeOrderStatusName,
   type ExtraPaid,
+  extraOverpaid,
   type ProductForExtra,
 } from './change-order-rules';
 import { recordEvent, type ProjectActor } from './events';
 import { staffOn } from './flow-access';
-import { isBackfilled, rowStatuses, type RowStatus } from './payment-ledger';
+import { isBackfilled, parseRupees, rowStatuses, type RowStatus } from './payment-ledger';
 import { lockProject, recordPayment, type RecordInput } from './payments-flow';
 import { ELECTRICAL, electricalOpen, spreadOverUnpaid } from './electrical-rules';
 import { dayFromDb, dayToDb, istDay } from './working-days';
@@ -424,6 +425,10 @@ export async function recordExtraPayment(id: string, input: Omit<RecordInput, 's
   const stages = readSignedStages(o.project.paymentPhases);
   if (!stages) return { ok: false, error: 'This project has no signed payment plan.' };
   const stageIndex = o.quoteChanges[0]?.stageIndex ?? stages.length - 1;
+  /* Never more than this extra work still owes: the rest of the money belongs to a payment stage, and would hide there. */
+  const before = await prisma.homeProjectPayment.findMany({ where: { projectId: o.projectId }, select: PAY_SELECT });
+  const over = extraOverpaid(extraPaid(fromDb(o.totalPaise), paymentsByOrder(before).get(o.id) ?? []), parseRupees(input.amount));
+  if (over) return { ok: false, error: over };
   const r = await recordPayment(o.projectId, { ...input, stageIndex }, receipt, now, { changeOrderId: o.id });
   if (!r.ok) return r;
   const rows = await prisma.homeProjectPayment.findMany({ where: { projectId: o.projectId }, select: PAY_SELECT });

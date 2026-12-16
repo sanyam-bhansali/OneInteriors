@@ -19,6 +19,7 @@ import { currentMember, type StudioMemberRef } from '@/modules/studio/access';
 import { projectsVisibleTo } from '@/modules/studio/roles';
 import { siteLabel } from '@/modules/studio/team-rules';
 import { dueAtClosure, type ClosureDue, type DueExtra } from './closure-due';
+import { ELECTRICAL } from './electrical-rules';
 import { issuerFor, type DocIssuer } from './invoice';
 import { staffOn } from './flow-access';
 import { countsAsPaid, rowStatuses } from './payment-ledger';
@@ -152,8 +153,16 @@ export async function closureDueFor(projectId: string): Promise<ClosureDue | nul
   if (!p) return null;
   const l = ledgerOf(p);
   if (!l) return null;
+  return dueAtClosure(l, openExtras(p));
+}
+
+/** Approved extra work and what each still owes, in the order given. */
+function openExtras(p: {
+  payments: readonly (Parameters<typeof toLedgerRow>[0] & { changeOrderId: string | null })[];
+  changeOrders: readonly { id: string; number: number; title: string; status: string; totalPaise: bigint }[];
+}): DueExtra[] {
   const statuses = new Map(rowStatuses(p.payments.map(toLedgerRow)).map((r) => [r.id, r.status]));
-  const extras: DueExtra[] = p.changeOrders
+  return p.changeOrders
     .filter((o) => o.status === 'APPROVED')
     .map((o) => {
       const recorded = p.payments
@@ -162,7 +171,6 @@ export async function closureDueFor(projectId: string): Promise<ClosureDue | nul
         .reduce((n, r) => n + fromDb(r.amountPaise), 0);
       return { number: `CO-${o.number}`, title: o.title, openPaise: Math.max(0, fromDb(o.totalPaise) - recorded) };
     });
-  return dueAtClosure(l, extras);
 }
 
 /** May this member see the studio's money-due list? The owner, accounts and the design head (owner, 13 Nov 2026). */
@@ -192,10 +200,12 @@ export async function moneyDueList(given?: StudioMemberRef): Promise<MoneyDueVie
       paidPhases: true,
       payments: { select: ROW_SELECT },
       quoteChanges: { select: { deltaPaise: true, stageIndex: true } },
+      /* Approved and waiting for its money; the electrical bill is already spread over the stages. */
+      changeOrders: { where: { status: 'APPROVED', kind: { not: ELECTRICAL } }, select: { id: true, number: true, title: true, status: true, totalPaise: true, quoteChanges: { take: 1, select: { stageIndex: true } } } },
       introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true, contactName: true, user: { select: { name: true } } } } } },
     },
   });
-  const projects = rows.map((p) => ({ id: p.id, label: siteLabel(p.introduction.brief), customer: clientOf(p.introduction.brief), ledger: ledgerOf(p), closed: p.closedOutAt !== null, lost: p.outcome === 'CANCELLED' }));
+  const projects = rows.map((p) => ({ id: p.id, label: siteLabel(p.introduction.brief), customer: clientOf(p.introduction.brief), ledger: ledgerOf(p), extras: openExtras(p).map((e, i) => ({ openPaise: e.openPaise, stageIndex: p.changeOrders[i]?.quoteChanges[0]?.stageIndex ?? -1 })), closed: p.closedOutAt !== null, lost: p.outcome === 'CANCELLED' }));
   /* Running: a closed-out project stays on the list while it still owes money. */
   /* Lost money is not chased (owner, 2 Dec 2026): a cancelled booking is off this list; the money book shows it. */
   const running = projects.filter((p) => !p.lost && (!p.closed || (p.ledger?.balancePaise ?? 0) > 0));

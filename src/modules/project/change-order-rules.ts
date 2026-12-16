@@ -40,6 +40,7 @@
  */
 
 import { computeTotals, lineAmount, QTY_SCALE, type QuoteUnitName, type WorkCodeName } from '@/modules/studio-quote/pricing';
+import { formatINR } from '@/lib/money';
 import { countsAsPaid, type RowStatus } from './payment-ledger';
 
 export const CHANGE_ORDER_STATUSES = ['DRAFT', 'SENT_TO_CLIENT', 'APPROVED', 'DECLINED', 'PAID', 'RELEASED', 'CANCELLED'] as const;
@@ -285,6 +286,14 @@ export function extraPaid(totalPaise: number, rows: readonly ExtraPaymentRow[]):
     covered: totalPaise > 0 && recordedPaise >= totalPaise,
     disputed: rows.some((r) => r.status === 'disputed'),
   };
+}
+
+/** Why this amount may not be recorded on the extra work: more than it still owes. Null when it may (a bad amount is refused with the payment itself). */
+export function extraOverpaid(paid: ExtraPaid, amountPaise: number | null): string | null {
+  if (amountPaise === null || amountPaise <= paid.openPaise) return null;
+  return paid.openPaise > 0
+    ? `This extra work has ${formatINR(paid.openPaise)} left to pay. Record that here, and the rest on its own payment stage.`
+    : 'This extra work is paid in full. Record this money on its payment stage.';
 }
 
 /** May the studio release it to the factory / the work? Paid in full, nothing disputed. */

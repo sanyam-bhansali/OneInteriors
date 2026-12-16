@@ -287,7 +287,7 @@ export function ChatRoom({ projectId, kind, back, onBack, asStudio = false }: { 
         ) : null}
         <div>
           <b>{thread.title}</b>
-          <span>{thread.people.map((p) => `${p.name} · ${p.role}`).join(', ') || 'Your phone number stays private'}</span>
+          <span>{thread.people.map((p) => `${p.name} · ${p.role}`).join(', ') || 'Your studio'}</span>
         </div>
         {thread.messages.length ? (
           <button type="button" className="chat-archive" onClick={() => void archive()}>

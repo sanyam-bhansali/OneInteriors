@@ -69,6 +69,8 @@ function Card({ card: c, t, lang, online, queued }: { card: SiteCard; t: SiteT; 
     status = { text: c.today.corrections ? `${line} · ${t('card.added', { n: c.today.corrections })}` : line, tone: 'good' };
   } else if (queued.some((p) => p.status === 'sent')) {
     status = { text: t('queue.sent'), tone: 'good' };
+  } else if (c.onHold) {
+    status = { text: t('card.onHold'), tone: 'warn' };
   } else if (!c.expected) {
     status = { text: t('card.notNeeded'), tone: '' };
   } else {

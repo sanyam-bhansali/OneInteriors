@@ -266,7 +266,7 @@ function SnagRow({ snag }: { snag: StaffWork['snags'][number] }) {
               e.preventDefault();
               const data = new FormData(e.currentTarget);
               data.set('snagId', snag.id);
-              run(async () => fixSnagAction(await withShrunkPhotos(data)), 'Marked fixed. It closes when the client confirms, or in 7 days.', () => setFixing(false));
+              run(async () => fixSnagAction(await withShrunkPhotos(data)), 'Marked fixed and closed. The client is told.', () => setFixing(false));
             }}
           >
             <input name="note" maxLength={600} placeholder="What was done — “Panel replaced”" className={`${input} min-w-[14rem] flex-1`} />
@@ -419,12 +419,14 @@ export function Payments({ projectId, money }: { projectId: string; money: NonNu
                 type="button"
                 className={s.paidOn ? ghost : primary}
                 disabled={pending}
-                onClick={() =>
+                onClick={() => {
+                  /* One tap must not take a payment back (16 Dec 2026). */
+                  if (s.paidOn && !window.confirm(`Mark ${s.label}, ${formatINR(s.amountPaise)}, as not received? The client's app stops showing it as paid.`)) return;
                   run(
                     () => paymentStageAction(projectId, s.index, 'paidOn', s.paidOn ? '' : today),
                     s.paidOn ? 'Marked not received' : 'Marked received; the client is told',
-                  )
-                }
+                  );
+                }}
               >
                 {s.paidOn ? 'Undo' : 'Mark received'}
               </button>

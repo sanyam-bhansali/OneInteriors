@@ -11,8 +11,8 @@ import { SnagInbox, type InboxSnag } from './SnagInbox';
  * - **Needs you** — new, or the customer said "not fixed": accept with a
  *   fix-by date and who fixes it, or say why it is not a defect.
  * - **Being fixed** — accepted (or disputed): who, by when, late ones first.
- * - **Waiting for {customer}** — fixed: before and after side by side and
- *   the sentence they read; it closes when they confirm, or in seven days.
+ * - **Waiting for {customer}** — fixed before 5 Dec 2026, when a fix still
+ *   waited for their yes. A fix closes the snag now.
  * - **Closed** — folded away.
  *
  * Plus **Add snags** for the handover walk-through: many lines at once.
@@ -61,7 +61,7 @@ export async function SnagsTab({ projectId, now }: { projectId: string; now: Dat
         <CustomerSees name={data.customerFirst} />
       </div>
       <p className="m-0 mt-1 text-[12.5px] text-[var(--muted)]">
-        A snag closes only when {data.customerFirst} confirms the fix, or by itself 7 days after it. The last payment waits until every snag is closed.
+        A snag closes when your team marks it fixed with a photo; {data.customerFirst} is told and sees the photo. {data.customerFirst} can raise a snag once the payments due so far are in.
       </p>
       <SnagInbox
         projectId={data.projectId}

@@ -28,7 +28,7 @@ export default async function AppChats() {
           target="app"
           empty="Your conversations show here once your studio has started your project."
         />
-        <p className="oa-note">Your phone number stays private: your studio sees your name, not your number.</p>
+        <p className="oa-note">Messages here go to your studio. They can also see your phone number, to call you about your home.</p>
         {designer ? (
           <a href={`tel:${designer.phone}`} className="oa-cta outline" style={{ textAlign: 'center' }}>
             Call {designer.name.split(' ')[0]}, your designer

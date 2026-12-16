@@ -2,7 +2,7 @@
 
 /**
  * Snags (the owner's v1 screens): fixed by a date, or we chase it, and the
- * last payment waits for the list to close. On a real project, "Photograph a
+ * warranty starts once the list is closed and signed off. On a real project, "Photograph a
  * problem" opens the camera and raises the snag with the studio.
  *
  * Studio workspace Phase 4: only the customer closes a snag. A fix waiting
@@ -221,7 +221,9 @@ export default function AppSnags() {
             {real ? 'Handover walk-through' : `Handover walk-through, ${EXAMPLE.handover}`}
           </p>
           <p style={{ margin: '10px 0 0', fontSize: 15.5, lineHeight: 1.5, color: 'rgba(255,255,255,.85)' }}>
-            We walk the flat with you room by room and add everything here. The last payment is due only once these are closed.
+            {real
+              ? 'Once your payments are up to date, walk the flat room by room and add everything here. Your studio fixes each one, then your warranty starts.'
+              : 'We walk the flat with you room by room and add everything here. Your studio fixes each one, then your warranty starts.'}
           </p>
         </div>
       </main>

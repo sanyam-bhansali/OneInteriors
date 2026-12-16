@@ -46,7 +46,7 @@ export function AddCrew() {
         <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" maxLength={16} className={input} />
       </label>
       {error ? <p className="m-0 text-[13px] bad-t">{error}</p> : null}
-      <button type="submit" disabled={pending} className="min-h-[40px] rounded-[8px] bg-[var(--s-accent)] text-[14px] font-semibold text-white disabled:opacity-50">
+      <button type="submit" disabled={pending} className="btn pri sm">
         {pending ? 'Adding…' : 'Add to crew'}
       </button>
     </form>

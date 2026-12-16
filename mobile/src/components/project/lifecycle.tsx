@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Card, ErrorText, Meta, Press } from '../ui';
 import { api } from '../../lib/api';
-import { inr, shortDate } from '../../lib/format';
+import { inr, shortDate, yearDate } from '../../lib/format';
 import type { T } from '../../lib/i18n';
 import { color, font } from '../../lib/theme';
 import type { Lifecycle, LifecycleStep } from '../../lib/types';
@@ -38,6 +38,8 @@ export function LifecycleCard({ projectId, life, studio, onChanged, t }: { proje
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  /* Signing off starts the warranty and cannot be undone: one tap asks, the second signs (16 Dec 2026). */
+  const [asking, setAsking] = useState(false);
   const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 
   const step = (s: LifecycleStep): string => {
@@ -46,7 +48,7 @@ export function LifecycleCard({ projectId, life, studio, onChanged, t }: { proje
     return t(`life.step.${s.kind}` as Parameters<T>[0]);
   };
   const blocker = blockerLine(life, t);
-  const warranty = life.warrantyEndsOn ? t(life.warrantyEndsOn >= today ? 'life.warrantyUntil' : 'life.warrantyEnded', { date: shortDate(life.warrantyEndsOn) }) : null;
+  const warranty = life.warrantyEndsOn ? t(life.warrantyEndsOn >= today ? 'life.warrantyUntil' : 'life.warrantyEnded', { date: yearDate(life.warrantyEndsOn) }) : null;
   /* The snag window (owner, 15 Oct 2026): until when snags may be raised, or that it has closed. */
   const snagWindow = life.snagWindowEndsOn
     ? t(life.snagWindowEndsOn >= today ? 'life.snagWindow' : 'life.snagWindowClosed', { date: shortDate(life.snagWindowEndsOn) })
@@ -59,7 +61,7 @@ export function LifecycleCard({ projectId, life, studio, onChanged, t }: { proje
     setBusy(false);
     if (!res.ok) return setError(res.error || t('life.signoff.failed'));
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setDone(t('life.signoff.done', { date: shortDate(res.data.warrantyEndsOn) }));
+    setDone(t('life.signoff.done', { date: yearDate(res.data.warrantyEndsOn) }));
     onChanged();
   };
 
@@ -100,9 +102,21 @@ export function LifecycleCard({ projectId, life, studio, onChanged, t }: { proje
       {life.canSignOff && !done ? (
         <View style={{ gap: 8 }}>
           <Text style={styles.note}>{t('life.signoff.body')}</Text>
-          <Press onPress={() => void signOff()} disabled={busy} accessibilityLabel={t('life.signoff.button')} style={styles.btn}>
-            <Text style={styles.btnText}>{busy ? '…' : t('life.signoff.button')}</Text>
-          </Press>
+          {asking ? (
+            <>
+              <Text style={styles.big}>{t('life.signoff.ask')}</Text>
+              <Press onPress={() => void signOff()} disabled={busy} accessibilityLabel={t('life.signoff.yes')} style={styles.btn}>
+                <Text style={styles.btnText}>{busy ? '…' : t('life.signoff.yes')}</Text>
+              </Press>
+              <Press onPress={() => setAsking(false)} disabled={busy} haptic={false} accessibilityLabel={t('life.signoff.notYet')}>
+                <Text style={styles.link}>{t('life.signoff.notYet')}</Text>
+              </Press>
+            </>
+          ) : (
+            <Press onPress={() => setAsking(true)} accessibilityLabel={t('life.signoff.button')} style={styles.btn}>
+              <Text style={styles.btnText}>{t('life.signoff.button')}</Text>
+            </Press>
+          )}
         </View>
       ) : null}
       {done ? <Text style={[styles.text, { color: color.ok }]}>{done}</Text> : null}

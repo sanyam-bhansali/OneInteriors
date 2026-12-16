@@ -226,10 +226,22 @@ function AppDecision() {
         ) : null}
         <p className="oa-note" style={{ margin: 0 }}>
           Not sure?{' '}
-          <Link href="/app/geio?from=decision&ask=expert" style={{ color: 'var(--accent-ink)', textDecoration: 'underline' }}>
-            Ask {expert}
-          </Link>{' '}
-          before {d.due}. She earns nothing from any option.
+          {/* Expert calls come with Assured; on Basic the studio answers, in Chats (16 Dec 2026: the link led to a locked page). */}
+          {mine.state === 'real' && mine.project.plan !== 'assured' ? (
+            <>
+              <Link href="/app/chats" style={{ color: 'var(--accent-ink)', textDecoration: 'underline' }}>
+                Ask {mine.project.studio}
+              </Link>{' '}
+              before {d.due}.
+            </>
+          ) : (
+            <>
+              <Link href="/app/geio?from=decision&ask=expert" style={{ color: 'var(--accent-ink)', textDecoration: 'underline' }}>
+                Ask {expert}
+              </Link>{' '}
+              before {d.due}. Our expert earns nothing from any option.
+            </>
+          )}
         </p>
         {status ? (
           <p className={status.ok ? 'oa-toast' : 'oa-note'} role="status" style={status.ok ? undefined : { color: 'var(--accent-ink)' }}>

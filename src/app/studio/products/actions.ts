@@ -33,6 +33,11 @@ import { approveProposal, rejectProposal, type ProposalResult } from '@/modules/
 // callers take the type from form-state directly.
 import type { State } from '../form-state';
 
+/** The rate as typed, less what people put round a number: "₹1,450" is 1450. */
+function rateText(form: FormData): string {
+  return String(form.get('rate') ?? '').replace(/₹|rs\.?|,|\s/gi, '');
+}
+
 function done(result: SaveResult): State {
   if (!result.ok) return result;
   revalidatePath('/studio/products');
@@ -49,14 +54,14 @@ function done(result: SaveResult): State {
 export async function saveRateAction(_prev: State, form: FormData): Promise<State> {
   return guarded('saveRateAction', { ok: false, error: SAVE_FAILED }, async () => {
   const id = String(form.get('id') ?? '');
-  const raw = String(form.get('rate') ?? '').trim();
+  const raw = rateText(form);
 
   if (!id) return { ok: false, error: 'No product.' };
   if (raw === '') return done(await setProductRate(id, 0));
 
   const rupees = Number(raw);
   if (!Number.isFinite(rupees) || rupees < 0) {
-    return { ok: false, error: 'A number, please.' };
+    return { ok: false, error: 'Write the rate as a number, like 1450. It was not saved.' };
   }
 
   return done(await setProductRate(id, rupeesToPaise(rupees)));
@@ -85,7 +90,7 @@ export async function updateProductAction(id: string, input: ProductEdit): Promi
 
 export async function addProductAction(_prev: State, form: FormData): Promise<State> {
   return guarded('addProductAction', { ok: false, error: SAVE_FAILED }, async () => {
-  const rupees = Number(String(form.get('rate') ?? '0').trim() || '0');
+  const rupees = Number(rateText(form) || '0');
   if (!Number.isFinite(rupees) || rupees < 0) {
     return { ok: false, error: 'A number for the rate, please.' };
   }

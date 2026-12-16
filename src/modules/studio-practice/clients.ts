@@ -25,7 +25,7 @@ import { myStages, intakeStageId } from './stages';
 import { myFields } from './fields';
 import { cleanValues, problemSentence, readValues, type FieldValues } from './field-values';
 import { IMPORT_SOURCE, IMPORT_NOTE, type ImportRow } from './csv';
-import { leadPhone } from './capture-fields';
+import { leadPhone, typedPhoneError } from './capture-fields';
 
 export type { ImportRow, ColumnKey, ImportPlan } from './csv';
 export { parseCsv, guessMapping, planImport, COLUMN_LABELS } from './csv';
@@ -468,6 +468,8 @@ export async function addClient(input: NewClientInput): Promise<AddResult> {
    * a second one — and the answer says which it is.
    */
   const typedPhone = input.phone?.trim() ?? '';
+  const phoneError = typedPhoneError(typedPhone);
+  if (phoneError) return { ok: false, error: phoneError };
   if (typedPhone.length > 0 && input.force !== true) {
     const digits = leadPhone(typedPhone);
     if (digits) {
