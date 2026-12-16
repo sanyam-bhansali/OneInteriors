@@ -66,6 +66,22 @@
 .mdoc .mdoc-signbox .name { font-weight: 700; }
 .mdoc .mdoc-signbox .role { font-size: 12px; color: var(--md-muted); }
 .mdoc footer.mdoc-foot { margin-top: 22px; font-size: 10.5px; color: var(--md-muted); border-top: 1px solid var(--md-line); padding-top: 6px; display: flex; justify-content: space-between; gap: 12px; }
+/* Terms & Conditions after an electrical bill (owner, 16 Dec 2026): terms blocks (TermsBody) in this document's style. */
+.mdoc .mdoc-termsframe { width: 100%; border-collapse: collapse; }
+.mdoc .mdoc-termsframe th, .mdoc .mdoc-termsframe td { padding: 0; text-align: left; font-weight: inherit; }
+.mdoc .mdoc-termshead { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-bottom: 8px; margin-bottom: 12px; border-bottom: 3px solid var(--md-brand); }
+.mdoc .mdoc-termshead b { font-size: 17px; font-weight: 700; }
+.mdoc .mdoc-termshead span { font-size: 12px; color: var(--md-muted); }
+.mdoc .qd-termsbody { font-size: 11.5px; line-height: 1.4; }
+.mdoc .qd-termsbody h2 { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: var(--md-brand); }
+.mdoc .qd-termsbody h3 { margin: 12px 0 4px; font-size: 12.5px; font-weight: 700; color: var(--md-brand); break-after: avoid; page-break-after: avoid; }
+.mdoc .qd-termsbody p { margin: 0 0 4px; break-inside: avoid; page-break-inside: avoid; }
+.mdoc .qd-termsbody .qd-bullet { position: relative; padding-left: 13px; }
+.mdoc .qd-termsbody .qd-bullet::before { content: '•'; position: absolute; left: 0; color: var(--md-brand); }
+.mdoc .qd-termsbody .qd-subbullet { margin-left: 14px; }
+.mdoc .qd-termsbody .qd-subbullet::before { content: '◦'; }
+.mdoc .qd-termsbody .qd-termtext { padding-left: 13px; color: var(--md-muted); }
+.mdoc .qd-termsbody .qd-gap { height: 6px; }
 .mdoc .mdoc-keep { break-inside: avoid; page-break-inside: avoid; }
 
 /* A phone sees the page at its real size and scrolls sideways. */
@@ -80,10 +96,12 @@
   body:has(.mdoc) .oi-page, body:has(.mdoc) .oi-frame { padding: 0 !important; margin: 0 !important; display: block !important; }
   body:has(.mdoc) script { display: none !important; }
   body:has(.mdoc) .oi-studio, body:has(.mdoc) .oi-frame, body:has(.mdoc) .oi-page { background: #fff !important; }
-  .mdoc-wrap { padding: 0 !important; }
+  .mdoc-wrap { padding: 0 !important; background: #fff !important; }
   .mdoc { overflow: visible; }
   .mdoc * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .mdoc-page { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+  .mdoc-terms { break-before: page; page-break-before: always; }
+  .mdoc .mdoc-termsframe thead { display: table-header-group; }
   .mdoc table.mdoc-items thead { display: table-header-group; }
   .mdoc table.mdoc-items tr { break-inside: avoid; page-break-inside: avoid; }
 }

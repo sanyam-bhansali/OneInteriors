@@ -2,9 +2,11 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { formatINR } from '@/lib/money';
 import { projectStatement } from '@/modules/project/statement';
-import { electricalForProject } from '@/modules/project/electrical-bill';
+import { electricalForProject, electricalTerms } from '@/modules/project/electrical-bill';
 import { byRoom, qtyWords } from '@/modules/project/electrical-rules';
 import { nameWord } from '@/modules/studio-design/documents';
+import { parseTerms } from '@/modules/studio-quote/document';
+import { TermsBody } from '../../../../quotations/doc/QuotationDocument';
 import { PrintStatement } from '../../statement/PrintStatement';
 import { DocFooter, DocHeader, PaymentNote, SignBlock, longDay } from '../../MoneyDoc';
 
@@ -24,13 +26,15 @@ const STATUS: Record<string, string> = {
 /**
  * One electrical bill as a PDF (owner, 22 Nov 2026: "it should generate a PDF electrical bill"): the studio's
  * header, the client, every line with its note, quantity, rate and amount, then work, the discount, GST and the
- * total, and the signature — in the same document style as the statement and the invoices (MoneyDoc).
+ * total, and the signature — in the same document style as the statement and the invoices (MoneyDoc). The
+ * studio's electrical terms follow on their own page (owner, 16 Dec 2026).
  */
 export default async function ElectricalBillPage({ params }: { params: Promise<{ id: string; billId: string }> }) {
   const { id, billId } = await params;
   const [view, data] = await Promise.all([projectStatement(id), electricalForProject(id)]);
   const bill = data?.bills.find((b) => b.id === billId);
   if (!view || !bill) notFound();
+  const terms = await electricalTerms(id);
   const day = longDay(view.on);
   const filename = `Electrical bill ${bill.number}_${nameWord(view.client, 'Client')}_${nameWord(view.studio, 'Studio')}_${view.on}`;
 
@@ -146,6 +150,31 @@ export default async function ElectricalBillPage({ params }: { params: Promise<{
           <SignBlock issuer={view.issuer} />
           <DocFooter issuer={view.issuer} right={`Electrical bill ${bill.number} · ${day}`} />
         </article>
+
+        {terms ? (
+          <article className="mdoc-page mdoc-terms" aria-label="Terms and conditions" data-testid="electrical-terms">
+            {/* A table, so the header repeats at the top of every printed page of the terms. */}
+            <table className="mdoc-termsframe">
+              <thead>
+                <tr>
+                  <th>
+                    <div className="mdoc-termshead">
+                      <b>{view.issuer.legalName}</b>
+                      <span>Electrical bill {bill.number} · Terms &amp; Conditions</span>
+                    </div>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <TermsBody blocks={parseTerms(terms)} />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </article>
+        ) : null}
       </div>
     </main>
   );

@@ -18,6 +18,7 @@ import { currentMember, type StudioMemberRef } from '@/modules/studio/access';
 import { recordEvent } from './events';
 import { staffOn } from './flow-access';
 import { lockProject } from './payments-flow';
+import { ELECTRICAL_TERMS } from './electrical-terms';
 import { checkElectricalLines, ELECTRICAL, ELECTRICAL_TITLE, electricalOpen, WHOLE_HOME, electricalTotals, parseDiscount, parseQty, type ElectricalItem } from './electrical-rules';
 
 export type ElectricalResult = { ok: true; message: string; id?: string } | { ok: false; error: string };
@@ -267,6 +268,18 @@ export async function electricalForProject(
     open: !open.ok ? open.error : !readSignedStages(project.paymentPhases) ? 'This project has no signed payment plan for the electrical bill to land on.' : null,
     gstBps: terms.gstBps,
   };
+}
+
+/**
+ * The terms printed at the end of an electrical bill's PDF (owner, 16 Dec 2026):
+ * the studio's own electrical terms, not the quotation's, which are about the
+ * interiors. Null for a studio that has given none: its bill prints without them.
+ */
+export async function electricalTerms(projectId: string): Promise<string | null> {
+  const view = await staffOn(projectId, 'payment.read');
+  if (!view.ok) return null;
+  const studio = await prisma.studio.findUnique({ where: { id: view.studioId }, select: { slug: true } });
+  return studio ? (ELECTRICAL_TERMS[studio.slug] ?? null) : null;
 }
 
 /** Approved electrical bills of a project (for its value and its PDF). */
