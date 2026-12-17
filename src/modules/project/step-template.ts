@@ -102,7 +102,9 @@ export const STEP_TEMPLATE: readonly TemplateStep[] = [
   step('CARPENTRY', S2A, 'Site inspection at carcass stage by the designer', 1, '2026-09-20'),
   step('CARPENTRY', S2B, 'Name plate ordered', 0.5, '2026-09-20'),
   step('CARPENTRY', S2B, 'Temple acrylic and small items ordered', 0.5, '2026-09-22'),
-  step('CARPENTRY', S2B, 'Manual carpentry work complete', 6, '2026-09-25'),
+  // The start too (the execution team, 17 Dec 2026), its share taken from the finish.
+  step('CARPENTRY', S2B, 'Manual carpentry work started', 1, '2026-09-22'),
+  step('CARPENTRY', S2B, 'Manual carpentry work complete', 5, '2026-09-25'),
   step('CARPENTRY', S2B, 'Painting putty started', 2, '2026-09-26'),
   step('CARPENTRY', S2B, 'Shutters delivered', 4, '2026-09-30'),
   step('CARPENTRY', S2B, 'Hardware stage 2 delivered', 1, '2026-09-30'),
@@ -218,6 +220,7 @@ const TRACKER_STEP_DAYS: Readonly<Record<string, readonly [number, number, numbe
   'site inspection at carcass stage by the designer': [17, 19, 26],
   'name plate ordered': [17, 19, 26],
   'temple acrylic and small items ordered': [17, 19, 26],
+  'manual carpentry work started': [17, 19, 26],
   'manual carpentry work complete': [19, 21, 30],
   'painting putty started': [21, 24, 35],
   'shutters delivered': [24, 28, 35],

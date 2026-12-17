@@ -826,7 +826,7 @@ describe('Phase 3: the tracker, moved dates and computed statuses (portal/tracke
   });
 
   it('selects the date changes without the note or who moved them', () => {
-    expect(CUSTOMER_PROJECT_SELECT.dateChanges.select).toEqual({ stageId: true, field: true, fromDate: true, toDate: true, reason: true, decisionId: true, at: true });
+    expect(CUSTOMER_PROJECT_SELECT.dateChanges.select).toEqual({ stageId: true, field: true, fromDate: true, toDate: true, reason: true, reasonLabel: true, decisionId: true, at: true });
   });
 
   it('still sends overallLateDays and stageStatus for a project with no plan (no tracker)', () => {

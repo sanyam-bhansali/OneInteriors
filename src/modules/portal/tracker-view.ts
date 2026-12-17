@@ -149,6 +149,7 @@ export interface TrackerInputRow {
     fromDate?: Date;
     toDate?: Date;
     reason?: string;
+    reasonLabel?: string | null;
     decisionId?: string | null;
     at?: Date;
   }[] | null;
@@ -210,6 +211,7 @@ export function customerTracker(row: TrackerInputRow, views: readonly StageView[
       to: dayFromDb(c.toDate),
       reason: c.reason,
       decisionId: c.decisionId ?? null,
+      reasonLabel: c.reasonLabel ?? null,
       at: c.at,
     });
   }
@@ -281,7 +283,7 @@ export function customerTracker(row: TrackerInputRow, views: readonly StageView[
             to: m.to,
             reason: m.reason,
             customer: isCustomerDelay(m),
-            words: moveSentence({ stageName: s.name, field: m.field, from: m.from, to: m.to, reason: m.reason, decisionId: m.decisionId }),
+            words: moveSentence({ stageName: s.name, field: m.field, from: m.from, to: m.to, reason: m.reason, decisionId: m.decisionId, reasonLabel: m.reasonLabel }),
           }
         : null,
     };
@@ -356,7 +358,7 @@ export function movesOf(changes: readonly RuleChange[], names: ReadonlyMap<strin
       customer: isCustomerDelay(lead),
       byDecision: lead.decisionId !== null,
       handoverTo,
-      words: moveSentence({ stageName: stage ?? 'Handover', field: lead.field, from: lead.from, to: lead.to, reason: lead.reason, decisionId: lead.decisionId, handoverTo }),
+      words: moveSentence({ stageName: stage ?? 'Handover', field: lead.field, from: lead.from, to: lead.to, reason: lead.reason, decisionId: lead.decisionId, reasonLabel: lead.reasonLabel, handoverTo }),
     });
   }
   return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

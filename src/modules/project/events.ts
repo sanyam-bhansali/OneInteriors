@@ -58,6 +58,7 @@ export const PROJECT_EVENT_TYPES = [
   'step.renamed',
   'step.reweighted',
   'step.scoped',
+  'step.moved',
   // Customer milestones (docs/studio-os/CUSTOMER-MILESTONES.md): a step starred or unstarred
   'step.starred',
   // Phase 4 — snags (one per HomeSnagEvent kind)
