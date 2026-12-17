@@ -44,7 +44,7 @@ Everyone in sales has a **role**. The role decides what you can see and do.
 | Work a lead (call, notes, stage) | Your own | Your team's |
 | Quotations you see | Your leads' quotations | Your team's leads' quotations |
 | Mark the sales final | Your own leads | Your team's leads |
-| Societies you see | Societies you own | Societies your team owns |
+| Societies you see | Societies you own | Societies your team owns, and those nobody owns |
 | Mark a society done, change owner | No | Yes |
 | Analytics | Your own numbers | Your team's numbers |
 
@@ -496,7 +496,7 @@ The owner is whoever has the most of its open leads. Give the leads to someone e
 
 **What a head can do**
 
-- See the societies their team owns.
+- See the societies their team owns, and the ones nobody owns yet.
 - **Change** the owner (to someone in their team). The society's open leads go to the new owner, whoever had them. The app says how many, and from whom, before it does it. **Nobody** sends them back to the pool. Converted, Lost and Junk leads stay as they are.
 - **Give out leads**: all to one person, split equally, or the first 100 / 200 / 300. Only the leads nobody has, or all of them.
 - **Change possession** for every wing at once, or per wing (**Change possession / flats**).

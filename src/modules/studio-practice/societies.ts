@@ -7,7 +7,8 @@ import 'server-only';
  *
  * Who sees what (the plan the owner approved):
  * - Owner, PM and a sales role that sees every lead: every society.
- * - A salesperson with team reach: societies owned by them or their team.
+ * - A salesperson with team reach: societies owned by them or their team, and
+ *   (a sales head, who can give them out) the ones nobody owns.
  * - Anyone else: the societies owned by them.
  *
  * The owner is whoever has the most of its open leads (owner, 17 Dec 2026;
@@ -67,12 +68,12 @@ export async function mySocietyAccess(): Promise<SocietyAccess | null> {
   if (!scope) return null;
   const m = scope.member;
   if (m.fullSoftware !== true) return null;
+  const mayManage = can(m, 'lead.assign');
   const where: Prisma.StudioSocietyWhereInput = scope.seesAll
     ? { studioId: scope.studioId }
     : scope.reach === 'team' && scope.team
-      ? { studioId: scope.studioId, assignedToId: { in: [...scope.team] } }
+      ? { studioId: scope.studioId, OR: [{ assignedToId: { in: [...scope.team] } }, ...(mayManage ? [{ assignedToId: null }] : [])] }
       : { studioId: scope.studioId, assignedToId: m.id };
-  const mayManage = can(m, 'lead.assign');
   return { scope, mayManage, mayImport: can(m, 'lead.import'), mayAdd: can(m, 'lead.add'), where };
 }
 
