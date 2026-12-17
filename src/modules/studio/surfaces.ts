@@ -94,6 +94,8 @@ export const CREW_SETTINGS_PATH = '/studio/settings/trades';
 export const SITE_CREW_PATH = '/studio/settings/crew';
 /** Settings → Holidays (owner, 13 Nov 2026: "One holiday calendar as well"): the owner and the design head. */
 export const HOLIDAYS_PATH = '/studio/settings/holidays';
+/** Settings → Delay reasons (owner, 17 Dec 2026): why a date moves or a step is late, and whose delay it is. Owner only. */
+export const DELAY_REASONS_PATH = '/studio/settings/delays';
 /** The client agreement signed at design closure (owner, 21 Nov 2026; docs/studio-os/CLIENT-AGREEMENT.md). */
 export const AGREEMENT_PATH = '/studio/settings/agreement';
 /** Settings → Invoices (owner, 21 Nov 2026): who signs invoices and the statement, the stamp, prefix, SAC, bank. Owner only. */
@@ -124,6 +126,7 @@ export const FULL_SOFTWARE_PATHS: readonly string[] = [
   DESIGN_STEPS_PATH,
   /* Holidays move design plans (owner, 13 Nov 2026). */
   HOLIDAYS_PATH,
+  DELAY_REASONS_PATH,
   AGREEMENT_PATH,
   INVOICE_SETTINGS_PATH,
   SERVICE_VISITS_PATH,
@@ -319,6 +322,7 @@ export function mayOpen(viewer: MemberRole, path: string): boolean {
   if (under(path, TEAM_PATH)) return can(member, 'team.manage');
   if (under(path, PAYMENT_STAGES_PATH)) return can(member, 'payments.template');
   if (under(path, DESIGN_STEPS_PATH)) return can(member, 'design.template');
+  if (under(path, DELAY_REASONS_PATH)) return can(member, 'design.template');
   if (under(path, CREW_SETTINGS_PATH)) return can(member, 'crew.settings');
   if (under(path, '/studio/vendors')) return can(member, 'vendor.rates');
   return usesOffice(member);

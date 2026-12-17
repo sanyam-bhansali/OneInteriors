@@ -5,8 +5,11 @@ import { guarded, SAVE_FAILED } from '@/lib/action-guard';
 import { revalidatePath } from 'next/cache';
 import {
   addStep,
+  explainLateStep,
   markStageDone,
   moveDate,
+  moveHandover,
+  moveStepDay,
   removeStep,
   renameStage,
   renameStep,
@@ -100,12 +103,49 @@ export async function starStepAction(projectId: string, stepId: string, starred:
 });
 }
 
-export async function addStepAction(projectId: string, input: { stageId: string; group: string; label: string; percent: string }): Promise<PlanEditResult> {
+export async function addStepAction(
+  projectId: string,
+  input: { stageId: string; group: string; label: string; days: string; afterStepId: string | null; reason: string; note: string },
+): Promise<PlanEditResult> {
   return guarded('addStepAction', { ok: false, error: SAVE_FAILED }, async () => {
   const p = id(projectId);
-  const bp = parsePercent(String(input.percent ?? '').slice(0, 12));
-  if (bp === null) return { ok: false, error: 'Type a percentage from 0 to 100, like 4 or 0.5.' };
-  return done(p, await addStep(p, { stageId: id(input.stageId), group: String(input.group ?? '').slice(0, 200), label: String(input.label ?? '').slice(0, 400), weightBp: bp }));
+  const days = String(input.days ?? '').trim();
+  if (!/^\d{1,3}$/.test(days)) return { ok: false, error: 'Type the working days it takes, like 2. Use 0 if it is done alongside another step.' };
+  return done(
+    p,
+    await addStep(p, {
+      stageId: id(input.stageId),
+      group: String(input.group ?? '').slice(0, 200),
+      label: String(input.label ?? '').slice(0, 400),
+      days: Number(days),
+      afterStepId: input.afterStepId ? id(input.afterStepId) : null,
+      reason: String(input.reason ?? '').slice(0, 64),
+      note: String(input.note ?? '').slice(0, 2000),
+    }),
+  );
+});
+}
+
+/** A new handover date: everything still open is spread to end on it. */
+export async function moveHandoverAction(projectId: string, input: { to: string; reason: string; note: string }): Promise<PlanEditResult> {
+  return guarded('moveHandoverAction', { ok: false, error: SAVE_FAILED }, async () => {
+  const p = id(projectId);
+  return done(p, await moveHandover(p, { to: String(input.to ?? '').slice(0, 10), reason: String(input.reason ?? '').slice(0, 64), note: String(input.note ?? '').slice(0, 2000) }));
+});
+}
+
+export async function moveStepDayAction(projectId: string, stepId: string, to: string): Promise<PlanEditResult> {
+  return guarded('moveStepDayAction', { ok: false, error: SAVE_FAILED }, async () => {
+  const p = id(projectId);
+  return done(p, await moveStepDay(p, id(stepId), String(to ?? '').slice(0, 10)));
+});
+}
+
+/** Why an execution step was ticked late, and whose delay it was. */
+export async function explainLateStepAction(projectId: string, stepId: string, input: { reason: string; note: string }): Promise<PlanEditResult> {
+  return guarded('explainLateStepAction', { ok: false, error: SAVE_FAILED }, async () => {
+  const p = id(projectId);
+  return done(p, await explainLateStep(p, id(stepId), { reason: String(input.reason ?? '').slice(0, 64), note: String(input.note ?? '').slice(0, 2000) }));
 });
 }
 
