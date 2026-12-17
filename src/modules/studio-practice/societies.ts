@@ -10,6 +10,10 @@ import 'server-only';
  * - A salesperson with team reach: societies owned by them or their team.
  * - Anyone else: the societies owned by them.
  *
+ * The owner is whoever has the most of its open leads (owner, 17 Dec 2026;
+ * `ownerFromLeads`), worked out when the tab is opened; changing the owner by
+ * hand gives them the open leads, so the two always agree.
+ *
  * Who changes what: anyone who sees a society adds notes and wings. Its
  * owner, or anyone who may assign leads (owner/admin, sales heads), changes
  * the owner, sets priority or heat by hand, and edits its details. Import
@@ -20,7 +24,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { can, hasSalesRole, isDirector, refusalFor } from '@/modules/studio/roles';
 import { mayAssignTo } from '@/modules/studio/sales-access';
-import { myLeadScope, type LeadScope } from '@/modules/studio/lead-scope';
+import { fenceFor, myLeadScope, type LeadScope } from '@/modules/studio/lead-scope';
 import { bulkAssign, bulkSplit } from '@/modules/studio-sales/bulk';
 import { normalisePhone } from './csv';
 import { parseSociety, societyTargets } from './society-match';
@@ -28,11 +32,13 @@ import { recordMany } from './events';
 import { intakeStageId } from './stages';
 import { LIVE } from './demo-lead';
 import type { SocietyImportPayload } from './society-import';
+import type { SocietyFilters } from './society-filters';
 import {
   compareSocieties,
   effectiveHeat,
   effectivePriority,
   heatFor,
+  ownerFromLeads,
   parsePossession,
   priorityFor,
   societyKey,
@@ -116,27 +122,19 @@ async function callsBySociety(studioId: string, ids: readonly string[], now: Dat
   return out;
 }
 
-export interface SocietyFilters {
-  q?: string;
-  priority?: Priority | null;
-  heat?: Heat | 'NONE' | null;
-  owner?: string | null;
-  locality?: string | null;
-  /** '' or undefined: still being worked (the default); 'done': done only; 'all': both. */
-  status?: '' | 'done' | 'all';
-}
-
 /** Every society this member sees, worked out and sorted (P1 first). */
-export async function listSocieties(access: SocietyAccess, filters: SocietyFilters = {}, now = new Date()): Promise<SocietyRow[]> {
+export async function listSocieties(access: SocietyAccess, filters: SocietyFilters, now = new Date()): Promise<SocietyRow[]> {
   await syncLeadSocieties(access.scope.studioId);
-  const q = filters.q?.trim();
+  await syncSocietyOwners(access.scope.studioId);
+  const q = filters.q;
+  const owners = filters.owner.filter((o) => o !== 'none');
   const rows = await prisma.studioSociety.findMany({
     where: {
       AND: [
         access.where,
         q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { locality: { contains: q, mode: 'insensitive' } }] } : {},
-        filters.owner === 'none' ? { assignedToId: null } : filters.owner ? { assignedToId: filters.owner } : {},
-        filters.locality ? { locality: { equals: filters.locality, mode: 'insensitive' } } : {},
+        filters.owner.length ? { OR: [{ assignedToId: { in: owners } }, ...(filters.owner.includes('none') ? [{ assignedToId: null }] : [])] } : {},
+        filters.locality.length ? { locality: { in: filters.locality, mode: 'insensitive' } } : {},
         filters.status === 'all' ? {} : filters.status === 'done' ? { doneAt: { not: null } } : { doneAt: null },
       ],
     },
@@ -185,8 +183,8 @@ export async function listSocieties(access: SocietyAccess, filters: SocietyFilte
     };
   });
   return out
-    .filter((r) => !filters.priority || r.priority === filters.priority)
-    .filter((r) => !filters.heat || (filters.heat === 'NONE' ? r.heat === null : r.heat === filters.heat))
+    .filter((r) => filters.priority.length === 0 || filters.priority.includes(r.priority))
+    .filter((r) => filters.heat.length === 0 || filters.heat.includes(r.heat ?? 'NONE'))
     .sort((a, b) => Number(a.done !== null) - Number(b.done !== null) || compareSocieties(a, b, now));
 }
 
@@ -222,6 +220,7 @@ export async function societyLocalities(access: SocietyAccess): Promise<string[]
 /** One society with its wings, notes and the leads this member sees in it. */
 export async function getSociety(access: SocietyAccess, id: string, now = new Date()) {
   await syncLeadSocieties(access.scope.studioId);
+  await syncSocietyOwners(access.scope.studioId, id);
   const s = await prisma.studioSociety.findFirst({
     where: { AND: [access.where, { id }] },
     include: {
@@ -270,6 +269,7 @@ export async function getSociety(access: SocietyAccess, id: string, now = new Da
     mayChange: mayChange(access, s),
     done: s.doneAt ? { at: s.doneAt, by: s.doneByName } : null,
     doneCounts: access.mayManage ? await doneCounts(access.scope.studioId, s.id) : null,
+    openLeads: access.mayManage ? await openLeadsHeld(access, s.id) : [],
     wings: s.wings.map((w) => ({ id: w.id, name: w.name, flats: w.flats, possessionOn: w.possessionOn, leads: w._count.clients })),
     notes: s.notes.map((n) => ({ id: n.id, body: n.body, at: n.createdAt, by: n.authorName ?? 'Someone' })),
     leads: leads.map((l) => ({
@@ -346,6 +346,53 @@ export async function syncLeadSocieties(studioId: string): Promise<number> {
   return n;
 }
 
+/** The leads that decide, and follow, a society's owner: in an open column, not deleted, not the sample. */
+const OPEN_LEADS: Prisma.StudioClientWhereInput = { ...LIVE, stage: { kind: 'OPEN' } };
+
+/**
+ * Bring every owner in step with the leads (`ownerFromLeads`). Run when the
+ * tab or a society is opened, like `syncLeadSocieties` and for the same
+ * reason: a lead changes hands in many places (claim, assign, split, import),
+ * and none of them has to know about societies. Done societies keep the
+ * owner they had: most of their leads are back in the pool.
+ */
+export async function syncSocietyOwners(studioId: string, onlyId?: string): Promise<number> {
+  const societies = await prisma.studioSociety.findMany({
+    where: { studioId, ...(onlyId ? { id: onlyId } : {}), doneAt: null },
+    select: { id: true, assignedToId: true },
+  });
+  if (societies.length === 0) return 0;
+  const groups = await prisma.studioClient.groupBy({
+    by: ['societyId', 'assignedToId'],
+    where: { studioId, ...OPEN_LEADS, societyId: onlyId ?? { not: null }, assignedTo: { status: 'ACTIVE', role: { in: ['OWNER', 'PM', 'SALES'] } } },
+    _count: { _all: true },
+  });
+  const held = new Map<string, { memberId: string; leads: number }[]>();
+  for (const g of groups) {
+    if (!g.societyId || !g.assignedToId) continue;
+    held.set(g.societyId, [...(held.get(g.societyId) ?? []), { memberId: g.assignedToId, leads: g._count._all }]);
+  }
+  const moves = new Map<string, string[]>();
+  for (const s of societies) {
+    const want = ownerFromLeads(s.assignedToId, held.get(s.id) ?? []);
+    if (want && want !== s.assignedToId) moves.set(want, [...(moves.get(want) ?? []), s.id]);
+  }
+  let n = 0;
+  for (const [memberId, ids] of moves) n += (await prisma.studioSociety.updateMany({ where: { studioId, id: { in: ids } }, data: { assignedToId: memberId } })).count;
+  return n;
+}
+
+/** The open leads of a society this member may give out: changing its owner moves these. */
+const ownerMovesWhere = (access: SocietyAccess, societyId: string): Prisma.StudioClientWhereInput => ({
+  AND: [fenceFor(access.scope, 'lead.assign'), fenceFor(access.scope, 'lead.bulk'), { studioId: access.scope.studioId, societyId, ...OPEN_LEADS }],
+});
+
+/** Those leads, by who has them now (null: the pool), for the question asked before they move. */
+async function openLeadsHeld(access: SocietyAccess, societyId: string): Promise<{ memberId: string | null; leads: number }[]> {
+  const groups = await prisma.studioClient.groupBy({ by: ['assignedToId'], where: ownerMovesWhere(access, societyId), _count: { _all: true } });
+  return groups.map((g) => ({ memberId: g.assignedToId, leads: g._count._all }));
+}
+
 export async function createSociety(
   access: SocietyAccess,
   input: { name: unknown; locality?: unknown; builder?: unknown; wings?: unknown; possession?: Date | null },
@@ -407,7 +454,15 @@ export async function updateSociety(
   return { ok: true, linked };
 }
 
-export async function setSocietyOwner(access: SocietyAccess, id: string, memberId: string | null): Promise<Result> {
+/**
+ * Change the owner, and give them the society's open leads (owner, 17 Dec
+ * 2026: "if owner is changed the leads should go to him or her"), whoever had
+ * them, the pool's included. Nobody: they go back to the pool. Converted, Lost
+ * and Junk leads stay with whoever worked them. Through the Leads app's own
+ * bulk assign, so the same rights apply, each lead's history says so and the
+ * person is told. Leads first: if they cannot move, the owner does not change.
+ */
+export async function setSocietyOwner(access: SocietyAccess, id: string, memberId: string | null): Promise<Result<{ message: string }>> {
   const found = await loadForChange(access, id);
   if (!found) return { ok: false, error: NOT_YOURS };
   if (societyReadOnly(access) || !access.mayManage) return { ok: false, error: refusalFor(access.scope, 'Only an admin or a sales head can change who owns a society.') };
@@ -415,8 +470,24 @@ export async function setSocietyOwner(access: SocietyAccess, id: string, memberI
     const ok = await prisma.studioMember.findFirst({ where: { id: memberId, studioId: access.scope.studioId, status: 'ACTIVE' }, select: { id: true } });
     if (!ok || !mayHandTo(access, memberId)) return { ok: false, error: 'Pick someone in your team.' };
   }
-  await prisma.studioSociety.updateMany({ where: { id, studioId: access.scope.studioId }, data: { assignedToId: memberId } });
-  return { ok: true };
+  const studioId = access.scope.studioId;
+  const rows = await prisma.studioClient.findMany({
+    where: { AND: [ownerMovesWhere(access, id), memberId ? { OR: [{ assignedToId: null }, { assignedToId: { not: memberId } }] } : { assignedToId: { not: null } }] },
+    select: { id: true },
+    take: 30000,
+  });
+  if (rows.length > 0) {
+    const r = await bulkAssign({ ids: rows.map((x) => x.id) }, memberId);
+    if (!r.ok) return r;
+  }
+  await prisma.studioSociety.updateMany({ where: { id, studioId }, data: { assignedToId: memberId } });
+  const n = `${rows.length.toLocaleString('en-IN')} open lead${rows.length === 1 ? '' : 's'}`;
+  const moved = rows.length === 0 ? 'No open leads to move.' : memberId ? `${n} moved too.` : `${n} back in the pool.`;
+  /* Leads outside this head's team do not move; when they are the most, the owner follows them. */
+  await syncSocietyOwners(studioId, id);
+  const after = await prisma.studioSociety.findFirst({ where: { id, studioId }, select: { assignedToId: true } });
+  if (after?.assignedToId !== memberId) return { ok: true, message: `${moved} Most of this society’s leads are with someone outside your team, so the owner stays with them.` };
+  return { ok: true, message: `Owner changed. ${moved}` };
 }
 
 export async function setSocietyPriority(access: SocietyAccess, id: string, priority: Priority | null, reason: unknown): Promise<Result> {
@@ -534,11 +605,12 @@ export type SocietyAssignMode = 'one' | 'split' | 'first';
 
 /**
  * Give a society's leads out (owner, 11 Nov 2026), three ways:
- * - `one`: every lead to one person, who also becomes the society's owner;
+ * - `one`: every lead to one person;
  * - `split`: dealt out equally between two or more people;
  * - `first`: the first N (100, 200, 300, or any number) to one person.
  * `only` = 'unassigned' takes only leads nobody has yet; 'all' takes every
- * lead in the society. The order is wing, then the order they came in (the
+ * lead in the society. The society's owner then follows its leads
+ * (`syncSocietyOwners`). The order is wing, then the order they came in (the
  * sheet's order), so "the first 100" is the top of the sheet. Goes through
  * the Leads app's own bulk assign and split, so the same rights apply, each
  * lead's history says who gave it, and the person is told.
@@ -573,9 +645,10 @@ export async function assignSocietyLeads(
   if (ids.length === 0) return { ok: false, error: input.only === 'unassigned' ? 'Every lead in this society already has someone.' : 'This society has no leads you can give out.' };
   const r = input.mode === 'split' ? await bulkSplit({ ids }, people) : await bulkAssign({ ids }, people[0]!);
   if (!r.ok) return r;
-  if (input.mode === 'one') {
+  if (input.mode === 'one' && input.only === 'all') {
     await prisma.studioSociety.updateMany({ where: { id: societyId, studioId: access.scope.studioId }, data: { assignedToId: people[0]! } });
   }
+  await syncSocietyOwners(access.scope.studioId, societyId);
   return { ok: true, message: r.message };
 }
 

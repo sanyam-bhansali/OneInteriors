@@ -11,12 +11,12 @@
 .soc-h.soc-none { background: var(--fill); color: var(--muted); }
 
 .soc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.soc-filters input, .soc-filters select,
+.soc-filters > input, .soc-filters > select,
 .soc-form input, .soc-override input, .soc-override select,
 .soc-wing-form input, .soc-inline select, .soc-note-form textarea, .soc-leads select {
   min-height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font: inherit; font-size: 14px;
 }
-.soc-filters input[name='q'] { min-width: 220px; flex: 1 1 220px; }
+.soc-filters > input[type='search'] { min-width: 220px; flex: 1 1 220px; }
 .soc-note-form textarea { width: 100%; padding: 10px; min-height: 76px; resize: vertical; }
 .soc-note-form { display: flex; flex-direction: column; gap: 8px; }
 

@@ -64,7 +64,8 @@ export async function ownerAction(_: SocietyFormState, f: FormData): Promise<Soc
   const r = await setSocietyOwner(access, id, str(f, 'owner') || null);
   if (!r.ok) return { error: r.error };
   done(id);
-  return { ok: true, message: 'Owner changed.' };
+  revalidatePath('/studio/clients');
+  return { ok: true, message: r.message };
 });
 }
 

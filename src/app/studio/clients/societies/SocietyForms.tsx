@@ -132,22 +132,62 @@ export function WingForm({ id, wing }: { id: string; wing?: { id: string; name: 
   );
 }
 
-export function OwnerForm({ id, current, people }: { id: string; current: string | null; people: { id: string; name: string }[] }) {
+/**
+ * Change the owner (owner, 17 Dec 2026): the open leads go with the society,
+ * so it says how many, and from whom, before it does it.
+ */
+export function OwnerForm({ id, current, people, held }: { id: string; current: string | null; people: { id: string; name: string }[]; held: { memberId: string | null; leads: number }[] }) {
   const [state, run, pending] = useActionState(ownerAction, null);
+  const [to, setTo] = useState(current ?? '');
+  const [ask, setAsk] = useState(false);
+  useEffect(() => {
+    setTo(current ?? '');
+    setAsk(false);
+  }, [current, state]);
+  const name = (m: string) => people.find((p) => p.id === m)?.name ?? 'someone else';
+  const moving = held.filter((h) => h.leads > 0 && (to ? h.memberId !== to : h.memberId !== null));
+  const n = moving.reduce((a, h) => a + h.leads, 0);
+  const from = moving.map((h) => `${h.leads.toLocaleString('en-IN')} from ${h.memberId ? name(h.memberId) : 'the pool'}`).join(', ');
   return (
-    <form action={run} className="hstack soc-inline">
+    <form action={run} className="hstack soc-inline" aria-label="Change the owner">
       <input type="hidden" name="id" value={id} />
-      <select name="owner" defaultValue={current ?? ''} aria-label="Owner">
+      <input type="hidden" name="owner" value={to} />
+      <select
+        value={to}
+        onChange={(e) => {
+          setTo(e.target.value);
+          setAsk(false);
+        }}
+        aria-label="Owner"
+        disabled={pending}
+      >
         <option value="">Nobody</option>
+        {current && !people.some((p) => p.id === current) ? <option value={current}>Current owner</option> : null}
         {people.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>
         ))}
       </select>
-      <button type="submit" className="btn sm ghost" disabled={pending}>
-        Change
-      </button>
+      {ask ? (
+        <>
+          <p role="alert" className="soc-small" style={{ flexBasis: '100%' }}>
+            {n === 0
+              ? `No open leads to move. ${to ? `Make ${name(to)} the owner?` : 'Leave it with nobody?'}`
+              : `${n.toLocaleString('en-IN')} open lead${n === 1 ? '' : 's'} will go ${to ? `to ${name(to)}` : 'back to the pool'} (${from}). Converted, Lost and Junk stay as they are.`}
+          </p>
+          <button type="submit" className="btn sm pri" disabled={pending}>
+            {pending ? 'Changing…' : 'Yes, change it'}
+          </button>
+          <button type="button" className="btn sm ghost" onClick={() => setAsk(false)} disabled={pending}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button type="button" className="btn sm ghost" onClick={() => setAsk(true)} disabled={to === (current ?? '') && n === 0}>
+          Change
+        </button>
+      )}
       <Said state={state} />
     </form>
   );
@@ -347,7 +387,7 @@ export function AssignLeads({ id, people, total, unassigned }: { id: string; peo
 
       <p className="muted soc-small">
         {mode === 'one'
-          ? `${pool} lead${pool === 1 ? '' : 's'} go to one person, who also becomes the society’s owner.`
+          ? `${pool} lead${pool === 1 ? '' : 's'} go to one person. The owner is whoever then has the most open leads.`
           : mode === 'split'
             ? each !== null
               ? `${pool} leads split between ${picked.length} people: about ${each} each, taken in turn so each gets a share of every wing.`
