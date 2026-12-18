@@ -74,6 +74,7 @@ import {
 import { contentHash } from "./signoff-hash";
 import { istDay } from "./working-days";
 import { tickApprovalStep } from "@/modules/studio-design/step-settle";
+import { announcePreExecution } from "@/modules/studio-design/pre-execution-alert";
 
 export type SignoffResult =
   { ok: true; id?: string; message?: string } | { ok: false; error: string };
@@ -432,6 +433,7 @@ export async function signQuote(
     return true;
   });
   if (!done) return { ok: false, error: "You have signed this already." };
+  if (kind === "DESIGN_FINAL") void announcePreExecution(s.projectId, now);
   const event = {
     kind: "signoff-signed",
     projectId: s.projectId,

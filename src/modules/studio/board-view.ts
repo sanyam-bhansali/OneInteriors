@@ -7,6 +7,22 @@
 
 import type { BoardCard, LifecycleBoard } from './lifecycle-store';
 
+type SectionBoard<C> = { design: C[]; preExecution: C[]; execution: C[]; snags: C[] };
+
+/**
+ * What a lifecycle tab lists: its own cards, then the pre-execution projects
+ * under their own heading on both Design (owner, 12 Nov 2026) and Execution
+ * (the execution meeting, 17 Dec 2026: the execution team sees what is coming
+ * to site). Each tab's count holds both.
+ */
+export function tabSections<C>(b: SectionBoard<C>, tab: 'design' | 'execution' | 'snags'): { cards: C[]; pre: C[] } {
+  return { cards: b[tab], pre: tab === 'snags' ? [] : b.preExecution };
+}
+
+export function tabCounts<C>(b: SectionBoard<C> & { completed: C[] }): { design: number; execution: number; snags: number; completed: number } {
+  return { design: b.design.length + b.preExecution.length, execution: b.execution.length + b.preExecution.length, snags: b.snags.length, completed: b.completed.length };
+}
+
 export const BOARD_SORTS = {
   stars: 'Stars first',
   late: 'Most late first',

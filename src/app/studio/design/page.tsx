@@ -58,7 +58,7 @@ export default async function DesignPage({ searchParams }: { searchParams: Promi
   const mine = board ? board.scope === 'designer' : !w?.everyone;
   const tab = asLifeTab(rawTab);
   /* Every stage the projects in this tab are at, before the filter (owner, 20 Nov 2026). */
-  const stages = narrowed ? stageChoices(tab === 'design' ? [...narrowed.design, ...narrowed.preExecution] : narrowed[tab]) : [];
+  const stages = narrowed ? stageChoices(tab === 'design' || tab === 'execution' ? [...narrowed[tab], ...narrowed.preExecution] : narrowed[tab]) : [];
   return (
     <div className="content oi-proj">
       <div className="phead">
