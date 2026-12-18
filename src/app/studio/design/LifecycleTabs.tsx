@@ -3,6 +3,7 @@ import { formatINR } from '@/lib/money';
 import { remainingLine } from '@/modules/project/lifecycle-rules';
 import { dayWords } from '@/modules/project/lifecycle-card';
 import type { BoardCard, LifecycleBoard } from '@/modules/studio/lifecycle-store';
+import { tabCounts, tabSections } from '@/modules/studio/board-view';
 import '../projects/projects.css';
 import './lifecycle.css';
 
@@ -22,10 +23,10 @@ export function LifecycleTabs({ board, tab, base, mine, keep = '' }: { board: Li
   const label: Record<LifeTab, string> = mine
     ? { design: 'My Design', execution: 'My Execution', snags: 'My Snags', completed: 'Completed' }
     : { design: 'Design', execution: 'Execution', snags: 'Snags', completed: 'Completed' };
-  /* Pre-execution sits in the Design tab, after the design projects (owner, 12 Nov 2026). */
-  const counts: Record<LifeTab, number> = { design: board.design.length + board.preExecution.length, execution: board.execution.length, snags: board.snags.length, completed: board.completed.length };
-  const pre = tab === 'design' ? board.preExecution : [];
-  const cards = tab === 'completed' ? [] : board[tab];
+  /* Pre-execution sits after the design projects (owner, 12 Nov 2026) and after the site projects
+     (the execution meeting, 17 Dec 2026), under its own heading on both tabs. */
+  const counts: Record<LifeTab, number> = tabCounts(board);
+  const { cards, pre } = tab === 'completed' ? { cards: [], pre: [] } : tabSections(board, tab);
   return (
     <div className="oi-life">
       <nav role="tablist" aria-label="Projects by phase" className="ptabs">
@@ -83,7 +84,7 @@ export function LifecycleTabs({ board, tab, base, mine, keep = '' }: { board: Li
             {tab === 'design'
               ? 'Projects move to execution when the design and pre-execution are done.'
               : tab === 'execution'
-                ? 'A project comes here once pre-execution is done, and stays until it is closed out.'
+                ? 'A project shows here from pre-execution, and stays until it is closed out.'
                 : 'A project comes here once it is closed out, and stays through its warranty.'}
           </span>
         </div>
@@ -101,6 +102,11 @@ export function LifecycleTabs({ board, tab, base, mine, keep = '' }: { board: Li
               <h2 className="m-0 mt-2 border-t border-[var(--line)] pt-3 text-[14px] font-semibold">
                 Pre-execution <span className="mono muted">{pre.length}</span>
               </h2>
+              {tab === 'execution' ? (
+                <p className="muted sm m-0" data-testid="pre-execution-note">
+                  Design is done and these are getting ready for site. Their steps are ticked under Design, and the client still sees design.
+                </p>
+              ) : null}
               <div className="lgrid">
                 {pre.map((c) => (
                   <ProjectCard key={c.id} c={c} tab={tab} showDesigner={!mine} />
@@ -210,7 +216,9 @@ function CompletedCard({ c, showDesigner }: { c: BoardCard; showDesigner: boolea
 }
 
 function ProjectCard({ c, tab, showDesigner }: { c: BoardCard; tab: LifeTab; showDesigner: boolean }) {
-  const href = `/studio/projects/${c.id}?tab=${c.phase === 'CLOSURE' ? 'closure' : tab === 'design' ? 'design' : tab === 'snags' ? 'snags' : 'plan'}`;
+  /* A pre-execution project opens on Design, where its steps are ticked, from either tab. */
+  const href = `/studio/projects/${c.id}?tab=${c.phase === 'CLOSURE' ? 'closure' : tab === 'design' || c.phase === 'PRE_EXECUTION' ? 'design' : tab === 'snags' ? 'snags' : 'plan'}`;
+  const comingToSite = c.phase === 'PRE_EXECUTION';
   const tone = c.phase === 'CLOSURE' ? 'warn' : c.phase === 'WARRANTY' ? 'good' : c.phase === 'SNAGS' ? 'bad' : 'oi';
   return (
     <Link href={href} className={`card lcard${c.setup ? ' lnew' : ''}`} data-testid="life-card" data-phase={c.phase}>
@@ -256,7 +264,7 @@ function ProjectCard({ c, tab, showDesigner }: { c: BoardCard; tab: LifeTab; sho
         {/* Owner, 22 Nov 2026: "execution start date and handover date and working days taken for completing this project". */}
         {tab === 'execution' && c.execution ? (
           <>
-            <dt>Started</dt>
+            <dt>{comingToSite ? 'Site starts' : 'Started'}</dt>
             <dd className="mono" data-testid="life-card-exec-start">
               {dayWords(c.execution.startOn)}
             </dd>

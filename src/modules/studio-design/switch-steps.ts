@@ -27,6 +27,7 @@ import { designStepsFor } from '@/modules/portal/quote-to-plan';
 import { homeLabel } from '@/modules/studio/workspace-view';
 import { designItemData } from './design-flow';
 import { settleDesignPhase } from './step-settle';
+import { announcePreExecution } from './pre-execution-alert';
 import { bhkOf, PRE_EXECUTION_GROUP, readDesignTemplate } from './template';
 
 export interface SwitchRow {
@@ -149,6 +150,7 @@ export async function switchProjectSteps(projectId: string, rawAt: unknown, now 
     },
     { timeout: 30_000 },
   );
-  const where = at >= steps.length ? 'with every step done' : `at “${steps[at]!.label}”, planned for today`;
+  void announcePreExecution(projectId, now);
+  const where =at >= steps.length ? 'with every step done' : `at “${steps[at]!.label}”, planned for today`;
   return { ok: true, message: `On the new steps, ${where}.` };
 }

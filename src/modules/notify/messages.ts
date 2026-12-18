@@ -7,6 +7,7 @@
  */
 
 import { formatINR } from '@/lib/money';
+import { dayWords as dayLabel } from '@/modules/project/project-rules';
 
 export type ProjectEvent =
   | { kind: 'update'; studio: string; note: string; photos: number }
@@ -64,6 +65,9 @@ export type ProjectEvent =
   | { kind: 'requirements-filled'; projectId: string }
   // Convert (owner, 13 Nov 2026; studio-sales/convert.ts), to the design head: a converted lead's new project needs a designer.
   | { kind: 'project-needs-designer'; projectId: string; client: string; by: string | null }
+  // Pre-execution (the execution meeting, 17 Dec 2026), studio staff only, never the client: design is done and the
+  // project is with the execution team; the office, the design head, its designer and its team hear it.
+  | { kind: 'pre-execution'; projectId: string; client: string; siteStartsOn: string | null }
   // To the client, the evening before a booked visit (cron/site-reminders, the 18:00 run).
   | { kind: 'visit-tomorrow'; studio: string; purpose: string; time: string }
   // My work (owner, 15 Oct 2026; studio/my-work-rules.ts), to studio staff only: the morning digest,
@@ -317,6 +321,16 @@ export function messageFor(e: ProjectEvent): Message {
         template: 'project.needs-designer',
         title: `New project: ${clip(e.client, 60)} needs a designer`,
         body: clip(`${e.by ? `${e.by} converted` : 'Converted'} ${e.client}. The sales handover is on the project, under Design. Assign a designer.`, 160),
+        url: `/studio/projects/${e.projectId}?tab=design`,
+      };
+    case 'pre-execution':
+      return {
+        template: 'project.pre-execution',
+        title: `${clip(e.client, 60)} is in pre-execution`,
+        body: clip(
+          `Design is done. The execution team takes it from here: site validation, handover documents, material orders. Its steps are ticked under Design.${e.siteStartsOn ? ` Site work is planned from ${dayLabel(e.siteStartsOn)}.` : ''}`,
+          200,
+        ),
         url: `/studio/projects/${e.projectId}?tab=design`,
       };
     case 'requirements-filled':
