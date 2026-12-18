@@ -309,6 +309,7 @@ interface Why {
 }
 const TAKEN_OUT: Why = { reason: 'OTHER', label: 'Work taken out of the plan', note: null };
 const PUT_BACK: Why = { reason: 'OTHER', label: 'Work put back in the plan', note: null };
+const AHEAD: Why = { reason: 'OTHER', label: 'Work ahead of plan', note: null };
 
 /** Writes new dates: the stages and steps, one append-only row per stage date, and one `date.moved` event. */
 async function writeDates(tx: Tx, projectId: string, plan: DatesPlan, why: Why, byId: string, actor: ProjectActor, now: Date): Promise<void> {
@@ -392,7 +393,8 @@ export async function moveHandover(projectId: string, input: { to: string; reaso
  * One open execution step on a new day (owner, 17 and 18 Dec 2026). Later
  * pushes every step after it, the stage's end and the handover by the same
  * working days, with a reason (whose delay) and a note for the team. Earlier
- * moves only that step and asks nothing.
+ * pulls them back the same way (18 Dec 2026), with only an optional note:
+ * work ahead of plan is nobody's delay.
  */
 export async function moveStepDay(projectId: string, stepId: string, to: string, input: { reason?: unknown; note?: unknown } = {}, now = new Date()): Promise<PlanEditResult> {
   const check = await ownerOn(projectId);
@@ -411,17 +413,19 @@ export async function moveStepDay(projectId: string, stepId: string, to: string,
   if (!ok.ok) return ok;
   if (from === to) return { ok: true, message: 'No change.' };
   const push = pushFromStep(p.stages, p.steps, stepId, to, p.today, p.cal);
-  const reason = push ? findReason(await reasonsFor(projectId), input.reason) : null;
-  if (push && !reason) return { ok: false, error: 'Pick why this step is moving later. It decides whose delay it is.' };
+  const later = !!push && push.days > 0;
+  const reason = later ? findReason(await reasonsFor(projectId), input.reason) : null;
+  if (later && !reason) return { ok: false, error: 'Pick why this step is moving later. It decides whose delay it is.' };
+  const why: Why | null = !push ? null : reason ? { reason: storedReason(reason), label: reason.label, note: note.note } : { ...AHEAD, note: note.note };
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
   await prisma.$transaction(async (tx) => {
-    await recordEvent(tx, { projectId, type: 'step.moved', actor, refId: stepId, payload: { from, to, ...(push ? { days: push.days, reason: reason!.id } : {}) }, at: now });
-    if (push && reason) await writeDates(tx, projectId, push.plan, { reason: storedReason(reason), label: reason.label, note: note.note }, check.member.userId, actor, now);
+    await recordEvent(tx, { projectId, type: 'step.moved', actor, refId: stepId, payload: { from, to, ...(push ? { days: push.days } : {}), ...(reason ? { reason: reason.id } : {}) }, at: now });
+    if (push && why) await writeDates(tx, projectId, push.plan, why, check.member.userId, actor, now);
     else await tx.homeChecklistItem.update({ where: { id: stepId }, data: { plannedOn: dayToDb(to) } });
   });
-  if (!push) return { ok: true, message: `“${step.label}” is now planned for ${dayWords(to)}. Moving earlier changes only this step.` };
+  if (!push) return { ok: true, message: `“${step.label}” is now planned for ${dayWords(to)}.` };
   const n = push.plan.steps.length - 1;
-  return { ok: true, message: `“${step.label}” is now planned for ${dayWords(to)}, ${workDays(push.days)} later. ${n} step${n === 1 ? '' : 's'} after it moved too.${handoverWords(push.plan)}` };
+  return { ok: true, message: `“${step.label}” is now planned for ${dayWords(to)}, ${workDays(push.days)} ${push.days > 0 ? 'later' : 'earlier'}. ${n} step${n === 1 ? '' : 's'} after it moved too.${handoverWords(push.plan)}` };
 }
 
 /**
