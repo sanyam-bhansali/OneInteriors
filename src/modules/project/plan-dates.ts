@@ -153,9 +153,25 @@ export function weightForDays(days: number, totalWeightBp: number, stages: reado
   return Math.min(10_000, Math.max(1, Math.round((totalWeightBp * days) / span)));
 }
 
-/** A step's own new day: inside its stage, on its own; nothing else moves. */
-export function checkStepDay(stage: Pick<RuleStage, 'name' | 'plannedStart' | 'plannedEnd'>, to: string): { ok: true } | { ok: false; error: string } {
+/**
+ * A step's own new day (owner, 18 Dec 2026). Earlier: only that step moves,
+ * never before its stage starts. Later: it pushes everything after it by the
+ * same working days (as `shiftAfter`), the stage's end and the handover too.
+ */
+export function checkStepDay(stage: Pick<RuleStage, 'name' | 'plannedStart' | 'plannedEnd'>, from: string | null, to: string): { ok: true } | { ok: false; error: string } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(to) || Number.isNaN(Date.parse(`${to}T00:00:00Z`))) return { ok: false, error: 'Pick the new day.' };
-  if (to < stage.plannedStart || to > stage.plannedEnd) return { ok: false, error: `Keep the day inside ${stage.name}. To give the stage more time, move its end date first.` };
+  if (to < stage.plannedStart) return { ok: false, error: `${stage.name} starts ${stage.plannedStart}. Pick a day from then on.` };
+  if (!from && to > stage.plannedEnd) return { ok: false, error: `Keep the day inside ${stage.name}.` };
   return { ok: true };
+}
+
+/** A step moved later: it goes to `to` and everything after it moves by the same working days. Null when it moves earlier (only that step moves). */
+export function pushFromStep(stages: readonly RuleStage[], steps: readonly PlanStepDay[], stepId: string, to: string, today: string, cal: StudioCalendar): { days: number; plan: DatesPlan } | null {
+  const i = steps.findIndex((s) => s.id === stepId);
+  const st = steps[i];
+  if (!st?.day || to <= st.day) return null;
+  const days = workingDaysBetween(st.day, to, cal);
+  if (days <= 0) return null;
+  const plan = shiftAfter(stages, steps, st.stageId, i, days, today, cal);
+  return { days, plan: { ...plan, steps: [{ id: st.id, day: to }, ...plan.steps] } };
 }
