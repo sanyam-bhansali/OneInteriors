@@ -23,7 +23,7 @@ export const planStages = (plan: StudioPlan): RuleStage[] =>
   plan.stages.map((s) => ({ id: s.id, kind: s.kind, name: s.name, plannedStart: s.plannedStart, plannedEnd: s.plannedEnd, actualEnd: s.actualEnd }));
 
 /** Every step in plan order, as the date rules read it. */
-const planSteps = (plan: StudioPlan): PlanStepDay[] =>
+export const planSteps = (plan: StudioPlan): PlanStepDay[] =>
   plan.stages.flatMap((s) => s.groups.flatMap((g) => g.steps.map((st) => ({ id: st.id, stageId: s.id, done: st.done, inScope: st.inScope, day: st.plannedOn }))));
 
 export const planCalendar = (plan: StudioPlan) => calendarOf({ workingDays: plan.calendar.workingDays, holidays: plan.calendar.holidays });

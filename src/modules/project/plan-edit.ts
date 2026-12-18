@@ -63,7 +63,7 @@ import {
   type StageStatus,
 } from './project-rules';
 import { findReason, readReasons, storedReason, type ReasonSide, type StudioReason } from './delay-reasons';
-import { checkStepDay, shiftAfter, spreadHandover, stepGap, STEP_DAYS_MAX, weightForDays, type DatesPlan, type PlanStepDay } from './plan-dates';
+import { checkStepDay, pushFromStep, shiftAfter, spreadHandover, stepGap, STEP_DAYS_MAX, weightForDays, type DatesPlan, type PlanStepDay } from './plan-dates';
 import { bpToPct, checkGroup, checkLabel, checkRemove, checkScope, checkWeight, progressOf } from './step-rules';
 import { countedSteps, photosByStage, settleStageAfterTicks, shiftStepsWithStage, writeDone } from './stage-settle';
 import { calendarOf, dayFromDb, dayToDb, EVERY_DAY, istDay, shiftWorkingDays, workingDaysBetween } from './working-days';
@@ -388,10 +388,17 @@ export async function moveHandover(projectId: string, input: { to: string; reaso
   return { ok: true, message: `${handoverWords(r.plan).trim()} ${n} open step${n === 1 ? '' : 's'} moved in proportion. The customer's app shows the new date now.` };
 }
 
-/** One open execution step on a new day, inside its stage. Nothing else moves (owner, 17 Dec 2026). */
-export async function moveStepDay(projectId: string, stepId: string, to: string, now = new Date()): Promise<PlanEditResult> {
+/**
+ * One open execution step on a new day (owner, 17 and 18 Dec 2026). Later
+ * pushes every step after it, the stage's end and the handover by the same
+ * working days, with a reason (whose delay) and a note for the team. Earlier
+ * moves only that step and asks nothing.
+ */
+export async function moveStepDay(projectId: string, stepId: string, to: string, input: { reason?: unknown; note?: unknown } = {}, now = new Date()): Promise<PlanEditResult> {
   const check = await ownerOn(projectId);
   if (!check.ok) return check;
+  const note = noteOf(input.note);
+  if (!note.ok) return note;
   const p = await datedPlan(projectId, now);
   const stage = p.rows.find((s) => s.items.some((i) => i.id === stepId));
   const step = stage?.items.find((i) => i.id === stepId);
@@ -399,16 +406,22 @@ export async function moveStepDay(projectId: string, stepId: string, to: string,
   if (stage.kind === 'DESIGN') return { ok: false, error: 'Move a design step on the Design tab.' };
   if (!p.dated) return { ok: false, error: EXECUTION_UNDATED };
   if (step.doneAt) return { ok: false, error: 'This step is ticked, so its day stays.' };
-  const ok = checkStepDay(toRule(stage), to);
-  if (!ok.ok) return ok;
   const from = step.plannedOn ? dayFromDb(step.plannedOn) : null;
+  const ok = checkStepDay(toRule(stage), from, to);
+  if (!ok.ok) return ok;
   if (from === to) return { ok: true, message: 'No change.' };
+  const push = pushFromStep(p.stages, p.steps, stepId, to, p.today, p.cal);
+  const reason = push ? findReason(await reasonsFor(projectId), input.reason) : null;
+  if (push && !reason) return { ok: false, error: 'Pick why this step is moving later. It decides whose delay it is.' };
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
   await prisma.$transaction(async (tx) => {
-    await tx.homeChecklistItem.update({ where: { id: stepId }, data: { plannedOn: dayToDb(to) } });
-    await recordEvent(tx, { projectId, type: 'step.moved', actor, refId: stepId, payload: { from, to }, at: now });
+    await recordEvent(tx, { projectId, type: 'step.moved', actor, refId: stepId, payload: { from, to, ...(push ? { days: push.days, reason: reason!.id } : {}) }, at: now });
+    if (push && reason) await writeDates(tx, projectId, push.plan, { reason: storedReason(reason), label: reason.label, note: note.note }, check.member.userId, actor, now);
+    else await tx.homeChecklistItem.update({ where: { id: stepId }, data: { plannedOn: dayToDb(to) } });
   });
-  return { ok: true, message: `“${step.label}” is now planned for ${dayWords(to)}. No other step moved.` };
+  if (!push) return { ok: true, message: `“${step.label}” is now planned for ${dayWords(to)}. Moving earlier changes only this step.` };
+  const n = push.plan.steps.length - 1;
+  return { ok: true, message: `“${step.label}” is now planned for ${dayWords(to)}, ${workDays(push.days)} later. ${n} step${n === 1 ? '' : 's'} after it moved too.${handoverWords(push.plan)}` };
 }
 
 /**

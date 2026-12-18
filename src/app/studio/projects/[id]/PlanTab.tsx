@@ -19,12 +19,13 @@ import {
 } from '@/modules/project/project-rules';
 import { findReason, storedReason } from '@/modules/project/delay-reasons';
 import { daysBetween, istDay, shiftWorkingDays, workingDaysBetween } from '@/modules/project/working-days';
+import { pushFromStep } from '@/modules/project/plan-dates';
 import { doneLabel, parsePercent } from '@/modules/project/step-rules';
 import { isProjectClosureStep } from '@/modules/project/step-template';
 import type { ClosureDue } from '@/modules/project/closure-due';
 import { formatINR } from '@/lib/money';
 import { CustomerSees, OnlyYourTeam } from '../marks';
-import { HandoverDialog, planCalendar, planStages, Preview, ReasonSelect, WhyLateDialog } from './PlanDates';
+import { HandoverDialog, planCalendar, planStages, planSteps, Preview, ReasonSelect, WhyLateDialog } from './PlanDates';
 import { MilestoneCount, STAR_HINT, StarToggle } from './StarToggle';
 import { newClientRef, uploadFile } from '../../site/lib/queue';
 import { readyPhoto, type ReadyPhoto } from '../../site/lib/photo';
@@ -568,6 +569,11 @@ function StepEditor({ plan, step, stage, customer, onDone }: { plan: StudioPlan;
   const typed = parsePercent(weight);
   const movable = !step.done && stage.kind !== 'DESIGN' && plan.executionPlanned;
   const [on, setOn] = useState(step.plannedOn ?? '');
+  const [why, setWhy] = useState('');
+  const [note, setNote] = useState('');
+  /* Later pushes every step after it, the stage's end and the handover (owner, 18 Dec 2026). */
+  const push = movable && on && /^\d{4}-\d{2}-\d{2}$/.test(on) ? pushFromStep(planStages(plan), planSteps(plan), step.id, on, istDay(new Date()), planCalendar(plan)) : null;
+  const handMove = push?.plan.rows.find((r) => r.field === 'HANDOVER') ?? null;
 
   const save = () =>
     start(async () => {
@@ -582,7 +588,7 @@ function StepEditor({ plan, step, stage, customer, onDone }: { plan: StudioPlan;
         if (typed === null) throw new Error('Type a percentage from 0 to 100, like 4 or 0.5.');
         if (typed !== step.weightBp) await run(await reweightStepAction(plan.projectId, step.id, weight));
         // Its own day first: taking it out of scope may move the plan.
-        if (movable && on && on !== step.plannedOn) await run(await moveStepDayAction(plan.projectId, step.id, on));
+        if (movable && on && on !== step.plannedOn) await run(await moveStepDayAction(plan.projectId, step.id, on, { reason: why, note }));
         if (inScope !== step.inScope) await run(await scopeStepAction(plan.projectId, step.id, inScope));
       } catch (e) {
         setError(e instanceof Error ? e.message : 'That did not save. Try again.');
@@ -617,10 +623,28 @@ function StepEditor({ plan, step, stage, customer, onDone }: { plan: StudioPlan;
           <label className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
             Planned day
             <span className="flex flex-wrap items-center gap-2 font-normal">
-              <input type="date" value={on} min={stage.plannedStart} max={stage.plannedEnd} onChange={(e) => setOn(e.target.value)} className={`${field} text-[var(--ink)]`} />
-              <span className={muted}>Only this step moves. {stage.name} runs {dayWords(stage.plannedStart)} – {dayWords(stage.plannedEnd)}.</span>
+              <input type="date" value={on} min={stage.plannedStart} onChange={(e) => setOn(e.target.value)} className={`${field} text-[var(--ink)]`} />
+              <span className={muted}>
+                {push
+                  ? `${push.days} working day${push.days === 1 ? '' : 's'} later: the ${push.plan.steps.length - 1} step${push.plan.steps.length === 2 ? '' : 's'} after it move too${handMove ? `, and the handover from ${dayWords(handMove.from)} to ${dayWords(handMove.to)}` : ''}.`
+                  : on && step.plannedOn && on < step.plannedOn
+                    ? 'Earlier: only this step moves.'
+                    : `Later pushes every step after it. ${stage.name} runs ${dayWords(stage.plannedStart)} – ${dayWords(stage.plannedEnd)}.`}
+              </span>
             </span>
           </label>
+        ) : null}
+        {push ? (
+          <>
+            <div className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
+              <label htmlFor={`move-why-${step.id}`}>Why is it moving later?</label>
+              <ReasonSelect id={`move-why-${step.id}`} reasons={plan.reasons} customer={customer} value={why} onChange={setWhy} />
+            </div>
+            <label className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
+              Note, only your team sees it (optional)
+              <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Carpenter on leave till Monday" className={`${field} font-normal text-[var(--ink)]`} />
+            </label>
+          </>
         ) : null}
         <label className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
           Weight, % of the project

@@ -134,10 +134,10 @@ export async function moveHandoverAction(projectId: string, input: { to: string;
 });
 }
 
-export async function moveStepDayAction(projectId: string, stepId: string, to: string): Promise<PlanEditResult> {
+export async function moveStepDayAction(projectId: string, stepId: string, to: string, input: { reason: string; note: string } = { reason: '', note: '' }): Promise<PlanEditResult> {
   return guarded('moveStepDayAction', { ok: false, error: SAVE_FAILED }, async () => {
   const p = id(projectId);
-  return done(p, await moveStepDay(p, id(stepId), String(to ?? '').slice(0, 10)));
+  return done(p, await moveStepDay(p, id(stepId), String(to ?? '').slice(0, 10), { reason: String(input?.reason ?? '').slice(0, 64), note: String(input?.note ?? '').slice(0, 2000) }));
 });
 }
 
