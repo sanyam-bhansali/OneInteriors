@@ -207,7 +207,7 @@ describe('quoteToPlan', () => {
 
   it('builds the same steps from an empty quote', () => {
     const p = quoteToPlan({ lines: [], startOn: START, totalDays: 30, contractPaise: 0, stages: [] });
-    expect(p.stages.map((s) => s.items.length)).toEqual([HAUSPIRE_DESIGN.length, 8, 24, 6, 7]);
+    expect(p.stages.map((s) => s.items.length)).toEqual([HAUSPIRE_DESIGN.length, 10, 26, 5, 7]);
     expect(p.materials).toEqual([]);
     expect(p.payments).toEqual([]);
   });
@@ -308,7 +308,7 @@ describe('carrying the old tracker across', () => {
     const stages = trackerToPlan({ startOn: START, totalDays: 100, doneStages: ['DESIGN', 'SITE', 'PRODUCTION'] }, now);
     expect(stages.map((s) => s.actualEnd && day(s.actualEnd))).toEqual(['2026-11-21', '2026-12-11', null, null, null]);
     expect(stages[0]!.items.every((i) => i.doneAt?.getTime() === stages[0]!.actualEnd!.getTime() && i.doneSource === 'BACKFILL')).toBe(true);
-    expect(stages[1]!.items).toHaveLength(8);
+    expect(stages[1]!.items).toHaveLength(10);
     expect(stages[2]!.items.every((i) => !i.doneAt && !i.doneSource)).toBe(true);
   });
 

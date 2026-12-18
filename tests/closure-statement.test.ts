@@ -33,23 +33,25 @@ const stages = [
 const changes = [{ deltaPaise: 2_000_000, stageIndex: null }];
 
 describe('the project closure step', () => {
-  it('is the last carpentry step, after the shutters, and the template still weighs 100%', () => {
-    const carpentry = templateFor('CARPENTRY');
-    expect(carpentry[carpentry.length - 1]!.label).toBe(PROJECT_CLOSURE_STEP);
-    const labels = carpentry.map((s) => s.label);
-    expect(labels.indexOf(PROJECT_CLOSURE_STEP)).toBeGreaterThan(labels.indexOf('Shutters delivered'));
+  it('is the final payment closure, after the provisional handover, and the template still weighs 100% (team list, 18 Dec 2026)', () => {
+    const handover = templateFor('HANDOVER');
+    const labels = handover.map((s) => s.label);
+    expect(PROJECT_CLOSURE_STEP).toBe('Final payment closure');
+    expect(labels.indexOf(PROJECT_CLOSURE_STEP)).toBe(labels.indexOf('Provisional handover') + 1);
     expect(STEP_TEMPLATE.reduce((a, s) => a + s.weightBp, 0)).toBe(10_000);
-    expect(carpentry.reduce((a, s) => a + s.weightBp, 0)).toBe(4_700);
+    expect(templateFor('CARPENTRY').reduce((a, s) => a + s.weightBp, 0)).toBe(4_700);
+    expect(isProjectClosureStep(' final payment closure ')).toBe(true);
+    // Projects planned on the older list keep theirs.
     expect(isProjectClosureStep(' project closure ')).toBe(true);
     expect(isProjectClosureStep('Provisional handover')).toBe(false);
   });
 
-  it('is in every new plan, inside the carpentry window', () => {
-    const items = stepsFor('CARPENTRY', new Date('2026-12-01T00:00:00Z'), new Date('2027-01-30T00:00:00Z'));
+  it('is in every new plan, inside the handover window', () => {
+    const items = stepsFor('HANDOVER', new Date('2026-12-01T00:00:00Z'), new Date('2027-01-30T00:00:00Z'));
     const closure = items.find((i) => i.label === PROJECT_CLOSURE_STEP)!;
     expect(closure).toBeTruthy();
-    expect(closure.plannedOn!.toISOString().slice(0, 10)).toBe('2027-01-30');
-    expect(closure.weightBp).toBe(100);
+    expect(closure.plannedOn!.toISOString().slice(0, 10) <= '2027-01-30').toBe(true);
+    expect(closure.weightBp).toBe(200);
   });
 
   it('is placed after the last step of a running plan', () => {

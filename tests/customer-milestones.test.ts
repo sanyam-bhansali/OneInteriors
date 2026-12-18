@@ -15,24 +15,19 @@ import { PLAN_KINDS } from '@/modules/portal/tracker';
  */
 
 describe('the default stars', () => {
-  it('star 1 to 3 steps in every execution stage, each a step that exists in the template', () => {
+  it('star the steps the team marked "Show to client" (18 Dec 2026), at least one per stage', () => {
     for (const kind of PLAN_KINDS) {
       const starred = templateFor(kind).filter((s) => s.milestone).map((s) => s.label);
       expect(starred, kind).toEqual(TEMPLATE_MILESTONES[kind]);
       expect(starred.length, kind).toBeGreaterThanOrEqual(1);
-      expect(starred.length, kind).toBeLessThanOrEqual(3);
     }
-    expect(STEP_TEMPLATE.filter((s) => s.milestone).map((s) => s.label)).toEqual([
-      'Final design and drawings signed off',
-      'POP, civil, fabrication and electrical work started',
-      'POP sheets',
-      'Materials delivered from the factory',
-      'Carcass complete with hardware',
-      'Shutters delivered',
-      'Painting started',
-      'Painting complete',
-      'Snags listed',
+    expect(STEP_TEMPLATE.filter((s) => s.milestone).length).toBe(22);
+    expect(TEMPLATE_MILESTONES.CIVIL).toEqual(['POP framing', 'POP sheet completion', 'Civil and plumbing work', 'Quality inspection of POP and civil work']);
+    expect(TEMPLATE_MILESTONES.HANDOVER).toEqual([
+      'Final inspection with the client by the designer or project manager',
       'Provisional handover',
+      'Final payment closure',
+      'Final handover with warranty certificate',
     ]);
   });
 
@@ -44,9 +39,16 @@ describe('the default stars', () => {
   it('match the migration’s backfill, name for name', () => {
     const sql = readFileSync(join(__dirname, '..', 'prisma/migrations/20261012170000_customer_milestones/migration.sql'), 'utf8');
     const pairs = [...sql.matchAll(/\('([A-Z]+)', '([^']+)'\)/g)].map((m) => `${m[1]}|${m[2]}`).sort();
+    // The stars of 12 Oct 2026, before the team's list of 18 Dec 2026; the backfill ran under these names.
+    const then: Record<string, readonly string[]> = {
+      DESIGN: ['Final design and drawings signed off'],
+      CIVIL: ['POP, civil, fabrication and electrical work started', 'POP sheets'],
+      CARPENTRY: ['Materials delivered from the factory', 'Carcass complete with hardware', 'Shutters delivered'],
+      FINISH: ['Painting started', 'Painting complete'],
+      HANDOVER: ['Snags listed', 'Handover'],
+    };
     const expected = [
-      // The lifecycle migration (20261013120000) renamed Hauspire's "Handover" step to "Provisional handover"; this backfill ran before, under the old name.
-      ...PLAN_KINDS.flatMap((k) => TEMPLATE_MILESTONES[k].map((l) => `${k}|${l === 'Provisional handover' ? 'Handover' : l}`)),
+      ...PLAN_KINDS.flatMap((k) => then[k]!.map((l) => `${k}|${l}`)),
       // The design steps of 12 Oct 2026, before the design process of 24 Oct 2026 renamed them; the backfill ran under these names.
       ...['Site visit and measurement', 'First 3D and renders', 'Design closure'].map((l) => `DESIGN|${l}`),
     ].sort();

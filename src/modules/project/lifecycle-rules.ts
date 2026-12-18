@@ -139,7 +139,7 @@ export function provisionalStepOf<T extends HandoverItem>(items: readonly T[]): 
   return [...inScope].sort((a, b) => a.sortOrder - b.sortOrder).at(-1) ?? null;
 }
 
-const SNAGS_CLOSED_STEPS: ReadonlySet<string> = new Set(['snag list closed', 'final snags closed']);
+const SNAGS_CLOSED_STEPS: ReadonlySet<string> = new Set(['snag list closed', 'snags closed', 'final snags closed']);
 
 /** A step that says the snags are closed: it cannot be ticked while one is open (16 Dec 2026). */
 export const isSnagsClosedStep = (label: string): boolean => SNAGS_CLOSED_STEPS.has(label.trim().toLowerCase());

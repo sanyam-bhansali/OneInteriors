@@ -81,7 +81,7 @@ describe('progress', () => {
     for (const x of steps) if (x.stageId === 'CIVIL') x.done = true;
     const p = progressOf(steps);
     expect(p.pct).toBe(25);
-    expect(p.stages.get('CIVIL')).toMatchObject({ pct: 100, complete: true, done: 8, total: 8, totalBp: 2300 });
+    expect(p.stages.get('CIVIL')).toMatchObject({ pct: 100, complete: true, done: 10, total: 10, totalBp: 2300 });
     expect(p.stages.get('CARPENTRY')).toMatchObject({ pct: 0, complete: false });
   });
 
@@ -117,8 +117,8 @@ describe('planned days', () => {
     expect(days[0]).toBe('2026-12-01');
     expect(days[days.length - 1]).toBe('2026-12-19');
     expect(days).toEqual([...days].sort());
-    // Same span as the sheet (17 Jul – 4 Aug, 18 days): the sheet's own spacing.
-    expect(days).toEqual(['2026-12-01', '2026-12-06', '2026-12-09', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-16', '2026-12-19']);
+    // Same span as the sheet (17 Jul – 5 Aug, 19 days, the team's list): the sheet's own spacing.
+    expect(days).toEqual(['2026-12-01', '2026-12-03', '2026-12-06', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-15', '2026-12-17', '2026-12-19']);
   });
 
   it('scale to a shorter window and keep the order', () => {
