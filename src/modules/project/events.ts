@@ -54,6 +54,8 @@ export const PROJECT_EVENT_TYPES = [
   'stage.renamed',
   // The step tracker (docs/studio-workspace/STEP-TRACKER.md): the studio editing its steps
   'step.added',
+  // A running project moved onto the execution team's step list (owner, 18 Dec 2026; scripts/switch-team-steps.ts)
+  'steps.relisted',
   'step.removed',
   'step.renamed',
   'step.reweighted',

@@ -189,6 +189,16 @@ describe('execution payment locks for the client', () => {
     expect(execGateIndex({ label: 'Shutters delivered', gatePayment: null }, DEFAULT_EXEC_GATES, payments)).toBe(4);
     expect(execGateIndex({ label: 'POP framing', gatePayment: null }, DEFAULT_EXEC_GATES, payments)).toBeNull();
   });
+  it('the team’s list (18 Dec 2026): each payment step waits for its payment', () => {
+    expect(execGateIndex({ label: 'Material delivery and floor masking', gatePayment: null }, DEFAULT_EXEC_GATES, payments)).toBe(3);
+    expect(execGateIndex({ label: 'Dispatch stage payment closure', gatePayment: null }, DEFAULT_EXEC_GATES, payments)).toBe(4);
+    expect(execGateIndex({ label: 'Final payment closure', gatePayment: null }, DEFAULT_EXEC_GATES, payments)).toBe(5);
+    // The shutters follow the dispatch payment step now; they are not locked themselves.
+    expect(execGateIndex({ label: 'Shutters delivery from factory', gatePayment: null }, DEFAULT_EXEC_GATES, payments)).toBeNull();
+    const st = (state: 'paid' | 'due') => payments.map((p, index) => ({ index, label: p.label, state: index === 5 ? state : ('paid' as const) }));
+    expect(execGate({ label: 'Final payment closure', gatePayment: null }, DEFAULT_EXEC_GATES, payments, st('due'))).toEqual({ open: false, payment: 'Project handover' });
+    expect(execGate({ label: 'Final payment closure', gatePayment: null }, DEFAULT_EXEC_GATES, payments, st('paid'))).toEqual({ open: true });
+  });
   it('a step’s own gate wins; no matching payment stage means no lock', () => {
     expect(execGateIndex({ label: 'Shutters delivered', gatePayment: 1 }, DEFAULT_EXEC_GATES, payments)).toBe(1);
     expect(execGateIndex({ label: 'Shutters delivered', gatePayment: null }, DEFAULT_EXEC_GATES, [{ label: 'Advance' }])).toBeNull();

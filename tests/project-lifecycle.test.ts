@@ -98,11 +98,12 @@ describe('the warranty', () => {
 });
 
 describe('the provisional handover step', () => {
-  it('is the last step of the template, with the old Handover weight', () => {
-    const last = STEP_TEMPLATE.at(-1)!;
-    expect(last.kind).toBe('HANDOVER');
-    expect(last.label).toBe(PROVISIONAL_HANDOVER);
-    expect(last.weightBp).toBe(200);
+  it('is in the template’s handover stage, with the old Handover weight', () => {
+    const step = STEP_TEMPLATE.find((s) => s.label === PROVISIONAL_HANDOVER)!;
+    expect(step.kind).toBe('HANDOVER');
+    expect(step.weightBp).toBe(200);
+    // The team's list (18 Dec 2026): the final payment and the warranty certificate come after it.
+    expect(STEP_TEMPLATE.at(-1)!.label).toBe('Final handover with warranty certificate');
     expect(STEP_TEMPLATE.reduce((a, s) => a + s.weightBp, 0)).toBe(10_000);
   });
 
@@ -110,9 +111,10 @@ describe('the provisional handover step', () => {
     const items = templateFor('HANDOVER').map((s, i) => ({ id: `i${i}`, label: s.label, inScope: true, sortOrder: i, doneAt: null }));
     expect(provisionalStepOf(items)?.label).toBe(PROVISIONAL_HANDOVER);
     const renamed = items.map((it) => (it.label === PROVISIONAL_HANDOVER ? { ...it, label: 'Keys handed over' } : it));
-    expect(provisionalStepOf(renamed)?.label).toBe('Keys handed over');
-    const outOfScope = renamed.map((it) => (it.label === 'Keys handed over' ? { ...it, inScope: false } : it));
-    expect(provisionalStepOf(outOfScope)?.label).toBe('Final snags closed');
+    // Renamed, it is the stage's last in-scope step.
+    expect(provisionalStepOf(renamed)?.label).toBe('Final handover with warranty certificate');
+    const last = renamed.map((it) => (it.label === 'Final handover with warranty certificate' ? { ...it, inScope: false } : it));
+    expect(provisionalStepOf(last)?.label).toBe('Final payment closure');
     expect(provisionalStepOf([])).toBeNull();
   });
 
