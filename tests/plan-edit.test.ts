@@ -391,12 +391,15 @@ describe('editing steps', () => {
     expect(await moveHandover('p1', { to: '2026-12-26', reason: 'labour-short' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/exits design/) });
   });
 
-  it('moving a step earlier moves only that step', async () => {
+  it('moving a step earlier pulls what comes after it, with no reason needed (owner, 18 Dec 2026)', async () => {
     as('u-owner');
-    expect(await moveStepDay('p1', 'i2', '2026-10-28', {}, NOW)).toMatchObject({ ok: true, message: expect.stringMatching(/only this step/) });
+    const handWas = db.state.stages[2]!.plannedEnd.toISOString().slice(0, 10);
+    expect(await moveStepDay('p1', 'i2', '2026-10-28', { note: 'Shutters came early' }, NOW)).toMatchObject({ ok: true, message: expect.stringMatching(/earlier/) });
     expect(dayOf('i2')).toBe('2026-10-28');
-    expect(ops('homeProjectDateChange.create')).toEqual([]);
-    expect(types()).toEqual(['step.moved']);
+    expect(db.state.stages[2]!.plannedEnd.toISOString().slice(0, 10) < handWas).toBe(true);
+    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'OTHER', reasonLabel: 'Work ahead of plan', note: 'Shutters came early' });
+    expect(types()).toEqual(expect.arrayContaining(['step.moved', 'date.moved']));
     expect(await moveStepDay('p1', 'i1', '2026-10-28', {}, NOW)).toEqual({ ok: false, error: expect.stringMatching(/ticked/) });
   });
 

@@ -626,20 +626,20 @@ function StepEditor({ plan, step, stage, customer, onDone }: { plan: StudioPlan;
               <input type="date" value={on} min={stage.plannedStart} onChange={(e) => setOn(e.target.value)} className={`${field} text-[var(--ink)]`} />
               <span className={muted}>
                 {push
-                  ? `${push.days} working day${push.days === 1 ? '' : 's'} later: the ${push.plan.steps.length - 1} step${push.plan.steps.length === 2 ? '' : 's'} after it move too${handMove ? `, and the handover from ${dayWords(handMove.from)} to ${dayWords(handMove.to)}` : ''}.`
-                  : on && step.plannedOn && on < step.plannedOn
-                    ? 'Earlier: only this step moves.'
-                    : `Later pushes every step after it. ${stage.name} runs ${dayWords(stage.plannedStart)} – ${dayWords(stage.plannedEnd)}.`}
+                  ? `${Math.abs(push.days)} working day${Math.abs(push.days) === 1 ? '' : 's'} ${push.days > 0 ? 'later' : 'earlier'}: the ${push.plan.steps.length - 1} step${push.plan.steps.length === 2 ? '' : 's'} after it move too${handMove ? `, and the handover from ${dayWords(handMove.from)} to ${dayWords(handMove.to)}` : ''}.`
+                  : `The steps after it move with it. ${stage.name} runs ${dayWords(stage.plannedStart)} – ${dayWords(stage.plannedEnd)}.`}
               </span>
             </span>
           </label>
         ) : null}
         {push ? (
           <>
-            <div className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
-              <label htmlFor={`move-why-${step.id}`}>Why is it moving later?</label>
-              <ReasonSelect id={`move-why-${step.id}`} reasons={plan.reasons} customer={customer} value={why} onChange={setWhy} />
-            </div>
+            {push.days > 0 ? (
+              <div className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
+                <label htmlFor={`move-why-${step.id}`}>Why is it moving later?</label>
+                <ReasonSelect id={`move-why-${step.id}`} reasons={plan.reasons} customer={customer} value={why} onChange={setWhy} />
+              </div>
+            ) : null}
             <label className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
               Note, only your team sees it (optional)
               <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Carpenter on leave till Monday" className={`${field} font-normal text-[var(--ink)]`} />

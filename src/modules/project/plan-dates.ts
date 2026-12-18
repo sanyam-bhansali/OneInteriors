@@ -154,9 +154,10 @@ export function weightForDays(days: number, totalWeightBp: number, stages: reado
 }
 
 /**
- * A step's own new day (owner, 18 Dec 2026). Earlier: only that step moves,
- * never before its stage starts. Later: it pushes everything after it by the
+ * A step's own new day (owner, 18 Dec 2026): everything after it moves by the
  * same working days (as `shiftAfter`), the stage's end and the handover too.
+ * Later pushes; earlier pulls, never to a day before today and never before
+ * its stage starts.
  */
 export function checkStepDay(stage: Pick<RuleStage, 'name' | 'plannedStart' | 'plannedEnd'>, from: string | null, to: string): { ok: true } | { ok: false; error: string } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(to) || Number.isNaN(Date.parse(`${to}T00:00:00Z`))) return { ok: false, error: 'Pick the new day.' };
@@ -165,13 +166,13 @@ export function checkStepDay(stage: Pick<RuleStage, 'name' | 'plannedStart' | 'p
   return { ok: true };
 }
 
-/** A step moved later: it goes to `to` and everything after it moves by the same working days. Null when it moves earlier (only that step moves). */
+/** A step on a new day: it goes to `to` and everything after it moves by the same working days (negative = earlier). Null when no working day changes. */
 export function pushFromStep(stages: readonly RuleStage[], steps: readonly PlanStepDay[], stepId: string, to: string, today: string, cal: StudioCalendar): { days: number; plan: DatesPlan } | null {
   const i = steps.findIndex((s) => s.id === stepId);
   const st = steps[i];
-  if (!st?.day || to <= st.day) return null;
-  const days = workingDaysBetween(st.day, to, cal);
-  if (days <= 0) return null;
+  if (!st?.day || to === st.day) return null;
+  const days = to > st.day ? workingDaysBetween(st.day, to, cal) : -workingDaysBetween(to, st.day, cal);
+  if (days === 0) return null;
   const plan = shiftAfter(stages, steps, st.stageId, i, days, today, cal);
   return { days, plan: { ...plan, steps: [{ id: st.id, day: to }, ...plan.steps] } };
 }
