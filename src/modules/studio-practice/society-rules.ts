@@ -255,3 +255,17 @@ export function clearsPossession(month: unknown, confirmed: boolean): boolean {
   return !confirmed && (typeof month !== 'string' || month.trim() === '');
 }
 
+/**
+ * Who owns a society (owner, 17 Dec 2026: "the owner should be automatically
+ * fetched depending on who this leads are assigned"): whoever has the most of
+ * its open leads. Pool leads are nobody's, so they do not count, and neither
+ * do Converted, Lost and Junk leads (they stay with whoever worked them). On
+ * a tie the owner it has stays. With no open lead given to anyone, the owner
+ * it has stays too: a society just added is still its adder's.
+ */
+export function ownerFromLeads(current: string | null, held: readonly { memberId: string; leads: number }[]): string | null {
+  const most = Math.max(0, ...held.map((h) => h.leads));
+  if (most === 0) return current;
+  const top = held.filter((h) => h.leads === most).map((h) => h.memberId);
+  return current && top.includes(current) ? current : [...top].sort()[0]!;
+}

@@ -80,7 +80,8 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
         <section className="card">
           <span className="soc-k">Owner</span>
           <b>{s.assignedTo ?? 'Nobody yet'}</b>
-          {access.mayManage && !access.scope.member.viewOnly ? <OwnerForm id={s.id} current={s.assignedToId} people={people} /> : null}
+          {access.mayManage && !access.scope.member.viewOnly ? <OwnerForm id={s.id} current={s.assignedToId} people={people} held={s.openLeads} /> : null}
+          <p className="muted soc-small">Whoever has the most of its open leads.</p>
         </section>
       </div>
 

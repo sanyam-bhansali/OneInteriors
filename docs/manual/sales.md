@@ -44,7 +44,7 @@ Everyone in sales has a **role**. The role decides what you can see and do.
 | Work a lead (call, notes, stage) | Your own | Your team's |
 | Quotations you see | Your leads' quotations | Your team's leads' quotations |
 | Mark the sales final | Your own leads | Your team's leads |
-| Societies you see | Societies you own | Societies your team owns |
+| Societies you see | Societies you own | Societies your team owns, and those nobody owns |
 | Mark a society done, change owner | No | Yes |
 | Analytics | Your own numbers | Your team's numbers |
 
@@ -478,10 +478,16 @@ Societies group leads by building. Each society has a **priority** (from the pos
 **Find and open**
 
 1. Open **Leads → Societies**.
-2. Search by society or locality, or filter by priority, response or owner.
+2. Search by society or locality, or filter by priority, response, owner or locality. Tick as many as you like in each: the list changes as you tick.
 3. Open a society to see its wings, leads and notes.
 
+Your filters stay on when you open a society and come back. Press **Clear** to take them off. Closing the browser clears them too.
+
 Done societies are hidden. Pick **Done** or **All, done included** to see them.
+
+**Who owns a society**
+
+The owner is whoever has the most of its open leads. Give the leads to someone else and the owner changes too. Pool leads, and Converted, Lost and Junk leads, do not count. A tie keeps the owner it has. So does a society with no open leads given to anyone, and a society marked done.
 
 **What a rep can do**
 
@@ -490,8 +496,8 @@ Done societies are hidden. Pick **Done** or **All, done included** to see them.
 
 **What a head can do**
 
-- See the societies their team owns.
-- **Change** the owner (to someone in their team).
+- See the societies their team owns, and the ones nobody owns yet.
+- **Change** the owner (to someone in their team). The society's open leads go to the new owner, whoever had them. The app says how many, and from whom, before it does it. **Nobody** sends them back to the pool. Converted, Lost and Junk leads stay as they are.
 - **Give out leads**: all to one person, split equally, or the first 100 / 200 / 300. Only the leads nobody has, or all of them.
 - **Change possession** for every wing at once, or per wing (**Change possession / flats**).
 - **Mark society done** when possession was long ago (below).

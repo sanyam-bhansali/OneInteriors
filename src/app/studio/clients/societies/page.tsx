@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import '../clients.css';
 import './societies.css';
-import { listSocieties, mySocietyAccess, societyLocalities, societyPeople, type SocietyFilters } from '@/modules/studio-practice/societies';
-import { HEAT_LABEL, PRIORITY_LABEL, monthLabel, type Heat, type Priority } from '@/modules/studio-practice/society-rules';
+import { listSocieties, mySocietyAccess, societyLocalities, societyPeople } from '@/modules/studio-practice/societies';
+import { HEAT_LABEL, PRIORITY_LABEL, monthLabel, type Priority } from '@/modules/studio-practice/society-rules';
+import { FILTERS_COOKIE, HEAT_VALUES, PRIORITY_VALUES, openingFilters, societyFiltersQuery } from '@/modules/studio-practice/society-filters';
+import { SocietyFilterBar } from './SocietyFilterBar';
 import { AddSociety } from './SocietyForms';
 import { HeatChip, PriorityChip } from './Chips';
 
@@ -13,9 +16,6 @@ export const metadata: Metadata = {
 };
 
 export const dynamic = 'force-dynamic';
-
-const PRIORITIES = ['P1', 'P2', 'P3'] as const;
-const HEATS = ['HOT', 'WARM', 'COLD'] as const;
 
 /**
  * Societies (owner, 11 Nov 2026; Max plan): every society the studio works,
@@ -34,19 +34,14 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
     );
   }
   const sp = await searchParams;
-  const one = (k: string) => (Array.isArray(sp[k]) ? sp[k]![0] : (sp[k] as string | undefined)) ?? '';
-  const filters: SocietyFilters = {
-    q: one('q'),
-    priority: (PRIORITIES as readonly string[]).includes(one('priority')) ? (one('priority') as Priority) : null,
-    heat: one('heat') === 'NONE' || (HEATS as readonly string[]).includes(one('heat')) ? (one('heat') as Heat | 'NONE') : null,
-    owner: one('owner') || null,
-    locality: one('locality') || null,
-    status: one('status') === 'done' || one('status') === 'all' ? (one('status') as 'done' | 'all') : '',
-  };
+  const address = new URLSearchParams();
+  for (const [k, v] of Object.entries(sp)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) address.append(k, x);
+  /* A plain link to the list opens it as this person left it (owner, 17 Dec 2026). */
+  const filters = openingFilters(address, access.scope.member.id, (await cookies()).get(FILTERS_COOKIE)?.value);
   const [rows, people, localities] = await Promise.all([listSocieties(access, filters), societyPeople(access), societyLocalities(access)]);
   const counts = { P1: 0, P2: 0, P3: 0 } as Record<Priority, number>;
   for (const r of rows) counts[r.priority]++;
-  const filtered = Object.values(filters).some(Boolean);
+  const filtered = societyFiltersQuery(filters) !== '';
 
   return (
     <main className="content cl-page soc-page">
@@ -69,60 +64,14 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
         </div>
       </div>
 
-      <form className="soc-filters" method="get" aria-label="Filter societies">
-        <input name="q" defaultValue={filters.q} placeholder="Search society or locality" aria-label="Search" />
-        <select name="priority" defaultValue={filters.priority ?? ''} aria-label="Priority">
-          <option value="">Any priority</option>
-          {PRIORITIES.map((p) => (
-            <option key={p} value={p}>
-              {PRIORITY_LABEL[p]}
-            </option>
-          ))}
-        </select>
-        <select name="heat" defaultValue={filters.heat ?? ''} aria-label="Response">
-          <option value="">Any response</option>
-          {HEATS.map((h) => (
-            <option key={h} value={h}>
-              {HEAT_LABEL[h]}
-            </option>
-          ))}
-          <option value="NONE">Too early</option>
-        </select>
-        {access.scope.seesAll || access.scope.reach === 'team' ? (
-          <select name="owner" defaultValue={filters.owner ?? ''} aria-label="Owner">
-            <option value="">Anyone</option>
-            <option value="none">Nobody yet</option>
-            {people.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        {localities.length > 1 ? (
-          <select name="locality" defaultValue={filters.locality ?? ''} aria-label="Locality">
-            <option value="">Every locality</option>
-            {localities.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <select name="status" defaultValue={filters.status ?? ''} aria-label="Done or not">
-          <option value="">Still being worked</option>
-          <option value="done">Done</option>
-          <option value="all">All, done included</option>
-        </select>
-        <button type="submit" className="btn sec sm">
-          Show
-        </button>
-        {filtered ? (
-          <Link href="/studio/clients/societies" className="linkbtn">
-            Clear
-          </Link>
-        ) : null}
-      </form>
+      <SocietyFilterBar
+        meId={access.scope.member.id}
+        filters={filters}
+        priorities={PRIORITY_VALUES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] }))}
+        heats={HEAT_VALUES.map((h) => ({ value: h, label: h === 'NONE' ? 'Too early' : HEAT_LABEL[h] }))}
+        owners={access.scope.seesAll || access.scope.reach === 'team' ? [{ value: 'none', label: 'Nobody yet' }, ...people.map((p) => ({ value: p.id, label: p.name }))] : null}
+        localities={localities.map((l) => ({ value: l, label: l }))}
+      />
 
       <section className="card flush" style={{ overflow: 'hidden' }}>
         <div className="tscroll">
