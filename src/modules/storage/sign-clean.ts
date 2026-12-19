@@ -7,11 +7,14 @@ import sharp, { type OutputInfo } from 'sharp';
  * statement, two grey boxes overlapping under the signatory's name.
  *
  * What it does, once, at upload:
- * - turns the photo upright (EXIF) and caps it at 1200 px on the long side;
+ * - turns the photo upright (EXIF), puts a transparent PNG on white, and
+ *   caps it at 1200 px on the long side;
  * - finds the paper's own brightness around each spot (a coarse grid of the
  *   brightest pixels, smoothed), so shade across the sheet does not matter;
  * - keeps only what is clearly darker than the paper there, fading in between
  *   (faint ruled lines and paper grain fall below the start and go);
+ * - with coloured ink (a blue pen, a purple stamp), drops grey marks too:
+ *   the darker ruled lines, shadows and specks on a phone photo;
  * - deepens the ink a little, so a pale pen still prints;
  * - cuts to the solid ink and saves a PNG with a transparent background.
  *
@@ -23,6 +26,8 @@ const CELL = 24;
 /** Darker than the paper by this share of the paper's brightness: below it nothing shows, above FULL the ink is solid. */
 const START = 0.25;
 const FULL = 0.5;
+/** Ink whose solid strokes are at least this colourful (0–255) counts as coloured: blue or purple, not black. */
+const COLOURED = 20;
 
 export type CleanResult = { ok: true; png: Buffer } | { ok: false; error: string };
 
@@ -32,7 +37,7 @@ export async function cleanSignImage(input: Buffer | Uint8Array): Promise<CleanR
     raw = await sharp(input)
       .rotate()
       .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
-      .removeAlpha()
+      .flatten({ background: '#ffffff' })
       .toColourspace('srgb')
       .raw()
       .toBuffer({ resolveWithObject: true });
@@ -50,6 +55,28 @@ export async function cleanSignImage(input: Buffer | Uint8Array): Promise<CleanR
 
   const paper = paperLevel(lum, w, h);
 
+  /* How dark against the paper, and how coloured (blue pen, purple stamp ink against grey paper and grey ruled lines). */
+  const alpha = new Float32Array(n);
+  const chroma = new Float32Array(n);
+  const solidChroma: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const bg = Math.max(paper[i]!, 1);
+    const dark = (bg - lum[i]!) / bg;
+    const a = dark <= START ? 0 : dark >= FULL ? 1 : (dark - START) / (FULL - START);
+    if (a <= 0) continue;
+    alpha[i] = a;
+    const r = data[i * ch]!;
+    const g = data[i * ch + 1]!;
+    const b = data[i * ch + 2]!;
+    chroma[i] = ((Math.max(r, g, b) - Math.min(r, g, b)) / bg) * 255;
+    if (a >= 0.9) solidChroma.push(chroma[i]!);
+  }
+  /* Coloured ink: grey marks are the paper's lines, shadows and specks, so they go. Black ink keeps every dark mark. */
+  solidChroma.sort((x, y) => x - y);
+  const inkChroma = solidChroma[Math.floor(solidChroma.length / 2)] ?? 0;
+  const coloured = inkChroma >= COLOURED;
+  const greyBelow = inkChroma * 0.35;
+
   const out = Buffer.alloc(n * 4);
   let inked = 0;
   let left = w;
@@ -57,11 +84,12 @@ export async function cleanSignImage(input: Buffer | Uint8Array): Promise<CleanR
   let top = h;
   let bottom = -1;
   for (let i = 0; i < n; i++) {
-    const bg = Math.max(paper[i]!, 1);
-    const dark = (bg - lum[i]!) / bg;
-    const a = dark <= START ? 0 : dark >= FULL ? 1 : (dark - START) / (FULL - START);
+    let a = alpha[i]!;
     if (a <= 0) continue;
+    if (coloured) a *= Math.max(0, Math.min(1, (chroma[i]! - greyBelow) / greyBelow));
+    if (a <= 0.02) continue;
     inked++;
+    const bg = Math.max(paper[i]!, 1);
     /* The ink's own colour, as if on white paper, then a touch darker. */
     for (let c = 0; c < 3; c++) {
       const v = (data[i * ch + c]! / bg) * 255;
