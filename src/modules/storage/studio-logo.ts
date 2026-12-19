@@ -24,6 +24,7 @@ import 'server-only';
  */
 
 import { supabaseConfig } from '@/lib/env';
+import { cleanSignImage } from './sign-clean';
 import { getCurrentUser, hasRole } from '@/modules/auth/session';
 import { myStudioId } from '@/modules/studio/tenancy';
 import { MAX_LOGO_BYTES, MAX_LOGO_MB, LOGO_TYPES, ACCEPTED_LOGO, MAX_BRAND_PAGE_BYTES, MAX_BRAND_PAGE_MB, MAX_SIGN_BYTES, MAX_SIGN_MB, SIGN_TYPES as SIGN_TYPE_LIST, ACCEPTED_SIGN } from './logo-limits';
@@ -80,7 +81,12 @@ export async function storeBrandPage(studioId: string, file: File): Promise<Logo
  */
 export async function storeSignImage(studioId: string, file: File): Promise<LogoResult> {
   if (!SIGN_TYPES.has(file.type)) return { ok: false, error: `We can take ${ACCEPTED_SIGN}. Scan or photograph it on white paper.` };
-  return storeImage(studioId, file, 'sign/', MAX_SIGN_BYTES, `Over ${MAX_SIGN_MB} MB. Crop it to just the signature or the stamp.`, 'Uploading a signature');
+  if (file.size > MAX_SIGN_BYTES) return { ok: false, error: `Over ${MAX_SIGN_MB} MB. Crop it to just the signature or the stamp.` };
+  /* The paper is taken out here, so only the ink prints (owner, 19 Dec 2026): see sign-clean.ts. */
+  const clean = await cleanSignImage(new Uint8Array(await file.arrayBuffer()));
+  if (!clean.ok) return clean;
+  const png = new File([new Uint8Array(clean.png)], 'sign.png', { type: 'image/png' });
+  return storeImage(studioId, png, 'sign/', MAX_SIGN_BYTES, `Over ${MAX_SIGN_MB} MB. Crop it to just the signature or the stamp.`, 'Uploading a signature');
 }
 
 /**
