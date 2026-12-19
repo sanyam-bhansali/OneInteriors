@@ -87,6 +87,7 @@ const TABLE: Record<StudioAction, Record<StudioRoleName, Cell>> = {
   'lead.settings': { OWNER: 'Y', PM: 'Y', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'team.sales': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
   'quote.build': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: '-', SALES: '-', DESIGNER: '-' },
+  'past.manage': { OWNER: 'Y', PM: '-', SUPERVISOR: '-', ACCOUNTS: 'Y', SALES: '-', DESIGNER: '-' },
 };
 
 const active = (role: StudioRoleName) => ({ role, status: 'ACTIVE' as const });
@@ -126,7 +127,7 @@ describe('the cells that matter most', () => {
     expect(can(accounts, 'payment.record', { assigned: false })).toBe(true);
     const crews = ['crew.list', 'crew.edit', 'workorder.read', 'workorder.money', 'crew.pay'];
     for (const a of crews) expect(can(accounts, a as (typeof STUDIO_ACTIONS)[number], { assigned: false }), a).toBe(true);
-    const others = STUDIO_ACTIONS.filter((a) => ![...crews, 'payment.read', 'payment.record', 'booking.record', 'booking.refund'].includes(a));
+    const others = STUDIO_ACTIONS.filter((a) => ![...crews, 'payment.read', 'payment.record', 'booking.record', 'booking.refund', 'past.manage'].includes(a));
     for (const a of others) expect(can(accounts, a, { assigned: true }), a).toBe(false);
   });
 

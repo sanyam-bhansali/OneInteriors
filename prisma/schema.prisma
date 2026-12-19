@@ -723,6 +723,10 @@ model Studio {
   clientAgreements  ClientAgreement[]
   /// Invoice numbers, one per project payment stage (owner, 21 Nov 2026).
   invoices          StudioInvoice[]
+  /// Past projects (owner, 19 Dec 2026): the old projects' records, for accounts.
+  /// Kept in their own tables, apart from the studio software's data.
+  pastProjects      StudioPastProject[]
+  pastInvoices      StudioPastInvoice[]
 
   /// The per-studio pilot switch (owner, 14 Oct 2026): the full Studio OS
   /// (projects, design, site mode, the payments desk, crews, team) is open
@@ -981,6 +985,10 @@ model StudioMember {
   /// whose home puts projects first, with leads and quotations under More and
   /// read only. Only on an OWNER; set by a full owner in Settings, Team.
   director   Boolean @default(false)
+  /// Past projects only (owner, 19 Dec 2026; modules/studio-past/rules.ts): an
+  /// accounts member who opens only the Past projects portal (the old projects'
+  /// payments and invoices) and nothing else. Only on ACCOUNTS; set in Settings, Team.
+  pastOnly   Boolean @default(false)
 
   /// What this person may do (modules/studio/roles.ts `can`). Defaults to
   /// OWNER because the only path that creates a member without saying —
@@ -6864,6 +6872,71 @@ model StudioInvoice {
   @@unique([projectId, stageIndex])
   @@unique([studioId, fyStart, seq])
   @@map("studio_invoices")
+}
+
+/// A past project (owner, 19 Dec 2026; modules/studio-past): one client of the
+/// studio's old work, brought in from the accounts sheet so each payment gets its
+/// own tax invoice. Kept apart from live projects: no plan, steps or team. Its
+/// value is what was received; up to Rs 1,00,000 it is Design Only, above it
+/// Manufacturing, which needs the final quotation's modular lines.
+model StudioPastProject {
+  id           String              @id @default(cuid())
+  studioId     String
+  studio       Studio              @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  /// As written in the sheet.
+  clientName   String
+  /// The name lowercased, spaces collapsed: one client per name in a studio.
+  clientKey    String
+  /// The final quotation's number as printed ("HSP-2026-001"); null until one is matched.
+  quoteNumber  String?
+  /// The quotation's modular lines, `[{ room, item, unit, qty, ratePaise, amountPaise }]`
+  /// (rules.ts `readQuoteLines`); amounts before GST.
+  quoteLines   Json?
+  quoteTaxablePaise BigInt?
+  quoteTotalPaise   BigInt?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  payments     StudioPastPayment[]
+
+  @@unique([studioId, clientKey])
+  @@map("studio_past_projects")
+}
+
+/// One payment received on a past project, in the sheet's order. Its invoice is
+/// numbered once its date is typed in; from then the date and amount are locked.
+model StudioPastPayment {
+  id          String            @id @default(cuid())
+  projectId   String
+  project     StudioPastProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// 1, 2, 3 … in the sheet's order for this client.
+  position    Int
+  amountPaise BigInt
+  /// The day it was received, "YYYY-MM-DD", typed in the portal.
+  paidOn      String?
+  invoice     StudioPastInvoice?
+
+  @@unique([projectId, position])
+  @@map("studio_past_payments")
+}
+
+/// A past payment's tax invoice (owner, 19 Dec 2026): its own series
+/// (HPLR/26-27/0001: the studio's prefix and R), apart from the live invoices
+/// (`StudioInvoice`), so the portal never touches the studio software's
+/// numbers. Dated the day it is made; the payment's own day is printed on it.
+model StudioPastInvoice {
+  id        String            @id @default(cuid())
+  studioId  String
+  studio    Studio            @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  paymentId String            @unique
+  payment   StudioPastPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  /// "HPLR/26-27/0001", as printed.
+  number    String
+  fyStart   Int
+  seq       Int
+  issuedAt  DateTime          @default(now())
+
+  @@unique([studioId, fyStart, seq])
+  @@map("studio_past_invoices")
 }
 
 /// An employee's record (owner, 21 Nov 2026): designation, joining day, address.

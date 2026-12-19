@@ -214,7 +214,9 @@ export type StudioAction =
   /** Sales roles: invite salespeople, give them a sales role and a reporting line, edit sales roles. */
   | 'team.sales'
   /** Sales roles: builds quotations; gets quotation requests in turns (the queue is a follow-up). */
-  | 'quote.build';
+  | 'quote.build'
+  /** Past projects (owner, 19 Dec 2026; modules/studio-past): bring in the old projects, type payment dates, number and print their invoices. Owner and accounts. */
+  | 'past.manage';
 
 export const STUDIO_ACTIONS: readonly StudioAction[] = [
   'team.manage',
@@ -270,6 +272,7 @@ export const STUDIO_ACTIONS: readonly StudioAction[] = [
   'lead.settings',
   'team.sales',
   'quote.build',
+  'past.manage',
 ];
 
 /** Everything a PM does with leads and sales: all of it, across the studio. */
@@ -325,7 +328,7 @@ const GRANTS: Record<Exclude<StudioRoleName, 'OWNER'>, readonly StudioAction[]> 
     'workorder.build',
   ],
   SUPERVISOR: ['update.post', 'checklist.tick', 'snag.fix', 'project.read', 'workorder.read'],
-  ACCOUNTS: ['payment.read', 'payment.record', 'booking.record', 'booking.refund', 'crew.list', 'crew.edit', 'workorder.read', 'workorder.money', 'crew.pay'],
+  ACCOUNTS: ['payment.read', 'payment.record', 'booking.record', 'booking.refund', 'crew.list', 'crew.edit', 'workorder.read', 'workorder.money', 'crew.pay', 'past.manage'],
   /* Studio OS Phase 2: only the projects they are the designer on. Lifecycle (owner, 13 Oct 2026): money everywhere on those projects, execution ticks, design sign-off, the closure. */
   DESIGNER: ['project.read', 'document.upload', 'design.work', 'design.close', 'payment.read', 'update.post', 'checklist.tick', 'workorder.read', 'workorder.money', 'project.closure', 'extras.write', 'signoff.request', 'project.bringIn'],
 };
@@ -459,6 +462,13 @@ export interface MemberRole {
    * (`READ_ACTIONS`); every other action is refused, whatever the role.
    */
   viewOnly?: boolean;
+  /**
+   * Past projects only (owner, 19 Dec 2026: "one more portal for Hauspire with
+   * only the Projects tab"; modules/studio-past): an accounts member who opens
+   * the Past projects portal and nothing else, and may take no other action.
+   * Only read on ACCOUNTS.
+   */
+  pastOnly?: boolean;
 }
 
 /**
@@ -524,6 +534,9 @@ export function quoteReadOnly(member: MemberRole): boolean {
   if (isDirector(member)) return true;
   return member.role === 'SALES' && !can(member, 'quote.build');
 }
+
+/** An accounts member who opens only Past projects (owner, 19 Dec 2026). */
+export const isPastOnly = (member: MemberRole): boolean => member.role === 'ACCOUNTS' && member.pastOnly === true;
 
 /** A director (owner, 24 Nov 2026): an owner with leads and quotations read only. */
 export const isDirector = (member: MemberRole): boolean => member.role === 'OWNER' && member.director === true;
@@ -618,6 +631,7 @@ export const FULL_SOFTWARE_ACTIONS: ReadonlySet<StudioAction> = new Set<StudioAc
   'extras.write',
   'signoff.request',
   'project.bringIn',
+  'past.manage',
 ]);
 
 /**
@@ -639,6 +653,8 @@ export function can(member: MemberRole, action: StudioAction, ctx: CanContext = 
   if (member.status !== 'ACTIVE') return false;
   /* Developer access (owner, 22 Oct 2026): staff viewing as this member read, and never write. First, before the owner's "everything". */
   if (member.viewOnly === true && !READ_ACTIONS.has(action)) return false;
+  /* Past projects only (owner, 19 Dec 2026): the portal's one right, nothing else. */
+  if (isPastOnly(member)) return action === 'past.manage' && member.fullSoftware !== false;
   /* The pilot switch (studio/pilot.ts): checked before the owner's "everything". */
   if (member.fullSoftware === false && (FULL_SOFTWARE_ROLES.includes(member.role) || FULL_SOFTWARE_ACTIONS.has(action))) return false;
   /* A director: the owner's everything, but leads and quotations read only. */
