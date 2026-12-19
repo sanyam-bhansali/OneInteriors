@@ -16,9 +16,12 @@ generated from quote lines.
    going up (overall, and per stage) and which steps are ticked with their
    day. No photos on the tracker; they live in the site log.
 4. Every new project starts from **Hauspire's steps and default weights**
-   (below). The studio (owner or PM, `plan.edit`) can rename a step, add a
+   (below). The owner alone (17 Dec 2026, `ownerOn`) can rename a step, add a
    step, remove an unticked step, change a weight, and mark a step **not in
-   scope** (or back in scope).
+   scope** (or back in scope). A step is added by the working days it takes,
+   with a reason: what comes after it and the handover move by that many
+   days, the steps before it keep theirs, and its weight is worked out.
+   Removing one takes its days off again (`plan-dates.ts`).
 5. Weights: stored in basis points (10 000 = 100%). A not-in-scope step's
    weight is shared across the in-scope steps in proportion, so progress is
    `sum(done in-scope weights) / sum(in-scope weights)`, always reaching
@@ -60,7 +63,8 @@ a stage (stored in the existing `room` column, read as "group").
 | | | Site inspection at carcass stage by the designer | 1 |
 | | Execution stage 2B | Name plate ordered | 0.5 |
 | | | Temple acrylic and small items ordered | 0.5 |
-| | | Manual carpentry work complete | 6 |
+| | | Manual carpentry work started | 1 |
+| | | Manual carpentry work complete | 5 |
 | | | Painting putty started | 2 |
 | | | Shutters delivered | 4 |
 | | | Hardware stage 2 delivered | 1 |

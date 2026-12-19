@@ -43,7 +43,8 @@ export const CUSTOMER_DESIGN_SELECT = {
   /* The customer's own answers: verdict, their words, when. Never `byUserId`. */
   designReviews: { orderBy: { at: 'asc' }, select: { documentId: true, verdict: true, comment: true, at: true } },
   /* Which step moved, to when, and why (a key read as plain words). Never `note` or `byId`. */
-  stepDelays: { orderBy: { at: 'asc' }, select: { id: true, stepId: true, fromDate: true, toDate: true, reason: true, side: true } },
+  /* The design's only: an execution step's delay is the studio's own record. */
+  stepDelays: { where: { step: { stage: { kind: 'DESIGN' } } }, orderBy: { at: 'asc' }, select: { id: true, stepId: true, fromDate: true, toDate: true, reason: true, side: true } },
   /* Delays voided by an untick (owner, 12 Nov 2026): their ids only. */
   events: { where: { type: 'design.delay_voided' }, select: { refId: true } },
 } satisfies Prisma.HomeProjectSelect;

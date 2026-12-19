@@ -7,6 +7,7 @@ import type { PostContext } from '@/modules/project/site-log';
 import { BackIcon, CameraIcon, CheckIcon, CloudIcon, EyeIcon } from '../../icons';
 import { enqueue, newClientRef, type QueuedCrew } from '../../lib/queue';
 import { readyPhoto, wherePhoneIs } from '../../lib/photo';
+import { canUseSiteCamera, SiteCamera } from '../../lib/SiteCamera';
 import { useOnline, useOutbox } from '../../lib/useOutbox';
 import { CREW_ROLES, errorWords, siteWords, type SiteT } from '../../words';
 import { TRADE_MAX, TRADE_WORDS, TRADES, type TradeName } from '@/modules/project/site-log-rules';
@@ -77,6 +78,8 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
   const [sentRef, setSentRef] = useState<string | null>(null);
   const where = useRef<{ lat: number; lng: number } | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
+  /** The in-app camera is open (low-memory phones lost photos in the phone's camera app, 18 Dec 2026). */
+  const [inAppCamera, setInAppCamera] = useState(false);
   /** Which step the next picked photo is for (null = a general photo). */
   const target = useRef<string | null>(null);
   const urls = useRef<string[]>([]);
@@ -116,7 +119,23 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
 
   const pickPhoto = (stepId: string | null) => {
     target.current = stepId;
+    if (canUseSiteCamera()) setInAppCamera(true);
+    else cameraInput.current?.click();
+  };
+  /** A photo from the in-app camera: one at a time, then back to the form. */
+  const onInAppShot = (file: File) => {
+    setInAppCamera(false);
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    void addFiles(dt.files, false);
+  };
+  const phoneCamera = () => {
+    setInAppCamera(false);
     cameraInput.current?.click();
+  };
+  const closeCamera = () => {
+    setInAppCamera(false);
+    target.current = null;
   };
 
   const removeShot = (key: string) => {
@@ -340,6 +359,7 @@ export function PostUpdate({ context: c, lang }: { context: PostContext; lang: L
             </button>
           </div>
           {photoError ? <p className="st-bad-t" style={{ margin: 0, fontSize: 14 }}>{t('photo.bad')}</p> : null}
+          {inAppCamera ? <SiteCamera lang={lang} onShot={onInAppShot} onPhoneCamera={phoneCamera} onClose={closeCamera} /> : null}
           <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void addFiles(e.target.files, false).then(() => (e.target.value = ''))} />
 
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14, fontWeight: 500, color: 'var(--muted)' }}>

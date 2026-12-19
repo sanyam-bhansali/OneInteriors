@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { shrinkImage } from '@/lib/shrink-image';
 import { wherePhoneIs } from '../../lib/photo';
+import { canUseSiteCamera, SiteCamera } from '../../lib/SiteCamera';
 import { hearFixAction, markFixedAction, type Heard } from '../actions';
 import type { SnagWordKey } from '../words';
 
@@ -100,6 +101,9 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
   const [sent, setSent] = useState(snag.state === 'fixed' || snag.state === 'closed');
   const [error, setError] = useState<string | null>(null);
   const camera = useRef<HTMLInputElement>(null);
+  /** The in-app camera (low-memory phones lost photos in the phone's camera app, 18 Dec 2026). */
+  const [inAppCamera, setInAppCamera] = useState(false);
+  const openCamera = () => (canUseSiteCamera() ? setInAppCamera(true) : camera.current?.click());
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
 
@@ -200,6 +204,20 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
 
   return (
     <div style={{ display: 'flex', minHeight: '100dvh', flexDirection: 'column' }}>
+      {inAppCamera ? (
+        <SiteCamera
+          lang={lang}
+          onShot={(f) => {
+            setInAppCamera(false);
+            void onPhoto(f, false);
+          }}
+          onPhoneCamera={() => {
+            setInAppCamera(false);
+            camera.current?.click();
+          }}
+          onClose={() => setInAppCamera(false)}
+        />
+      ) : null}
       <input
         ref={camera}
         type="file"
@@ -295,7 +313,7 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
                   ) : null}
                 </div>
               ) : (
-                <button type="button" disabled={!snag.canFix || sent} onClick={() => camera.current?.click()} className="st-take">
+                <button type="button" disabled={!snag.canFix || sent} onClick={openCamera} className="st-take">
                   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="ai">
                     <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z" />
                     <circle className="a-flash" cx="12" cy="13" r="3.5" />
@@ -311,7 +329,7 @@ export function FixSnag({ snag, words: w, lang }: { snag: FixSnagView; words: W;
           </div>
 
           {photo && !sent ? (
-            <button type="button" onClick={() => camera.current?.click()} className="st-link" style={{ alignSelf: 'flex-start' }}>
+            <button type="button" onClick={openCamera} className="st-link" style={{ alignSelf: 'flex-start' }}>
               {w.retake}
             </button>
           ) : null}

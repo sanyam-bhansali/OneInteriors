@@ -102,6 +102,8 @@ export interface RuleChange {
   to: string;
   reason: DelayReason;
   decisionId: string | null;
+  /** The studio's own reason in words (delay-reasons.ts); null on an older move. */
+  reasonLabel?: string | null;
   at: Date;
 }
 
@@ -371,7 +373,9 @@ export const REASON_LABEL: Record<DelayReason, string> = {
  * The reason in the customer's plain words. Never the PM's own note: that
  * is internal (brief §5). A move tied to a decision says so.
  */
-export function reasonWords(c: { reason: DelayReason; decisionId: string | null }): string {
+export function reasonWords(c: { reason: DelayReason; decisionId: string | null; reasonLabel?: string | null }): string {
+  /* The studio's own words only for the customer's side (owner, 17 Dec 2026); its own delay stays a general line. */
+  if (c.decisionId === null && c.reasonLabel && c.reason === 'CUSTOMER_CHANGE') return c.reasonLabel;
   if (c.decisionId !== null) return 'waiting on your decision';
   switch (c.reason) {
     case 'SUPPLIER':
@@ -406,6 +410,7 @@ export function moveSentence(m: {
   to: string;
   reason: DelayReason;
   decisionId: string | null;
+  reasonLabel?: string | null;
   handoverTo?: string | null;
 }): string {
   const what =

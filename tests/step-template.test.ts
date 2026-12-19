@@ -12,7 +12,8 @@ describe('STEP_TEMPLATE', () => {
   });
 
   it('has the table’s steps per stage, in stage order', () => {
-    expect(PLAN_KINDS.map((k) => templateFor(k).length)).toEqual([1, 8, 23, 6, 7]);
+    // The team's list (18 Dec 2026): 48 execution steps, Stage 3 split over finishing and handover.
+    expect(PLAN_KINDS.map((k) => templateFor(k).length)).toEqual([1, 10, 26, 5, 7]);
     const kinds = STEP_TEMPLATE.map((s) => PLAN_KINDS.indexOf(s.kind));
     expect(kinds).toEqual([...kinds].sort((a, b) => a - b));
   });
@@ -26,12 +27,11 @@ describe('STEP_TEMPLATE', () => {
     const groups = [...new Set(STEP_TEMPLATE.map((s) => `${s.kind}/${s.group}`))];
     expect(groups).toEqual([
       'DESIGN/Design',
-      'CIVIL/Execution stage 1',
-      'CARPENTRY/Execution stage 2A',
-      'CARPENTRY/Execution stage 2B',
-      'FINISH/Finishing',
-      'HANDOVER/Handover preparation',
-      'HANDOVER/Handover',
+      'CIVIL/Stage 1',
+      'CARPENTRY/Stage 2A',
+      'CARPENTRY/Stage 2B',
+      'FINISH/Stage 3',
+      'HANDOVER/Stage 3',
     ]);
   });
 
@@ -40,9 +40,9 @@ describe('STEP_TEMPLATE', () => {
     expect(new Set(labels).size).toBe(labels.length);
     expect(labels.every((l) => l.length >= 2 && l.length <= 120)).toBe(true);
     expect(labels).toContain('POP framing');
-    expect(labels).toContain('Carcass complete with hardware');
-    expect(STEP_TEMPLATE.find((s) => s.label === 'Carcass complete with hardware')!.weightBp).toBe(1000);
-    expect(STEP_TEMPLATE.find((s) => s.label === 'Name plate ordered')!.weightBp).toBe(50);
+    expect(labels).toContain('Carcass completed with hardware');
+    expect(STEP_TEMPLATE.find((s) => s.label === 'Carcass completed with hardware')!.weightBp).toBe(1000);
+    expect(STEP_TEMPLATE.find((s) => s.label === 'Profile door order')!.weightBp).toBe(50);
   });
 
   it('runs the sheet’s days in order, from the start to the handover', () => {

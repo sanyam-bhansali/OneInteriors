@@ -24,12 +24,17 @@ export interface ExecGateRule {
 }
 
 /**
- * Hauspire's defaults (decided here, editable): the procurement payment opens
- * "Material at site" (buying the ply and moulding needs the money); the
- * dispatch payment opens "Shutters delivered" (the made furniture leaves for
- * site).
+ * Hauspire's defaults (editable). The team's step list (owner, 18 Dec 2026)
+ * has a step for each payment: "Dispatch stage payment closure" waits for the
+ * material dispatch payment and "Final payment closure" for the project
+ * handover payment. The procurement payment still opens the material delivery
+ * (buying the ply and moulding needs the money). Projects planned on the
+ * older list keep their locks by the older names.
  */
 export const DEFAULT_EXEC_GATES: readonly ExecGateRule[] = [
+  { step: 'Material delivery and floor masking', payment: 'material procurement' },
+  { step: 'Dispatch stage payment closure', payment: 'material dispatch' },
+  { step: 'Final payment closure', payment: 'project handover' },
   { step: 'Material at site', payment: 'material procurement' },
   { step: 'Shutters delivered', payment: 'material dispatch' },
 ];

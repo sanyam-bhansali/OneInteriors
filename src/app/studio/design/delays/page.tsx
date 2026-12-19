@@ -38,7 +38,7 @@ export default async function DelaysPage() {
         <div>
           <h1>Delays</h1>
           <p className="muted" style={{ margin: '6px 0 0' }}>
-            Our late design steps of the last four months, and why: {studio} day{studio === 1 ? '' : 's'}. The client&apos;s delays ({client} day{client === 1 ? '' : 's'}) are listed apart and not counted as ours.
+            Our late steps of the last four months, design and execution, and why: {studio} day{studio === 1 ? '' : 's'}. The client&apos;s delays ({client} day{client === 1 ? '' : 's'}) are listed apart and not counted as ours.
             {view.canCheck ? ` ${view.unchecked} not checked yet.` : ''}
           </p>
         </div>
@@ -73,7 +73,7 @@ export default async function DelaysPage() {
       ) : null}
       {ours.length === 0 ? (
         <div className="empty">
-          <p className="m-0">{view.lateNow.length ? 'None of our delays filed in the last four months.' : 'No late design steps on us. Every step is on its day.'}</p>
+          <p className="m-0">{view.lateNow.length ? 'None of our delays filed in the last four months.' : 'No late steps on us in the last four months.'}</p>
         </div>
       ) : (
         <DelayTable rows={ours} canCheck={view.canCheck} label="Our delays" />
@@ -82,7 +82,7 @@ export default async function DelaysPage() {
         <section aria-label="The client's delays" className="flex flex-col gap-2">
           <div>
             <h2 className="m-0 text-[15px]">The client&apos;s delays · {theirs.length}</h2>
-            <p className="muted m-0 text-[13px]">Waiting on the client: not counted as our delay. The client sees the days in their app. Check each one is really the client&apos;s.</p>
+            <p className="muted m-0 text-[13px]">Waiting on the client: not counted as our delay. Check each one is really the client&apos;s.</p>
           </div>
           <DelayTable rows={theirs} canCheck={view.canCheck} label="The client's delays" />
         </section>
@@ -109,7 +109,7 @@ function DelayTable({ rows, canCheck, label }: { rows: DelayRow[]; canCheck: boo
               {rows.map((r) => (
                 <tr key={r.id} className="border-t border-[var(--s-rule-soft)] align-top">
                   <td className="px-3 py-2">
-                    <Link href={`/studio/projects/${r.projectId}?tab=design#step-${r.stepId}`} className="font-medium">
+                    <Link href={`/studio/projects/${r.projectId}?tab=${r.design ? 'design' : 'plan'}#step-${r.stepId}`} className="font-medium">
                       {r.step}
                     </Link>
                     <div className="muted sm">{r.home}</div>

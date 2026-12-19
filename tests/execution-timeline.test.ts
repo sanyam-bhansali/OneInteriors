@@ -54,10 +54,11 @@ describe('execution days by flat size and category', () => {
   });
 
   it("each step on its tracker day: the 60-day tracker's carcass on carpentry's 8th day, handover on the last", () => {
-    expect(executionStepOffset('CARPENTRY', 'Carcass complete with hardware', 60)).toBe(7);
-    expect(executionStepOffset('FINISH', 'Painting complete', 60)).toBe(7);
-    expect(executionStepOffset('HANDOVER', 'Provisional handover', 60)).toBe(13);
-    expect(executionStepOffset('HANDOVER', 'Provisional handover', 75)).toBe(15);
+    expect(executionStepOffset('CARPENTRY', 'Carcass completed with hardware', 60)).toBe(7);
+    expect(executionStepOffset('FINISH', 'Final painting completed', 60)).toBe(7);
+    expect(executionStepOffset('HANDOVER', 'Provisional handover', 60)).toBe(12);
+    expect(executionStepOffset('HANDOVER', 'Final handover with warranty certificate', 60)).toBe(13);
+    expect(executionStepOffset('HANDOVER', 'Final handover with warranty certificate', 75)).toBe(15);
     expect(executionStepOffset('CIVIL', 'A step the studio added', 60)).toBeNull();
     // Every execution step in the template has its tracker day.
     for (const t of STEP_TEMPLATE.filter((s) => s.kind !== 'DESIGN')) expect(executionStepOffset(t.kind as 'CIVIL', t.label, 60)).not.toBeNull();
@@ -83,7 +84,7 @@ describe('stage dates: design, then execution', () => {
     // Steps: no step on a Monday or the holiday.
     const days = trackerStepDays('CIVIL', templateFor('CIVIL').map((t) => t.label), e[0]!, 60, cal);
     expect(days.every((d) => isoWeekday(d) !== 1 && d !== '2027-01-26')).toBe(true);
-    expect(days[1]).toBe('2027-01-19'); // POP framing: 2 working days after Sat 16 (Sun 17, Tue 19)
+    expect(days[2]).toBe('2027-01-19'); // POP framing: 2 working days after Sat 16 (Sun 17, Tue 19)
   });
 
   it('with Monday off, every stage starts and ends on a working day', () => {
@@ -168,7 +169,7 @@ describe('the handover is given only once design is complete', () => {
   it('no handover date and nothing to move on execution until the project exits design (owner, 21 Nov 2026)', () => {
     const tab = readFileSync('src/app/studio/projects/[id]/PlanTab.tsx', 'utf8');
     expect(tab).toMatch(/const undated = !plan\.executionPlanned && s\.kind !== 'DESIGN';/);
-    expect(tab).toMatch(/plan\.canEdit && s\.state !== 'done' && !undated/);
+    expect(tab).toMatch(/plan\.canPlan && s\.state !== 'done' && !undated/);
     expect(tab).toMatch(/plan\.executionPlanned \|\| s\.kind === 'DESIGN'/);
     const edit = readFileSync('src/modules/project/plan-edit.ts', 'utf8');
     expect(edit).toMatch(/if \(p && p\.executionPlannedAt === null\) return \{ ok: false, error: EXECUTION_UNDATED \};/);

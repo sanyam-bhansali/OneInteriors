@@ -244,7 +244,7 @@ export const CUSTOMER_PROJECT_SELECT = {
   /* Phase 3: moved dates — old, new, reason. Never the PM's `note` or `byId`. */
   dateChanges: {
     orderBy: [{ at: 'asc' }, { id: 'asc' }],
-    select: { stageId: true, field: true, fromDate: true, toDate: true, reason: true, decisionId: true, at: true },
+    select: { stageId: true, field: true, fromDate: true, toDate: true, reason: true, reasonLabel: true, decisionId: true, at: true },
   },
   plan: true,
   /* The project lifecycle: the phase and the warranty's end. Never who signed off (handoverSignedById) or the closure's lines and notes. */

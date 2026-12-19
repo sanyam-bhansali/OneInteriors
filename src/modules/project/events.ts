@@ -54,10 +54,13 @@ export const PROJECT_EVENT_TYPES = [
   'stage.renamed',
   // The step tracker (docs/studio-workspace/STEP-TRACKER.md): the studio editing its steps
   'step.added',
+  // A running project moved onto the execution team's step list (owner, 18 Dec 2026; scripts/switch-team-steps.ts)
+  'steps.relisted',
   'step.removed',
   'step.renamed',
   'step.reweighted',
   'step.scoped',
+  'step.moved',
   // Customer milestones (docs/studio-os/CUSTOMER-MILESTONES.md): a step starred or unstarred
   'step.starred',
   // Phase 4 — snags (one per HomeSnagEvent kind)

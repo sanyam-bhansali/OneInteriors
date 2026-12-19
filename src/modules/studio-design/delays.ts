@@ -27,6 +27,8 @@ export interface DelayRow {
   stepId: string;
   home: string;
   step: string;
+  /** A design step, else an execution step (Plan tab). */
+  design: boolean;
   from: string;
   to: string;
   days: number;
@@ -88,10 +90,11 @@ export async function delaysList(now = new Date()): Promise<DelaysView | null> {
       toDate: true,
       side: true,
       reason: true,
+      label: true,
       note: true,
       byId: true,
       at: true,
-      step: { select: { label: true } },
+      step: { select: { label: true, stage: { select: { kind: true } } } },
       project: { select: { introduction: { select: { brief: { select: { society: true, locality: true, propertyType: true } } } } } },
     },
   });
@@ -115,11 +118,12 @@ export async function delaysList(now = new Date()): Promise<DelaysView | null> {
       stepId: r.stepId,
       home: homeLabel(r.project.introduction.brief),
       step: r.step.label,
+      design: r.step.stage.kind === 'DESIGN',
       from,
       to,
       days: Math.max(0, daysBetween(from, to)),
       side: r.side,
-      reason: reasonLabel(r.reason),
+      reason: r.label ?? reasonLabel(r.reason),
       counted: countsAsDelay(r.reason),
       note: r.note,
       by: name(r.byId),

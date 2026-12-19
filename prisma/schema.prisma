@@ -684,6 +684,12 @@ model Studio {
   /// DESIGN stage, so a later change never rewrites a running one.
   designTemplate Json?
 
+  /// The reasons a project is delayed, picked from a list so reports can count
+  /// them (owner, 17 Dec 2026): [{ id, label, side }]. Set in Settings, Delay
+  /// reasons (owner). Read only through modules/project/delay-reasons.ts; null
+  /// reads as the default list.
+  delayReasons Json?
+
   /// Studio OS Phase 3 (docs/studio-os/PHASE-3-EXECUTION.md): the studio's
   /// trades, its own routing rules (product name -> trade), rate templates,
   /// the due days, the labour-margin target, the advance limit, the
@@ -3027,6 +3033,9 @@ model HomeProjectDateChange {
   fromDate   DateTime
   toDate     DateTime
   reason     DelayReason
+  /// The studio's own reason as picked (Studio.delayReasons), kept in words so
+  /// a later change to the list never rewrites history. The customer reads it.
+  reasonLabel String?
   /// When the delay is a late decision: which one (customer delay).
   decisionId String?
   decision   HomeDecision?     @relation(fields: [decisionId], references: [id], onDelete: SetNull)
@@ -6002,6 +6011,8 @@ model HomeStepDelay {
   toDate    DateTime          @db.Date
   side      DelaySide
   reason    String
+  /// An execution step's reason in the studio's own words (Studio.delayReasons); null on a design step.
+  label     String?
   /// Internal: NEVER crosses.
   note      String?           @db.Text
   byId      String

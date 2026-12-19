@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * Prisma and session, through the real access layer (studio/access.ts):
  * a reason is required to move a date, date changes are only ever created,
  * one move writes its rows with one `at` and its note only once, a late
- * decision becomes customer delay, and the brief's table holds — owner and
- * assigned PM move dates, a supervisor ticks but never moves a date, an
+ * decision becomes customer delay, and the owner alone changes dates and
+ * steps (17 Dec 2026): the PM stars and unticks, a supervisor ticks, an
  * unassigned PM cannot even see the project. The step tracker: steps move
- * with their stage, only the owner or PM edits or unticks them, a ticked
+ * with their stage, only the owner edits them, a ticked
  * step is never removed, and a stage settles on its in-scope steps.
  *
  * Studio s1: owner, PM and supervisor (both assigned to p1, not p2).
@@ -41,6 +41,8 @@ const db = vi.hoisted(() => {
     stages: [] as { id: string; kind: string; name: string; plannedStart: Date; plannedEnd: Date; actualEnd: Date | null; items: Item[] }[],
     photos: 0,
     doneStages: [] as string[],
+    executionPlannedAt: D('2026-09-01') as Date | null,
+    delays: [] as Record<string, unknown>[],
   };
   const item = (id: string, label: string, doneAt: Date | null, more: Partial<Item> = {}): Item => ({
     id,
@@ -65,6 +67,8 @@ const db = vi.hoisted(() => {
     ];
     state.photos = 0;
     state.doneStages = [];
+    state.executionPlannedAt = D('2026-09-01');
+    state.delays = [];
   };
   reset();
   const calls: { op: string; args: unknown }[] = [];
@@ -84,7 +88,7 @@ const db = vi.hoisted(() => {
     },
     homeProject: {
       findUnique: rec('homeProject.findUnique', (a: { where: { id: string } }) =>
-        ['p1', 'p2'].includes(a.where.id) ? { introduction: { studioId: 's1' }, doneStages: state.doneStages } : null,
+        ['p1', 'p2'].includes(a.where.id) ? { introduction: { studioId: 's1' }, doneStages: state.doneStages, executionPlannedAt: state.executionPlannedAt, stages: state.stages.map((s) => ({ ...s, items: [...s.items].sort((x, y) => x.sortOrder - y.sortOrder) })) } : null,
       ),
       update: rec('homeProject.update', (a: { data: { doneStages: string[] } }) => {
         state.doneStages = a.data.doneStages;
@@ -96,7 +100,7 @@ const db = vi.hoisted(() => {
       findFirst: rec('homeProjectStage.findFirst', (a: { where: { id: string } }) => state.stages.find((s) => s.id === a.where.id) ?? null),
       update: rec('homeProjectStage.update', (a: { where: { id: string }; data: { actualEnd?: Date | null } }) => {
         const s = state.stages.find((x) => x.id === a.where.id)!;
-        if ('actualEnd' in a.data) s.actualEnd = a.data.actualEnd ?? null;
+        Object.assign(s, a.data);
         return {};
       }),
     },
@@ -109,6 +113,7 @@ const db = vi.hoisted(() => {
           .flatMap((s) => s.items.map((i) => ({ ...i, stageId: s.id })))
           .filter((i) => !a.where.stageId || i.plannedOn !== null),
       ),
+      findFirst: rec('homeChecklistItem.findFirst', (a: { where: { id: string } }) => state.stages.flatMap((s) => s.items).find((i) => i.id === a.where.id) ?? null),
       update: rec('homeChecklistItem.update', (a: { where: { id: string }; data: Partial<Item> }) => {
         for (const s of state.stages) for (const i of s.items) if (i.id === a.where.id) Object.assign(i, a.data);
         return {};
@@ -122,6 +127,15 @@ const db = vi.hoisted(() => {
       delete: rec('homeChecklistItem.delete', (a: { where: { id: string } }) => {
         for (const s of state.stages) s.items = s.items.filter((i) => i.id !== a.where.id);
         return {};
+      }),
+    },
+    homeStepDelay: {
+      findMany: rec('homeStepDelay.findMany', (a: { where: { stepId: string } }) => state.delays.filter((d) => d.stepId === a.where.stepId)),
+      findFirst: rec('homeStepDelay.findFirst', (a: { where: { stepId: string } }) => state.delays.find((d) => d.stepId === a.where.stepId) ?? null),
+      create: rec('homeStepDelay.create', (a: { data: Record<string, unknown> }) => {
+        const made = { id: `sd${++n}`, ...a.data };
+        state.delays.push(made);
+        return made;
       }),
     },
     homeSiteLog: { findMany: rec('homeSiteLog.findMany', () => (state.photos ? [{ stageId: 'carp', _count: { photos: state.photos } }] : [])) },
@@ -139,7 +153,7 @@ vi.mock('@/modules/auth/session', () => ({
   hasRole: (user: { role: string } | null) => !!user,
 }));
 
-import { addStep, markStageDone, moveDate, removeStep, renameStage, renameStep, reweightStep, scopeStep, untickStep } from '@/modules/project/plan-edit';
+import { addStep, explainLateStep, markStageDone, moveDate, moveHandover, moveStepDay, OWNER_ONLY, removeStep, renameStage, renameStep, reweightStep, scopeStep, untickStep } from '@/modules/project/plan-edit';
 import { settleStageAfterTicks } from '@/modules/project/stage-settle';
 
 const as = (userId: string) => {
@@ -161,7 +175,7 @@ describe('moving a date', () => {
   const move = { projectId: 'p1', stageId: 'carp', field: 'PLANNED_END' as const, to: '2026-11-05', reason: 'SUPPLIER', shiftLater: true, note: 'Laminate held at the depot' };
 
   it('needs a reason, and writes nothing without one', async () => {
-    as('u-pm');
+    as('u-owner');
     for (const reason of [undefined, '', 'LATE']) {
       const r = await moveDate({ ...move, reason }, NOW);
       expect(r).toEqual({ ok: false, error: expect.stringMatching(/Pick why the date is moving/) });
@@ -170,7 +184,7 @@ describe('moving a date', () => {
   });
 
   it('one transaction: new stage dates, append-only change rows with one `at`, the note once, one event', async () => {
-    as('u-pm');
+    as('u-owner');
     const r = await moveDate(move, NOW);
     expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/Carpentry moved, with 2 later stages/) });
     const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
@@ -183,7 +197,7 @@ describe('moving a date', () => {
     ]);
     expect(new Set(rows.map((d) => (d.at as Date).getTime()))).toEqual(new Set([NOW.getTime()]));
     expect(rows.map((d) => d.note)).toEqual(['Laminate held at the depot', null, null, null, null]);
-    expect(rows.every((d) => d.reason === 'SUPPLIER' && d.decisionId === null && d.byId === 'u-pm')).toBe(true);
+    expect(rows.every((d) => d.reason === 'SUPPLIER' && d.decisionId === null && d.byId === 'u-owner')).toBe(true);
     expect(ops('homeProjectStage.update')).toHaveLength(3);
     const events = ops('homeProjectEvent.create').map((c) => (c.args as { data: { type: string; refId: string; payload: Record<string, unknown> } }).data);
     expect(events).toHaveLength(1);
@@ -208,12 +222,12 @@ describe('moving a date', () => {
     expect(writes()).toEqual([]);
   });
 
-  it('owner and assigned PM may; a supervisor or accounts may not (their role); an unassigned PM cannot see it', async () => {
+  it('the owner alone may (17 Dec 2026): never the assigned PM, a supervisor or accounts', async () => {
     as('u-owner');
     expect((await moveDate(move, NOW)).ok).toBe(true);
-    as('u-pm');
-    expect((await moveDate(move, NOW)).ok).toBe(true);
     db.calls.length = 0;
+    as('u-pm');
+    expect(await moveDate(move, NOW)).toEqual({ ok: false, error: OWNER_ONLY });
     as('u-sup');
     expect(await moveDate(move, NOW)).toEqual(NOT_YOUR_ROLE);
     as('u-acc'); // accounts sees the project for its payments, nothing else
@@ -222,12 +236,12 @@ describe('moving a date', () => {
   });
 
   it('caps the internal note', async () => {
-    as('u-pm');
+    as('u-owner');
     expect((await moveDate({ ...move, note: 'x'.repeat(501) }, NOW)).ok).toBe(false);
   });
 
   it('moves the stage’s steps by the days its end moved, inside its new window', async () => {
-    as('u-pm');
+    as('u-owner');
     await moveDate({ ...move, shiftLater: false }, NOW);
     const days = db.state.stages[0]!.items.map((i) => i.plannedOn!.toISOString().slice(0, 10));
     expect(days).toEqual(['2026-10-25', '2026-11-05']);
@@ -293,18 +307,22 @@ describe('unticking a step', () => {
 });
 
 describe('editing steps', () => {
-  it('owner or PM; never a supervisor', async () => {
+  it('the owner alone; never the PM or a supervisor', async () => {
+    as('u-pm');
+    expect(await renameStep('p1', 'i2', 'Shutters fixed')).toEqual({ ok: false, error: OWNER_ONLY });
+    expect(await moveStepDay('p1', 'i2', '2026-10-30', {}, NOW)).toEqual({ ok: false, error: OWNER_ONLY });
+    expect(await moveHandover('p1', { to: '2026-12-05', reason: 'labour-short' }, NOW)).toEqual({ ok: false, error: OWNER_ONLY });
     as('u-sup');
     expect(await renameStep('p1', 'i2', 'Shutters fixed')).toEqual(NOT_YOUR_ROLE);
     expect(await reweightStep('p1', 'i2', 500)).toEqual(NOT_YOUR_ROLE);
     expect(await scopeStep('p1', 'i2', false, NOW)).toEqual(NOT_YOUR_ROLE);
-    expect(await addStep('p1', { stageId: 'carp', group: 'Execution stage 2A', label: 'Loft', weightBp: 100 }, NOW)).toEqual(NOT_YOUR_ROLE);
+    expect(await addStep('p1', { stageId: 'carp', group: 'Execution stage 2A', label: 'Loft', days: 0, afterStepId: null }, NOW)).toEqual(NOT_YOUR_ROLE);
     expect(await removeStep('p1', 'i2', NOW)).toEqual(NOT_YOUR_ROLE);
     expect(writes()).toEqual([]);
   });
 
   it('renames and re-weights, each with its event', async () => {
-    as('u-pm');
+    as('u-owner');
     expect(await renameStep('p1', 'i2', '  Shutters   fixed ')).toEqual({ ok: true, message: expect.stringMatching(/Renamed to “Shutters fixed”/) });
     expect(db.state.stages[0]!.items[1]!.label).toBe('Shutters fixed');
     expect((await renameStep('p1', 'i2', 'x')).ok).toBe(false);
@@ -321,7 +339,7 @@ describe('editing steps', () => {
     expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/not in scope.*stage now shows done/) });
     expect(db.state.stages[0]!.items[1]!.inScope).toBe(false);
     expect(db.state.stages[0]!.actualEnd).toEqual(NOW);
-    expect(types()).toEqual(['step.scoped', 'stage.done']);
+    expect(types()).toEqual(['step.scoped', 'date.moved', 'stage.done']);
   });
 
   it('never takes a ticked step out of scope, and never the last step in scope', async () => {
@@ -332,18 +350,98 @@ describe('editing steps', () => {
     expect(await scopeStep('p1', 'i2', false, NOW)).toEqual({ ok: false, error: expect.stringMatching(/at least one step/) });
   });
 
-  it('adds a step inside its group, after the group’s last step', async () => {
-    as('u-pm');
-    const r = await addStep('p1', { stageId: 'carp', group: 'Execution stage 2A', label: 'Loft shutters fixed', weightBp: 150 }, NOW);
-    expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/Added “Loft shutters fixed”/) });
+  const loft = { stageId: 'carp', group: 'Execution stage 2A', label: 'Loft shutters fixed', days: 3, afterStepId: 'i1', reason: 'complex-carpentry' };
+  const dayOf = (id: string) => db.state.stages.flatMap((s) => s.items).find((i) => i.id === id)!.plannedOn!.toISOString().slice(0, 10);
+
+  it('adds a step where it was put, by its days: only what comes after it moves', async () => {
+    as('u-owner');
+    const r = await addStep('p1', loft, NOW);
+    expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/Added “Loft shutters fixed”.*3 working days.*Handover moves from 25 Nov.* to 28 Nov/) });
     const made = db.state.stages[0]!.items.find((i) => i.label === 'Loft shutters fixed')!;
-    expect(made).toMatchObject({ room: 'Execution stage 2A', weightBp: 150, inScope: true, sortOrder: 2 });
-    expect(made.plannedOn).toEqual(db.state.stages[0]!.items[1]!.plannedOn);
-    expect(types()).toContain('step.added');
+    expect(made).toMatchObject({ room: 'Execution stage 2A', inScope: true, sortOrder: 1 });
+    expect(made.weightBp).toBeGreaterThan(0);
+    expect(made.plannedOn!.toISOString().slice(0, 10)).toBe('2026-10-23'); // i1 on the 20th, then 3 days
+    expect([dayOf('i1'), dayOf('i2')]).toEqual(['2026-10-20', '2026-11-03']);
+    expect(db.state.stages[0]!.items.find((i) => i.id === 'i2')!.sortOrder).toBe(2);
+    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+    // The handover leads, and the reason picked makes it the client's delay, in the studio's words.
+    expect(rows[0]).toMatchObject({ stageId: 'hand', field: 'HANDOVER', reason: 'CUSTOMER_CHANGE', reasonLabel: 'Complex onsite carpentry' });
+    expect(types()).toEqual(['step.added', 'date.moved']);
+  });
+
+  it('a step with days needs a reason; with none it sits alongside and moves nothing', async () => {
+    as('u-owner');
+    expect(await addStep('p1', { ...loft, reason: '' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/Pick why/) });
+    expect(writes()).toEqual([]);
+    expect(await addStep('p1', { ...loft, days: 0, reason: '' }, NOW)).toMatchObject({ ok: true });
+    expect(ops('homeProjectDateChange.create')).toEqual([]);
+    expect(dayOf('i2')).toBe('2026-10-31');
+  });
+
+  it('a new handover date spreads the open steps and leaves the ticked ones', async () => {
+    as('u-owner');
+    expect(await moveHandover('p1', { to: '2026-12-25', reason: 'nope' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/Pick why/) });
+    expect(await moveHandover('p1', { to: '2026-12-25', reason: 'labour-short', note: 'Two men short' }, NOW)).toMatchObject({ ok: true });
+    expect(db.state.stages[2]!.items).toEqual([]);
+    expect(dayOf('i1')).toBe('2026-10-20');
+    expect(dayOf('i2') > '2026-10-31').toBe(true);
+    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'STUDIO', reasonLabel: 'Labour not available', note: 'Two men short' });
+    db.state.executionPlannedAt = null;
+    expect(await moveHandover('p1', { to: '2026-12-26', reason: 'labour-short' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/exits design/) });
+  });
+
+  it('moving a step earlier pulls what comes after it, with no reason needed (owner, 18 Dec 2026)', async () => {
+    as('u-owner');
+    const handWas = db.state.stages[2]!.plannedEnd.toISOString().slice(0, 10);
+    expect(await moveStepDay('p1', 'i2', '2026-10-28', { note: 'Shutters came early' }, NOW)).toMatchObject({ ok: true, message: expect.stringMatching(/earlier/) });
+    expect(dayOf('i2')).toBe('2026-10-28');
+    expect(db.state.stages[2]!.plannedEnd.toISOString().slice(0, 10) < handWas).toBe(true);
+    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'OTHER', reasonLabel: 'Work ahead of plan', note: 'Shutters came early' });
+    expect(types()).toEqual(expect.arrayContaining(['step.moved', 'date.moved']));
+    expect(await moveStepDay('p1', 'i1', '2026-10-28', {}, NOW)).toEqual({ ok: false, error: expect.stringMatching(/ticked/) });
+  });
+
+  it('moving a step later pushes what comes after it, with a reason and a note (owner, 18 Dec 2026)', async () => {
+    as('u-owner');
+    const handWas = db.state.stages[2]!.plannedEnd.toISOString().slice(0, 10);
+    expect(await moveStepDay('p1', 'i2', '2026-11-04', {}, NOW)).toEqual({ ok: false, error: expect.stringMatching(/Pick why/) });
+    expect(await moveStepDay('p1', 'i2', '2026-11-04', { reason: 'labour-short', note: 'Carpenter on leave' }, NOW)).toMatchObject({ ok: true, message: expect.stringMatching(/later/) });
+    expect(dayOf('i2')).toBe('2026-11-04');
+    expect(db.state.stages[2]!.plannedEnd.toISOString().slice(0, 10) > handWas).toBe(true);
+    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'STUDIO', reasonLabel: 'Labour not available', note: 'Carpenter on leave' });
+    expect(types()).toEqual(expect.arrayContaining(['step.moved', 'date.moved']));
+  });
+
+  it('a removed step takes its days off the plan', async () => {
+    as('u-owner');
+    await removeStep('p1', 'i2', NOW);
+    // From the 20th to the 31st: 11 days come off every later date.
+    expect(db.state.stages[2]!.plannedEnd.toISOString().slice(0, 10)).toBe('2026-11-14');
+    expect((ops('homeProjectDateChange.create')[0]!.args as { data: Record<string, unknown> }).data).toMatchObject({ field: 'HANDOVER', reason: 'OTHER', reasonLabel: 'Work taken out of the plan' });
+  });
+
+  it('why a step was late: anyone who ticks says it, once, and no date moves', async () => {
+    const i = db.state.stages[0]!.items[1]!;
+    i.doneAt = new Date('2026-11-04T06:00:00Z');
+    as('u-sup');
+    expect(await explainLateStep('p1', 'i2', { reason: '' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/Pick why/) });
+    expect(await explainLateStep('p1', 'i2', { reason: 'no-power' }, NOW)).toEqual({ ok: true, message: "4 working days late: No electricity on site, the client's side." });
+    expect(db.state.delays).toMatchObject([{ stepId: 'i2', side: 'CLIENT', reason: 'no-power', label: 'No electricity on site' }]);
+    expect(await explainLateStep('p1', 'i2', { reason: 'rework' }, NOW)).toMatchObject({ ok: true, message: expect.stringMatching(/already/) });
+    expect(db.state.delays).toHaveLength(1);
+    expect(await explainLateStep('p1', 'i1', { reason: 'rework' }, NOW)).toMatchObject({ ok: true, message: expect.stringMatching(/on time/) });
+    expect(ops('homeProjectStage.update')).toEqual([]);
+    // Unticking voids it, so the Delays list leaves it out.
+    as('u-owner');
+    await untickStep('p1', 'i2', NOW);
+    expect(types()).toContain('design.delay_voided');
   });
 
   it('removes an open step, never a ticked one', async () => {
-    as('u-pm');
+    as('u-owner');
     expect(await removeStep('p1', 'i1', NOW)).toEqual({ ok: false, error: expect.stringMatching(/ticked, so it stays/) });
     expect(await removeStep('p1', 'i2', NOW)).toMatchObject({ ok: true });
     expect(db.state.stages[0]!.items.map((i) => i.id)).toEqual(['i1']);

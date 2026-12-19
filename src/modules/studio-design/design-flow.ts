@@ -84,6 +84,7 @@ import {
 import { bhkOf, checkDesignTemplate, isResponsible, PRE_EXECUTION_GROUP, readDesignTemplate } from './template';
 import { GATE_SELECT, gateStagesOf } from './store';
 import { projectCalendar, projectOnHold, settleDesignPhase, shiftAfterLateTick, tickApprovalStep, type TickShift } from './step-settle';
+import { announcePreExecution } from './pre-execution-alert';
 
 export type DesignResult = { ok: true; message: string; id?: string } | { ok: false; error: string };
 
@@ -337,6 +338,7 @@ export async function tickDesignStep(
       ? ` ${shift?.movedSteps.length ? 'The steps after it, the' : 'The'} design's end and handover moved ${late.delay.days} day${late.delay.days === 1 ? '' : 's'} later${late.delay.side === 'CLIENT' ? ": the client's delay, not counted as ours" : ''}.`
       : '';
     if (share && stored) tell(p.introduction.brief.userId, p.introduction.studio.tradeName, step.label);
+    void announcePreExecution(projectId, now);
     const onWords = doneOn !== today ? ` Done on ${doneOn.slice(8)}/${doneOn.slice(5, 7)}.` : '';
     return { ok: true, message: `Ticked: ${step.label}.${onWords}${movedWords}${outcome === 'mark-done' ? ' Every design step is done: design shows finished.' : ''}` };
   } catch (e) {
@@ -1093,6 +1095,7 @@ export async function answerDrawing(userId: string, documentId: string, verdict:
     if (approves) await tickApprovalStep(tx, doc.projectId, approves, userId, now);
     return r;
   });
+  void announcePreExecution(doc.projectId, now);
   // The studio hears the answer (DESIGN-PROCESS-PLAN.md §3.3): the office, and the project's designer.
   void (async () => {
     const p = await prisma.homeProject.findUnique({ where: { id: doc.projectId }, select: { introduction: { select: { studioId: true } }, designer: { select: { userId: true } } } });

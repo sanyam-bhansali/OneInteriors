@@ -34,104 +34,130 @@ export interface TemplateStep {
 }
 
 /**
- * The default stars, by stage kind and step name. Kept in step with the
- * backfill in prisma/migrations/20261012170000_customer_milestones.
+ * The project closure step (owner, 13 Nov 2026): since the team's list (18 Dec 2026) it is "Final payment
+ * closure", after the provisional handover, and it cannot be ticked until the handover payment is in
+ * (studio-crews/exec-gates.ts). Its tick box shows the payments still due (closure-due.ts). It does not move
+ * the project's lifecycle (the provisional handover does).
  */
-export const TEMPLATE_MILESTONES: Readonly<Record<PlanKind, readonly string[]>> = {
-  DESIGN: ['Final design and drawings signed off'],
-  CIVIL: ['POP, civil, fabrication and electrical work started', 'POP sheets'],
-  CARPENTRY: ['Materials delivered from the factory', 'Carcass complete with hardware', 'Shutters delivered'],
-  FINISH: ['Painting started', 'Painting complete'],
-  HANDOVER: ['Snags listed', 'Provisional handover'],
-};
-
-/**
- * The project closure step (owner, 13 Nov 2026): the last carpentry step, after the shutters. It shows in the
- * execution timeline and in My work; ticking it shows the payments still due (closure-due.ts). It does not move the
- * project's lifecycle (the provisional handover still does).
- */
-export const PROJECT_CLOSURE_STEP = 'Project closure';
+export const PROJECT_CLOSURE_STEP = 'Final payment closure';
+/** The older name, on projects planned before the team's list (18 Dec 2026). */
+const OLD_CLOSURE_STEP = 'project closure';
 /** Is this step the project closure? By name, as every template step is matched (lifecycle-rules.ts does the same). */
-export const isProjectClosureStep = (label: string): boolean => label.trim().toLowerCase() === PROJECT_CLOSURE_STEP.toLowerCase();
+export const isProjectClosureStep = (label: string): boolean => {
+  const l = label.trim().toLowerCase();
+  return l === PROJECT_CLOSURE_STEP.toLowerCase() || l === OLD_CLOSURE_STEP;
+};
 
 /** The sheet's first day: where every offset counts from. */
 export const SHEET_START = '2026-07-17';
 /** The sheet's handover. */
 export const SHEET_HANDOVER = '2026-11-04';
 
-const step = (kind: PlanKind, group: string, label: string, pct: number, sheetDay: string): TemplateStep => ({
+type Days = readonly [number, number, number];
+interface Row extends TemplateStep {
+  /** The step's day from the start of execution in the 45-, 60- and 70-day trackers (see below). */
+  tracker: Days | null;
+}
+
+/** `star`: the client sees it ("Show to client" on the team's sheet). */
+const step = (kind: PlanKind, group: string, label: string, pct: number, sheetDay: string, tracker: Days | null, star = false): Row => ({
   kind,
   group,
   label,
   weightBp: Math.round(pct * 100),
   sheetDay,
-  milestone: TEMPLATE_MILESTONES[kind].includes(label),
+  milestone: star,
+  tracker,
 });
 
-const S1 = 'Execution stage 1';
-const S2A = 'Execution stage 2A';
-const S2B = 'Execution stage 2B';
-const FIN = 'Finishing';
-const PREP = 'Handover preparation';
-const HAND = 'Handover';
+const S1 = 'Stage 1';
+const S2A = 'Stage 2A';
+const S2B = 'Stage 2B';
+const S3 = 'Stage 3';
+const Y = true;
+
+/**
+ * The execution team's list (owner, 18 Dec 2026, their sheet "Stage 1 / 2A /
+ * 2B / 3" with "Show to client"): 48 steps. Stage 3 is split over our
+ * finishing and handover stages. The sheet gave no weights or days: each
+ * stage keeps the share it had (civil 23%, carpentry 47%, finishing 17%,
+ * handover 11%), each step takes the weight and days of the step it replaces,
+ * and a new step a small share beside its neighbours. In the sheet's order;
+ * stage order follows `PLAN_KINDS`.
+ */
+const ROWS: readonly Row[] = [
+  step('DESIGN', 'Design', 'Final design and drawings signed off', 2, SHEET_START, null, Y),
+
+  step('CIVIL', S1, 'Vendor alignment and validation', 1, '2026-07-17', [0, 0, 0]),
+  step('CIVIL', S1, 'POP material procurement', 1, '2026-07-19', [1, 1, 1]),
+  step('CIVIL', S1, 'POP framing', 4, '2026-07-22', [2, 2, 2], Y),
+  step('CIVIL', S1, 'POP wiring', 3, '2026-07-25', [4, 4, 4]),
+  step('CIVIL', S1, 'POP sheet completion', 4, '2026-07-27', [5, 6, 6], Y),
+  step('CIVIL', S1, 'PVC POP work', 2, '2026-07-28', [6, 7, 8]),
+  step('CIVIL', S1, 'POP lights installation', 2, '2026-07-29', [7, 7, 10]),
+  step('CIVIL', S1, 'Fabrication work', 2, '2026-08-01', [9, 9, 12]),
+  step('CIVIL', S1, 'Civil and plumbing work', 3, '2026-08-03', [10, 10, 13], Y),
+  step('CIVIL', S1, 'Quality inspection of POP and civil work', 1, '2026-08-05', [11, 11, 15], Y),
+
+  step('CARPENTRY', S2A, 'Manual work material procurement', 1, '2026-08-06', [11, 11, 15]),
+  step('CARPENTRY', S2A, 'Material delivery and floor masking', 2, '2026-08-09', [11, 11, 15], Y),
+  step('CARPENTRY', S2A, 'Site discussion and carpentry started', 1, '2026-08-10', [12, 12, 16]),
+  step('CARPENTRY', S2A, 'CNC material delivery', 1, '2026-08-20', [14, 15, 20], Y),
+  step('CARPENTRY', S2A, 'Manual carpentry completed', 5, '2026-09-01', [15, 16, 22]),
+  step('CARPENTRY', S2A, 'Manual work quality inspection', 1, '2026-09-02', [15, 16, 22], Y),
+  step('CARPENTRY', S2A, 'Carcass material delivery from factory', 3, '2026-09-04', [15, 17, 23], Y),
+  step('CARPENTRY', S2A, 'Hardware stage 1 material delivery (tandems, channels, folding mechanism)', 1, '2026-09-05', [15, 17, 23]),
+  step('CARPENTRY', S2A, 'Carcass completed with hardware', 10, '2026-09-15', [16, 18, 25]),
+  step('CARPENTRY', S2A, 'Shutter measurement in factory', 1, '2026-09-16', [16, 18, 25]),
+  step('CARPENTRY', S2A, 'Hardware stage 2 order (hinges, handles and knobs, push magnets, bed hydraulics, locks)', 1, '2026-09-20', [17, 19, 26]),
+  step('CARPENTRY', S2A, 'Site inspection at carcass stage by the designer or project manager', 1, '2026-09-20', [17, 19, 26], Y),
+  step('CARPENTRY', S2A, 'Name plate and temple acrylic order', 1, '2026-09-20', [17, 19, 26]),
+  step('CARPENTRY', S2A, 'Profile door order', 0.5, '2026-09-22', [17, 19, 26]),
+  step('CARPENTRY', S2B, 'Temple acrylic delivery', 0.5, '2026-09-24', [20, 23, 32]),
+  step('CARPENTRY', S2B, 'Painting putty started', 2, '2026-09-26', [21, 24, 35], Y),
+  // Locked until the material dispatch payment is in (owner, 18 Dec 2026; exec-gates.ts).
+  step('CARPENTRY', S2B, 'Dispatch stage payment closure', 1, '2026-09-28', [23, 27, 35], Y),
+  step('CARPENTRY', S2B, 'Shutters delivery from factory', 4, '2026-09-30', [24, 28, 35], Y),
+  step('CARPENTRY', S2B, 'Hardware stage 2 delivery (hinges, handles and knobs, push magnets, bed hydraulics, locks)', 1, '2026-09-30', [24, 28, 35]),
+  step('CARPENTRY', S2B, 'Safety door installation', 2, '2026-10-02', [25, 30, 36]),
+  step('CARPENTRY', S2B, 'Shutter installation', 3, '2026-10-04', [26, 32, 37], Y),
+  step('CARPENTRY', S2B, 'Handles and knobs installation', 1, '2026-10-05', [26, 32, 37]),
+  step('CARPENTRY', S2B, 'Wallpapers, headboards and mirrors order', 0.5, '2026-10-05', [26, 32, 37]),
+  step('CARPENTRY', S2B, 'Carpentry cleaning before painting', 1, '2026-10-07', [27, 34, 38]),
+  step('CARPENTRY', S2B, 'Quality team inspection', 1, '2026-10-09', [28, 35, 40], Y),
+  step('CARPENTRY', S2B, 'Design inspection and snag listing by the designer or project manager', 0.5, '2026-10-10', [28, 35, 40], Y),
+
+  step('FINISH', S3, 'Final painting started', 2, '2026-10-12', [28, 35, 40]),
+  step('FINISH', S3, 'Final painting completed', 8, '2026-10-22', [31, 42, 49], Y),
+  step('FINISH', S3, 'Cleaning started', 1, '2026-10-23', [32, 43, 50]),
+  step('FINISH', S3, 'Cleaning completed', 2, '2026-10-25', [34, 46, 55]),
+  step('FINISH', S3, 'Name plate, wallpapers and headboards installation', 4, '2026-10-26', [35, 47, 56], Y),
+
+  step('HANDOVER', S3, 'Quality inspection and snag listing', 1, '2026-10-26', [35, 47, 56]),
+  step('HANDOVER', S3, 'Snags closed', 2, '2026-10-28', [38, 51, 60]),
+  step('HANDOVER', S3, 'Final inspection with the client by the designer or project manager', 1, '2026-10-30', [40, 55, 63], Y),
+  step('HANDOVER', S3, 'Final snags closed', 1, '2026-11-01', [42, 58, 68]),
+  // The provisional handover (owner, 13 Oct 2026): its tick moves the project to the project closure (lifecycle-rules.ts).
+  step('HANDOVER', S3, 'Provisional handover', 2, '2026-11-02', [43, 59, 69], Y),
+  // Locked until the project handover payment is in (owner, 18 Dec 2026); the project closure (PROJECT_CLOSURE_STEP).
+  step('HANDOVER', S3, PROJECT_CLOSURE_STEP, 2, '2026-11-03', [44, 59, 69], Y),
+  step('HANDOVER', S3, 'Final handover with warranty certificate', 2, SHEET_HANDOVER, [45, 60, 70], Y),
+];
 
 /** In the sheet's order. Stage order follows `PLAN_KINDS`. */
-export const STEP_TEMPLATE: readonly TemplateStep[] = [
-  step('DESIGN', 'Design', 'Final design and drawings signed off', 2, SHEET_START),
+export const STEP_TEMPLATE: readonly TemplateStep[] = ROWS.map(({ tracker: _t, ...t }) => t);
 
-  step('CIVIL', S1, 'POP, civil, fabrication and electrical work started', 1, '2026-07-17'),
-  step('CIVIL', S1, 'POP framing', 4, '2026-07-22'),
-  step('CIVIL', S1, 'POP wiring', 3, '2026-07-25'),
-  step('CIVIL', S1, 'POP sheets', 4, '2026-07-27'),
-  step('CIVIL', S1, 'POP lights', 2, '2026-07-28'),
-  step('CIVIL', S1, 'PVC POP work', 2, '2026-07-29'),
-  step('CIVIL', S1, 'Fabrication work', 3, '2026-08-01'),
-  step('CIVIL', S1, 'Civil work', 4, '2026-08-04'),
-
-  step('CARPENTRY', S2A, 'Site inspection of POP and civil work by the designer', 1, '2026-08-06'),
-  // In Hauspire's client trackers (owner, 21 Nov 2026) the factory delivers on carpentry's first day, before the carpenters start.
-  step('CARPENTRY', S2A, 'Materials delivered from the factory', 3, '2026-08-06'),
-  step('CARPENTRY', S2A, 'Material at site: moulding, safety-door jali, ply', 2, '2026-08-09'),
-  step('CARPENTRY', S2A, 'Site discussion and carpentry started', 1, '2026-08-10'),
-  step('CARPENTRY', S2A, 'Hardware stage 1 ordered (tandems, channels, folding mechanisms)', 1, '2026-09-05'),
-  step('CARPENTRY', S2A, 'CNC work and PU material ordered', 1, '2026-09-05'),
-  step('CARPENTRY', S2A, 'Carcass complete with hardware', 10, '2026-09-15'),
-  step('CARPENTRY', S2A, 'Shutters measured and ordered', 1, '2026-09-16'),
-  step('CARPENTRY', S2A, 'Hardware stage 2 ordered (hinges, handles, push magnets, hydraulics)', 1, '2026-09-20'),
-  step('CARPENTRY', S2A, 'Handles, knobs and locks ordered', 1, '2026-09-20'),
-  step('CARPENTRY', S2A, 'Site inspection at carcass stage by the designer', 1, '2026-09-20'),
-  step('CARPENTRY', S2B, 'Name plate ordered', 0.5, '2026-09-20'),
-  step('CARPENTRY', S2B, 'Temple acrylic and small items ordered', 0.5, '2026-09-22'),
-  step('CARPENTRY', S2B, 'Manual carpentry work complete', 6, '2026-09-25'),
-  step('CARPENTRY', S2B, 'Painting putty started', 2, '2026-09-26'),
-  step('CARPENTRY', S2B, 'Shutters delivered', 4, '2026-09-30'),
-  step('CARPENTRY', S2B, 'Hardware stage 2 delivered', 1, '2026-09-30'),
-  step('CARPENTRY', S2B, 'Profile door, mirror, headboard and wallpaper ordered', 1, '2026-09-30'),
-  step('CARPENTRY', S2B, 'Handles and locks installed', 3, '2026-10-05'),
-  step('CARPENTRY', S2B, 'Site inspection at shutter stage by the designer', 1, '2026-10-05'),
-  step('CARPENTRY', S2B, 'Safety door installed', 2, '2026-10-06'),
-  step('CARPENTRY', S2B, 'Carpentry complete and site cleaned', 2, '2026-10-10'),
-  /* Project closure as an activity (owner, 13 Nov 2026: "after the shutters stage, this should happen"): late extras
-     raised and paid 100% in advance, and the handover payment closed ("I give you the keys today, you give me the
-     money"). 1% taken from the step before it, so carpentry still weighs 47%. */
-  step('CARPENTRY', S2B, PROJECT_CLOSURE_STEP, 1, '2026-10-10'),
-
-  step('FINISH', FIN, 'Profile door and mirror installed', 3, '2026-10-12'),
-  step('FINISH', FIN, 'Painting started', 2, '2026-10-12'),
-  step('FINISH', FIN, 'Painting complete', 8, '2026-10-22'),
-  step('FINISH', FIN, 'Cleaning started', 1, '2026-10-23'),
-  step('FINISH', FIN, 'Cleaning complete', 2, '2026-10-25'),
-  step('FINISH', FIN, 'Name plate installed', 1, '2026-10-26'),
-
-  step('HANDOVER', PREP, 'Headboard and wallpaper installed', 3, '2026-10-26'),
-  step('HANDOVER', PREP, 'Snags listed', 1, '2026-10-27'),
-  step('HANDOVER', PREP, 'Snag list closed', 2, '2026-10-28'),
-  step('HANDOVER', PREP, 'Site inspection by the designer', 1, '2026-10-28'),
-  step('HANDOVER', HAND, 'Final inspection with the client', 1, '2026-10-30'),
-  step('HANDOVER', HAND, 'Final snags closed', 1, '2026-11-01'),
-  // The provisional handover (owner, 13 Oct 2026): its tick moves the project to the project closure (lifecycle-rules.ts). Hauspire's "Handover", renamed; same weight.
-  step('HANDOVER', HAND, 'Provisional handover', 2, SHEET_HANDOVER),
-];
+/**
+ * The default stars, by stage kind and step name: the "Show to client" column.
+ * The studio stars or unstars any step on a project's Plan tab.
+ */
+export const TEMPLATE_MILESTONES: Readonly<Record<PlanKind, readonly string[]>> = {
+  DESIGN: ROWS.filter((r) => r.kind === 'DESIGN' && r.milestone).map((r) => r.label),
+  CIVIL: ROWS.filter((r) => r.kind === 'CIVIL' && r.milestone).map((r) => r.label),
+  CARPENTRY: ROWS.filter((r) => r.kind === 'CARPENTRY' && r.milestone).map((r) => r.label),
+  FINISH: ROWS.filter((r) => r.kind === 'FINISH' && r.milestone).map((r) => r.label),
+  HANDOVER: ROWS.filter((r) => r.kind === 'HANDOVER' && r.milestone).map((r) => r.label),
+};
 
 const dayNo = (d: string) => Date.parse(`${d}T00:00:00Z`) / 86_400_000;
 
@@ -196,53 +222,7 @@ const TRACKER_STAGE_FROM: Readonly<Record<ExecKind, readonly [number, number, nu
   HANDOVER: [35, 47, 56],
 };
 /** Each step's day from the start of execution in the 45-, 60- and 70-day trackers, by the step's name here. */
-const TRACKER_STEP_DAYS: Readonly<Record<string, readonly [number, number, number]>> = {
-  'pop, civil, fabrication and electrical work started': [0, 0, 0],
-  'pop framing': [2, 2, 2],
-  'pop wiring': [4, 4, 4],
-  'pop sheets': [5, 6, 6],
-  'pop lights': [6, 7, 9],
-  'pvc pop work': [7, 7, 10],
-  'fabrication work': [9, 9, 12],
-  'civil work': [10, 10, 13],
-  'site inspection of pop and civil work by the designer': [11, 11, 15],
-  'material at site: moulding, safety-door jali, ply': [11, 11, 15],
-  'site discussion and carpentry started': [12, 12, 16],
-  'materials delivered from the factory': [11, 11, 15],
-  'hardware stage 1 ordered (tandems, channels, folding mechanisms)': [15, 16, 22],
-  'cnc work and pu material ordered': [15, 16, 22],
-  'carcass complete with hardware': [16, 18, 25],
-  'shutters measured and ordered': [16, 18, 25],
-  'hardware stage 2 ordered (hinges, handles, push magnets, hydraulics)': [17, 19, 26],
-  'handles, knobs and locks ordered': [17, 19, 26],
-  'site inspection at carcass stage by the designer': [17, 19, 26],
-  'name plate ordered': [17, 19, 26],
-  'temple acrylic and small items ordered': [17, 19, 26],
-  'manual carpentry work complete': [19, 21, 30],
-  'painting putty started': [21, 24, 35],
-  'shutters delivered': [24, 28, 35],
-  'hardware stage 2 delivered': [24, 28, 35],
-  'profile door, mirror, headboard and wallpaper ordered': [24, 28, 35],
-  'handles and locks installed': [26, 32, 37],
-  'site inspection at shutter stage by the designer': [26, 32, 37],
-  'safety door installed': [27, 34, 38],
-  'carpentry complete and site cleaned': [28, 35, 40],
-  // Ours (owner, 13 Nov 2026): the project closure falls with carpentry complete.
-  'project closure': [28, 35, 40],
-  'profile door and mirror installed': [28, 35, 40],
-  'painting started': [28, 35, 41],
-  'painting complete': [31, 42, 49],
-  'cleaning started': [32, 43, 50],
-  'cleaning complete': [34, 46, 55],
-  'name plate installed': [35, 47, 56],
-  'headboard and wallpaper installed': [35, 47, 56],
-  'snags listed': [36, 48, 57],
-  'snag list closed': [38, 51, 60],
-  'site inspection by the designer': [39, 53, 61],
-  'final inspection with the client': [40, 55, 63],
-  'final snags closed': [42, 58, 68],
-  'provisional handover': [45, 60, 70],
-};
+const TRACKER_STEP_DAYS: Readonly<Record<string, Days>> = Object.fromEntries(ROWS.filter((r) => r.tracker).map((r) => [r.label.toLowerCase(), r.tracker!]));
 
 /** The tracker a project's execution length is planned on (the nearest), and how much it is stretched. */
 function trackerFor(total: number): { i: 0 | 1 | 2; f: number } {
