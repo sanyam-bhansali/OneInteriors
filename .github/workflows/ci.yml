@@ -1,10 +1,13 @@
 name: CI
 
+# Every change goes to `staging` first, then `staging` is promoted to `main`
+# (production). Both checks below run on PRs into either branch, and both are
+# meant to be REQUIRED on both (docs/STAGING-AND-RELEASE.md, owner steps).
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, staging, 'release/**']
   pull_request:
-    branches: [main]
+    branches: [main, staging]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,3 +50,53 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # The pre-production scenarios (owner, 3 Dec 2026: "50-100 basic scenarios
+  # run before anything goes to production; when one fails, say exactly which
+  # functionality broke"). The real app, built exactly as Vercel builds it,
+  # clicked through in Chromium against a throwaway in-memory Postgres with
+  # every migration applied and a made-up studio seeded (e2e/README.md). It
+  # never touches staging or production, and needs no secrets.
+  scenarios:
+    name: Pre-production scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+
+      - name: Cache the browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+
+      # Starts the database, migrates, seeds, builds, starts the app, runs
+      # every scenario. A failure prints "BROKEN: <functionality>" lines and
+      # writes them to this run's summary page.
+      - name: Run the scenarios
+        run: npm run e2e
+
+      - name: Keep the report (screenshots, traces) when something broke
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scenario-report
+          path: |
+            e2e/.report
+            e2e/.results
+          retention-days: 14
