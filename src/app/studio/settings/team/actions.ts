@@ -11,6 +11,7 @@ import {
   reinstateMember,
   resendInvite,
   setDesignHead,
+  setPastOnly,
   setDirector,
   setMemberSites,
   setTemporaryPassword,
@@ -43,7 +44,7 @@ async function done(r: Promise<TeamResult>): Promise<TeamResult> {
   }
 }
 
-export async function inviteAction(input: { name: string; phone: string; email?: string; role: string; sites: string[]; salesRoleId?: string; reportsToId?: string; director?: boolean }): Promise<TeamResult> {
+export async function inviteAction(input: { name: string; phone: string; email?: string; role: string; sites: string[]; salesRoleId?: string; reportsToId?: string; director?: boolean; pastOnly?: boolean }): Promise<TeamResult> {
   return guarded('inviteAction', { ok: false, error: SAVE_FAILED }, async () => {
   return done(inviteMember(input, await baseUrl()));
 });
@@ -124,6 +125,13 @@ export async function setPasswordAction(memberId: string): Promise<TeamResult> {
 export async function setDesignHeadAction(memberId: string, on: boolean): Promise<TeamResult> {
   return guarded('setDesignHeadAction', { ok: false, error: SAVE_FAILED }, async () => {
   return done(setDesignHead(String(memberId), on === true));
+});
+}
+
+/** Past projects only (owner, 19 Dec 2026): an accounts member who opens only Past projects. */
+export async function setPastOnlyAction(memberId: string, on: boolean): Promise<TeamResult> {
+  return guarded('setPastOnlyAction', { ok: false, error: SAVE_FAILED }, async () => {
+  return done(setPastOnly(String(memberId), on === true));
 });
 }
 

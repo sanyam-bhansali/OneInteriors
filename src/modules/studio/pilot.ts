@@ -124,7 +124,7 @@ export function doorFor(member: MemberRole, path: string): { kind: 'open' } | { 
   /* A site supervisor tapping a project notice (extra work approved, released…) lands on that project's site page, not home (owner, 6 Dec 2026). */
   const project = member.role === 'SUPERVISOR' ? /^\/studio\/projects\/([A-Za-z0-9_-]{1,64})(?:[/?#]|$)/.exec(path) : null;
   if (project && mayOpen(member, `/studio/site/project/${project[1]}`)) return { kind: 'home', to: `/studio/site/project/${project[1]}` };
-  return { kind: 'home', to: homeFor(member.role, member.fullSoftware) };
+  return { kind: 'home', to: homeFor(member.role, member.fullSoftware, member.pastOnly) };
 }
 
 /** Whether this member's studio runs without the full software and their role needs it (their home says so). */

@@ -283,7 +283,7 @@ export async function pettyDesk(): Promise<{ people: PersonBalance[]; flagged: E
   const me = await currentMember();
   if (!me || !isAccounts(me)) return null;
   const [members, cash, spent, flaggedDb, recentDb] = await Promise.all([
-    prisma.studioMember.findMany({ where: { studioId: me.studioId, status: 'ACTIVE' }, select: { id: true, user: { select: { name: true } } } }),
+    prisma.studioMember.findMany({ where: { studioId: me.studioId, status: 'ACTIVE', pastOnly: false }, select: { id: true, user: { select: { name: true } } } }),
     prisma.studioPettyCash.findMany({ where: { studioId: me.studioId }, select: { memberId: true, amountPaise: true, receivedAt: true } }),
     prisma.studioPettyExpense.findMany({ where: { studioId: me.studioId }, select: { memberId: true, amountPaise: true, rejected: true } }),
     prisma.studioPettyExpense.findMany({ where: { studioId: me.studioId, reviewedAt: null, NOT: { flags: { equals: [] } } }, orderBy: { createdAt: 'desc' }, take: 100, select: EXPENSE_SELECT }),

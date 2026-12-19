@@ -9,6 +9,7 @@ import {
   reinstateAction,
   resendAction,
   setDesignHeadAction,
+  setPastOnlyAction,
   setDirectorAction,
   setPasswordAction,
   setSitesAction,
@@ -18,8 +19,9 @@ import {
 
 type Site = { id: string; label: string };
 /** `director`: the Director card (owner, 24 Nov 2026), an owner with projects first and leads and quotations read only. */
-type RoleCard = { role: StudioRoleName; name: string; line: string; can: string[]; director?: boolean };
-const cardKey = (r: { role: StudioRoleName; director?: boolean }) => (r.director ? 'DIRECTOR' : r.role);
+/** `pastOnly`: the Projects only card (owner, 19 Dec 2026), an accounts member who opens only the old projects' records; joins by email. */
+type RoleCard = { role: StudioRoleName; name: string; line: string; can: string[]; director?: boolean; pastOnly?: boolean };
+const cardKey = (r: { role: StudioRoleName; director?: boolean; pastOnly?: boolean }) => (r.director ? 'DIRECTOR' : r.pastOnly ? 'PAST_ONLY' : r.role);
 
 /** Project managers and supervisors see only the sites picked for them (roles.ts `needsAssignment`). */
 const PICKS_SITES: ReadonlySet<StudioRoleName> = new Set(['PM', 'SUPERVISOR']);
@@ -125,6 +127,9 @@ export function AddSomeone({
   const card = roles.find((r) => cardKey(r) === picked_);
   const role: StudioRoleName = card?.role ?? 'SALES';
   const director = card?.director === true;
+  const pastOnly = card?.pastOnly === true;
+  /* Both join with their email. */
+  const byEmail = director || pastOnly;
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [salesRoleId, setSalesRoleId] = useState(salesRoles.find((r) => r.system === 'REP')?.id ?? salesRoles[0]?.id ?? '');
   const [reportsToId, setReportsToId] = useState('');
@@ -153,7 +158,9 @@ export function AddSomeone({
                 /* A director joins with their email (owner, 24 Nov 2026). */
                 director
                   ? { name, phone: '', email: phone, role, sites: [], director: true }
-                  : { name, phone, role, sites: PICKS_SITES.has(role) ? [...picked] : [], ...(role === 'SALES' ? { salesRoleId, reportsToId } : {}) },
+                  : pastOnly
+                    ? { name, phone: '', email: phone, role, sites: [], pastOnly: true }
+                    : { name, phone, role, sites: PICKS_SITES.has(role) ? [...picked] : [], ...(role === 'SALES' ? { salesRoleId, reportsToId } : {}) },
               ),
             (r) => {
               if (r.ok) {
@@ -170,7 +177,7 @@ export function AddSomeone({
             <span className="lbl">Name</span>
             <input className="fld" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" required />
           </label>
-          {director ? (
+          {byEmail ? (
             <label className="ox-f">
               <span className="lbl">Email</span>
               <input className="fld" type="email" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="off" required data-testid="invite-email" />
@@ -247,16 +254,22 @@ export function AddSomeone({
         ) : null}
 
         <button type="submit" className="btn pri lg" disabled={pending}>
-          {director ? (pending ? 'Sending…' : 'Add and email them a sign-in link') : pending ? (passwordMode ? 'Adding…' : 'Sending…') : passwordMode ? 'Add and make a one-time password' : 'Send invite on WhatsApp'}
+          {byEmail ? (pending ? 'Sending…' : 'Add and email them a sign-in link') : pending ? (passwordMode ? 'Adding…' : 'Sending…') : passwordMode ? 'Add and make a one-time password' : 'Send invite on WhatsApp'}
         </button>
         <p className="muted sm" style={{ margin: 0, lineHeight: 1.45 }}>
-          {director
-            ? 'A director signs in with their email: we email them a link now, and after that they pick Email on the sign-in page.'
+          {byEmail
+            ? `${director ? 'A director' : 'They'} sign${director ? 's' : ''} in with their email: we email them a link now, and after that they pick Email on the sign-in page.`
             : passwordMode
               ? 'You get a one-time password to give them; they sign in with this number and it.'
               : 'They get a link and sign in with this number.'}{' '}
-          A seat is used only once they sign in
-          {seatsLeft > 0 ? ` (${seatsLeft} free ${seatsLeft === 1 ? 'seat' : 'seats'} left)` : ''}.
+          {pastOnly ? (
+            'They use no seat.'
+          ) : (
+            <>
+              A seat is used only once they sign in
+              {seatsLeft > 0 ? ` (${seatsLeft} free ${seatsLeft === 1 ? 'seat' : 'seats'} left)` : ''}.
+            </>
+          )}
           {PICKS_SITES.has(role) ? ` ${picked.size} ${picked.size === 1 ? 'site' : 'sites'} selected.` : ''}
         </p>
         <Note result={result} />
@@ -273,7 +286,7 @@ export function PersonActions({
   mayMakeDirector = false,
 }: {
   passwordMode?: boolean;
-  person: { id: string; name: string; role: StudioRoleName; status: StudioMemberStatusName; siteIds: string[]; designHead?: boolean; director?: boolean };
+  person: { id: string; name: string; role: StudioRoleName; status: StudioMemberStatusName; siteIds: string[]; designHead?: boolean; director?: boolean; pastOnly?: boolean };
   sites: Site[];
   /** The signed-in person is a full owner: only they make someone a director (owner, 24 Nov 2026). */
   mayMakeDirector?: boolean;
@@ -354,6 +367,13 @@ export function PersonActions({
         <label className="hstack sm" style={{ gap: 6 }}>
           <input type="checkbox" checked={person.designHead === true} disabled={pending} onChange={(e) => run(() => setDesignHeadAction(person.id, e.target.checked))} />
           Design head: sees every project and every designer&apos;s work
+        </label>
+      ) : null}
+      {person.role === 'ACCOUNTS' && mayMakeDirector && person.status !== 'SUSPENDED' ? (
+        // Past projects only (owner, 19 Dec 2026): the old projects' payments and invoices, and nothing else.
+        <label className="hstack sm" style={{ gap: 6 }}>
+          <input type="checkbox" checked={person.pastOnly === true} disabled={pending} onChange={(e) => run(() => setPastOnlyAction(person.id, e.target.checked))} data-testid="past-only-toggle" />
+          Projects only: opens the old projects&apos; payments and invoices, nothing else
         </label>
       ) : null}
       {person.role === 'OWNER' && mayMakeDirector && person.status !== 'SUSPENDED' ? (

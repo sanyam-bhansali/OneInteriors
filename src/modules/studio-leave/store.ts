@@ -312,7 +312,7 @@ export async function leaveView(month: string, now = new Date()): Promise<LeaveV
   const approver = mayApproveHold(member);
   const [studio, members, allRows] = await Promise.all([
     prisma.studio.findUnique({ where: { id: member.studioId }, select: { workingDays: true, holidays: { select: { day: true, name: true } } } }),
-    prisma.studioMember.findMany({ where: { studioId: member.studioId, status: 'ACTIVE' }, select: { id: true, createdAt: true, user: { select: { name: true } } } }),
+    prisma.studioMember.findMany({ where: { studioId: member.studioId, status: 'ACTIVE', pastOnly: false }, select: { id: true, createdAt: true, user: { select: { name: true } } } }),
     prisma.studioLeave.findMany({
       where: {
         studioId: member.studioId,

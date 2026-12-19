@@ -45,7 +45,7 @@
  */
 
 import type { Prisma } from '@prisma/client';
-import { asSeenBy, can, FULL_SOFTWARE_ROLES, isDirector, type MemberRole, type StudioRoleName } from './roles';
+import { asSeenBy, can, FULL_SOFTWARE_ROLES, isDirector, isPastOnly, type MemberRole, type StudioRoleName } from './roles';
 import { PHONE_PAGE } from './phone-rules';
 
 /** The roles that work in the office. */
@@ -108,6 +108,15 @@ export const LEAVE_PATH = '/studio/calendar/leave';
 export const BRING_IN_PATH = '/studio/projects/bring-in';
 /** Ask (owner, 12 Dec 2026; studio-ask/rules.ts): the owner's chat with Claude about the studio's numbers. The owner only, not a director. */
 export const ASK_PATH = '/studio/ask';
+/**
+ * Past projects (owner, 19 Dec 2026; modules/studio-past): the studio's old
+ * projects from the accounts sheet, one tax invoice per payment. The owner and
+ * accounts (`past.manage`); an accounts member marked "Past projects only"
+ * opens this and nothing else, and lands here.
+ */
+export const PAST_HOME = '/studio/past';
+/** The records portal's Accounts tab: every payment, its GST and invoice, by financial year. */
+export const PAST_ACCOUNTS = `${PAST_HOME}/accounts`;
 /** The owner's "Set up your studio" quiz (studio/setup-quiz.ts). Owner only. */
 export const SETUP_PATH = '/studio/setup';
 
@@ -156,9 +165,10 @@ export function isFullSoftwarePath(path: string): boolean {
  * to. In a studio without the full software everyone's is the home (site mode
  * is closed there, so a supervisor's home says the software is not on yet).
  */
-export function homeFor(role: StudioRoleName, fullSoftware?: boolean): string {
+export function homeFor(role: StudioRoleName, fullSoftware?: boolean, pastOnly?: boolean): string {
   if (fullSoftware === false) return STUDIO_HOME;
   if (role === 'SUPERVISOR') return SITE_HOME;
+  if (role === 'ACCOUNTS' && pastOnly === true) return PAST_HOME;
   return STUDIO_HOME;
 }
 
@@ -296,6 +306,10 @@ export function mayOpen(viewer: MemberRole, path: string): boolean {
     if (needsFullSoftware(member.role)) return path === STUDIO_HOME;
     if (isFullSoftwarePath(path)) return false;
   }
+  /* Past projects only (owner, 19 Dec 2026): the portal, and nothing else (not even the home launcher). */
+  if (isPastOnly(member)) return under(path, PAST_HOME);
+  /* Closed on a studio without the full software by `can` (FULL_SOFTWARE_ACTIONS), not as a "coming soon" area: it is old records, not a feature to sell. */
+  if (under(path, PAST_HOME)) return can(member, 'past.manage');
   /* A director (owner, 24 Nov 2026): leads and quotations read only, so none of the screens that only write them. */
   if (isDirector(member) && DIRECTOR_CLOSED.some((p) => under(path, p))) return false;
   if (under(path, CHATS_HOME)) return member.role !== 'SALES' && member.role !== 'ACCOUNTS' && member.role !== 'PM';
