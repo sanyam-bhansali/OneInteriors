@@ -12,8 +12,8 @@ describe('STEP_TEMPLATE', () => {
   });
 
   it('has the table’s steps per stage, in stage order', () => {
-    // The team's list (18 Dec 2026): 48 execution steps, Stage 3 split over finishing and handover.
-    expect(PLAN_KINDS.map((k) => templateFor(k).length)).toEqual([1, 10, 26, 5, 7]);
+    // The team's list (18 Dec 2026): 48 execution steps, Stage 3 split over finishing and handover; a site inventory check added after the provisional handover (20 Dec 2026).
+    expect(PLAN_KINDS.map((k) => templateFor(k).length)).toEqual([1, 10, 26, 5, 8]);
     const kinds = STEP_TEMPLATE.map((s) => PLAN_KINDS.indexOf(s.kind));
     expect(kinds).toEqual([...kinds].sort((a, b) => a - b));
   });
