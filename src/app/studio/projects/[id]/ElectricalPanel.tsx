@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Fragment, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ElectricalBillView } from '@/modules/project/electrical-bill';
-import { byRoom, DEFAULT_DISCOUNT_BPS, electricalAmount, electricalTotals, parseDiscount, parseQty, qtyWords, WHOLE_HOME, type ElectricalItem } from '@/modules/project/electrical-rules';
+import { byRoom, DEFAULT_DISCOUNT_BPS, DIRECT_DEFAULT_TEXT, DIRECT_REF_MAX, DIRECT_TEXT_MAX, directRef, electricalAmount, electricalTotals, isDirectBill, parseDiscount, parseQty, parseRupees, qtyWords, WHOLE_HOME, type ElectricalItem } from '@/modules/project/electrical-rules';
 import { Combobox, type ComboOption } from '../../quotations/[id]/Combobox';
 import { cancelElectricalAction, saveElectricalAction, sendElectricalAction } from './electrical-actions';
 import '../../quotations/quotes.css';
@@ -12,6 +12,8 @@ import '../../quotations/quotes.css';
 type Data = { bills: ElectricalBillView[]; items: ElectricalItem[]; canWrite: boolean; open: string | null; gstBps: number; rooms: string[] };
 type Row = { key: string; room: string; itemId: string; qty: string; note: string };
 type Draft = { id?: string; rooms: string[]; rows: Row[]; discount: string };
+/** A direct final amount being typed (owner, 19 Dec 2026). */
+type Direct = { id?: string; description: string; reference: string; amount: string };
 type Result = { ok: true; message: string; id?: string } | { ok: false; error: string };
 
 const inr = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
@@ -40,6 +42,7 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [direct, setDirect] = useState<Direct | null>(null);
   const run = (fn: () => Promise<Result>, after?: () => void) =>
     start(async () => {
       const r = await fn();
@@ -69,7 +72,7 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
         ) : null}
         {data.items.length === 0 ? (
           <p className="m-0 text-[13px]" style={{ color: 'var(--bad)' }}>
-            The electrical rate list is empty: the owner or the design head adds the items first.
+            The electrical rate list is empty: the owner or the design head adds the items first. A quotation made earlier can still be billed with its final amount.
           </p>
         ) : null}
       </section>
@@ -95,14 +98,33 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
             )
           }
         />
-      ) : data.canWrite && !data.open && data.items.length > 0 ? (
-        <div>
-          <button
-            type="button"
-            className="btn pri sm"
-            onClick={() => setEditing({ rooms: [firstRoom], rows: [newRow(firstRoom)], discount: String(DEFAULT_DISCOUNT_BPS / 100) })}
-          >
-            New electrical bill
+      ) : direct ? (
+        <DirectForm
+          gstBps={data.gstBps}
+          initial={direct}
+          pending={pending}
+          onCancel={() => setDirect(null)}
+          onSave={(d) =>
+            run(
+              () => saveElectricalAction(projectId, { id: direct.id, direct: { description: d.description, reference: d.reference, amount: d.amount } }),
+              () => setDirect(null),
+            )
+          }
+        />
+      ) : data.canWrite && !data.open ? (
+        <div className="flex flex-wrap gap-2">
+          {data.items.length > 0 ? (
+            <button
+              type="button"
+              className="btn pri sm"
+              onClick={() => setEditing({ rooms: [firstRoom], rows: [newRow(firstRoom)], discount: String(DEFAULT_DISCOUNT_BPS / 100) })}
+            >
+              New electrical bill
+            </button>
+          ) : null}
+          {/* Owner, 19 Dec 2026: "a direct final amount section if the quotation was made earlier". */}
+          <button type="button" className="btn sec sm" onClick={() => setDirect({ description: DIRECT_DEFAULT_TEXT, reference: '', amount: '' })}>
+            Final amount (quoted earlier)
           </button>
         </div>
       ) : null}
@@ -129,6 +151,11 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
                   className="btn sec sm"
                   disabled={pending}
                   onClick={() => {
+                    if (isDirectBill(b.lines)) {
+                      const l = b.lines[0]!;
+                      setDirect({ id: b.id, description: l.product, reference: directRef(l.note), amount: String(Math.round(l.amountPaise / 100)) });
+                      return;
+                    }
                     const rows = b.lines.map((l) => ({ key: `r${++seq}`, room: l.room, itemId: l.itemId ?? '', qty: String(l.qtyMilli / 1000), note: l.note ?? '' }));
                     setEditing({ id: b.id, discount: String(b.discountBps / 100), rooms: [...new Set(rows.map((r) => r.room))], rows });
                   }}
@@ -187,7 +214,7 @@ function BillTable({ bill }: { bill: ElectricalBillView }) {
                   <td>
                     <b>{l.product}</b>
                     {l.details ? <span className="block muted">{l.details}</span> : null}
-                    {l.note ? <span className="block" style={{ fontStyle: 'italic' }}>Note: {l.note}</span> : null}
+                    {l.note ? <span className="block" style={{ fontStyle: 'italic' }}>{isDirectBill(bill.lines) ? l.note : `Note: ${l.note}`}</span> : null}
                   </td>
                   <td>{qtyWords(l.qtyMilli, l.unitLabel)}</td>
                   <td className="r mono">{inr(l.ratePaise)}</td>
@@ -202,25 +229,28 @@ function BillTable({ bill }: { bill: ElectricalBillView }) {
           ))}
         </tbody>
       </table>
-      <Totals work={bill.workPaise} discountBps={bill.discountBps} discount={bill.discountPaise} gstBps={bill.gstBps} gst={bill.gstPaise} total={bill.totalPaise} />
+      <Totals work={bill.workPaise} discountBps={bill.discountBps} discount={bill.discountPaise} gstBps={bill.gstBps} gst={bill.gstPaise} total={bill.totalPaise} direct={isDirectBill(bill.lines)} />
     </div>
   );
 }
 
 /** The totals under the rooms, in the quotation's totals style. */
-function Totals({ work, discountBps, discount, gstBps, gst, total, discountInput }: { work: number; discountBps: number; discount: number; gstBps: number; gst: number; total: number; discountInput?: React.ReactNode }) {
+function Totals({ work, discountBps, discount, gstBps, gst, total, discountInput, direct }: { work: number; discountBps: number; discount: number; gstBps: number; gst: number; total: number; discountInput?: React.ReactNode; direct?: boolean }) {
   return (
     <div className="htotals" style={{ marginLeft: 'auto', marginTop: 10 }}>
       <table className="htable htot">
         <tbody>
           <tr>
-            <th scope="row">Work (all rooms)</th>
+            <th scope="row">{direct ? 'Final amount' : 'Work (all rooms)'}</th>
             <td className="mono">{inr(work)}</td>
           </tr>
-          <tr className={discount ? 'neg' : 'off'}>
-            <th scope="row">{discountInput ?? <>Discount ({discountBps / 100}%)</>}</th>
-            <td className="mono">{discount ? `− ${inr(discount)}` : '—'}</td>
-          </tr>
+          {/* A direct final amount has no discount (owner, 19 Dec 2026). */}
+          {direct && !discount ? null : (
+            <tr className={discount ? 'neg' : 'off'}>
+              <th scope="row">{discountInput ?? <>Discount ({discountBps / 100}%)</>}</th>
+              <td className="mono">{discount ? `− ${inr(discount)}` : '—'}</td>
+            </tr>
+          )}
           {gstBps ? (
             <tr>
               <th scope="row">GST ({gstBps / 100}%)</th>
@@ -429,6 +459,59 @@ function Builder({
 
       <div className="flex flex-wrap gap-2">
         <button type="submit" className="btn pri sm" disabled={pending || !rows.some((r) => r.itemId) || discountBps === null}>
+          {pending ? 'Saving…' : 'Save draft'}
+        </button>
+        <button type="button" className="btn ghost sm" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * The direct final amount (owner, 19 Dec 2026): for a project whose electrical quotation was made earlier.
+ * A short description, the earlier quotation's reference if any, and the amount before GST; no discount,
+ * GST at the project's rate on top, as on every electrical bill. Saved as a draft and sent like any other.
+ */
+function DirectForm({ gstBps, initial, pending, onCancel, onSave }: { gstBps: number; initial: Direct; pending: boolean; onCancel: () => void; onSave: (d: Direct) => void }) {
+  const [d, setD] = useState<Direct>(initial);
+  const amountPaise = parseRupees(d.amount);
+  const t = electricalTotals([{ amountPaise: amountPaise ?? 0 }], gstBps, 0);
+  const ready = d.description.trim().length >= 3 && amountPaise !== null;
+  return (
+    <form
+      className="card flex flex-col gap-3"
+      aria-label="Electrical final amount"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) onSave(d);
+      }}
+    >
+      <div className="flex flex-col gap-1">
+        <span className="hsec first">Final amount, quoted earlier</span>
+        <p className="m-0 muted text-[13px]">For a project whose electrical quotation was agreed before this bill maker. Type the final amount before GST; GST at the project&apos;s rate is added, with no discount.</p>
+      </div>
+      <label className="flex flex-col gap-1 text-[13px]">
+        What it is for
+        <input className="fld" value={d.description} maxLength={DIRECT_TEXT_MAX} onChange={(e) => setD({ ...d, description: e.target.value })} aria-label="What the amount is for" />
+      </label>
+      <label className="flex flex-col gap-1 text-[13px]">
+        Earlier quotation reference (optional)
+        <input className="fld" value={d.reference} maxLength={DIRECT_REF_MAX} onChange={(e) => setD({ ...d, reference: e.target.value })} placeholder="Quote number or date" aria-label="Earlier quotation reference" />
+      </label>
+      <label className="flex flex-col gap-1 text-[13px]" style={{ maxWidth: 260 }}>
+        Final amount before GST (₹)
+        <input className="fld mono" inputMode="numeric" value={d.amount} onChange={(e) => setD({ ...d, amount: e.target.value })} placeholder="1,25,000" aria-label="Final amount before GST" />
+      </label>
+      {d.amount.trim() && amountPaise === null ? (
+        <p className="m-0 text-[13px]" style={{ color: 'var(--bad)' }}>
+          Write the amount in whole rupees, like 1,25,000.
+        </p>
+      ) : null}
+      <Totals work={t.workPaise} discountBps={0} discount={0} gstBps={gstBps} gst={t.gstPaise} total={t.totalPaise} direct />
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="btn pri sm" disabled={pending || !ready}>
           {pending ? 'Saving…' : 'Save draft'}
         </button>
         <button type="button" className="btn ghost sm" onClick={onCancel}>
