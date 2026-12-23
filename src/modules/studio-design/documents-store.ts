@@ -16,6 +16,7 @@ import { istDay } from '@/modules/project/working-days';
 import { signedDocDownloads } from '@/modules/storage/project-docs';
 import { homeLabel } from '@/modules/studio/workspace-view';
 import { signedLine } from '@/modules/project/signoff-rules';
+import { designFinalQuoteOf } from '@/modules/project/statement';
 import { DOC_TYPES, docFileName, extOf, finalsOf, handoverMissing, isDocType, markFinalWarning, nameWord, versionLabels, type DocType, type FinalDoc } from './documents';
 
 export interface DocVersionView {
@@ -55,6 +56,19 @@ export interface ProjectDocsView {
   papers: HandoverPaper[];
   /** May mark finals (`design.work`). */
   canWork: boolean;
+  /**
+   * The final quotation's PDF for the handover (owner, 23 Dec 2026: "in the final handover documents for execution i also
+   * need the final quotation pdf"): the Design Final once it is saved final, else the sales final. Null for those who do
+   * not see the money, as `papers`.
+   */
+  finalQuote: FinalQuoteView | null;
+}
+
+export interface FinalQuoteView {
+  number: string;
+  /** 'Design final' or 'Sales final'. */
+  kind: string;
+  href: string;
 }
 
 /**
@@ -154,8 +168,24 @@ export async function projectDocuments(projectId: string): Promise<ProjectDocsVi
     const v = views.find((x) => x.id === f.id)!;
     return { ...f, typeLabel: DOC_TYPES[f.type].label, versionLabel: v.versionLabel, fileName: v.fileName, url: v.url, on: v.on };
   });
-  const papers = check.access.may('payment.read') ? await handoverPapers(projectId, check.member.studioId, { ...p, paper: paperAgreements[0] ?? null }, client) : [];
-  return { projectId, home: homeLabel(b), client, chains, finals, handoverMissing: handoverMissing(finals), papers, canWork: check.access.may('design.work') };
+  const money = check.access.may('payment.read');
+  const [papers, finalQuote] = money
+    ? await Promise.all([handoverPapers(projectId, check.member.studioId, { ...p, paper: paperAgreements[0] ?? null }, client), finalQuoteFor(check.member.studioId, p).catch(() => null)])
+    : [[], null];
+  return { projectId, home: homeLabel(b), client, chains, finals, handoverMissing: handoverMissing(finals), papers, canWork: check.access.may('design.work'), finalQuote };
+}
+
+/** The Design Final once saved final (not a draft), else the sales final the project was signed on. */
+async function finalQuoteFor(studioId: string, p: { signedQuoteId: string | null; designFinalQuoteId: string | null }): Promise<FinalQuoteView | null> {
+  const designId = await designFinalQuoteOf(studioId, p);
+  const ids = [designId, p.signedQuoteId].filter((x): x is string => Boolean(x));
+  if (!ids.length) return null;
+  const quotes = await prisma.studioQuote.findMany({ where: { id: { in: ids }, studioId }, select: { id: true, number: true, status: true } });
+  const design = quotes.find((q) => q.id === designId && q.status !== 'DRAFT');
+  const sales = quotes.find((q) => q.id === p.signedQuoteId);
+  const pick = design ?? sales;
+  if (!pick) return null;
+  return { number: pick.number, kind: pick === design ? 'Design final' : 'Sales final', href: `/studio/quotations/${pick.id}/print` };
 }
 
 /** The sales final and the design final, each with its signature, and the agreement: signed in the app, or the paper copy. */
