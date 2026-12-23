@@ -24,6 +24,7 @@ export function StatusBar({
   basedOnId,
   deletable,
   viewOnly = false,
+  design = false,
 }: {
   quoteId: string;
   status: QuoteStatusName;
@@ -34,6 +35,8 @@ export function StatusBar({
   deletable: boolean;
   /** A sales rep (owner, 22 Nov 2026): the PDF opens to read; nothing is saved, and no template or delete. */
   viewOnly?: boolean;
+  /** A design quotation (owner, 23 Dec 2026): the button reads "Save final", since pressing it makes the design final. */
+  design?: boolean;
 }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +55,7 @@ export function StatusBar({
      revision meanwhile (generatePdfAction). The tab is opened before the save so the browser does not block it. */
   const generate = () => {
     if (document.body.dataset.quoteDirty === '1') {
-      setError('Changes are still saving. Save (or wait a few seconds for autosave), then Generate PDF.');
+      setError(`Changes are still saving. Save (or wait a few seconds for autosave), then ${design ? 'Save final' : 'Generate PDF'}.`);
       return;
     }
     const tab = window.open(`/studio/quotations/${quoteId}/print`, '_blank');
@@ -80,7 +83,7 @@ export function StatusBar({
       {canPrint ? (
         <button type="button" onClick={generate} disabled={pending} className="btn pri" title="Opens the PDF and keeps this copy as the next revision (R1, R2…) when it has changed" data-testid="generate-pdf">
           <LineIcon name="eye" size={16} />
-          {pending ? 'Saving…' : viewOnly ? 'View PDF' : 'Generate PDF'}
+          {pending ? 'Saving…' : viewOnly ? 'View PDF' : design ? 'Save final' : 'Generate PDF'}
         </button>
       ) : null}
 
