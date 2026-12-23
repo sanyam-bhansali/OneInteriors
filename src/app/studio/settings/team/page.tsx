@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { teamView } from '@/modules/studio/team-store';
 import { currentMember } from '@/modules/studio/access';
 import { FULL_SOFTWARE_ROLES, isDirector, type StudioRoleName } from '@/modules/studio/roles';
-import { DIRECTOR_LINE, DIRECTOR_NAME, ROLE_LINES, ROLE_NAMES, ROLE_ORDER, STATUS_LINES, directorCan, roleCan, seatLine } from '@/modules/studio/team-rules';
+import { DIRECTOR_LINE, DIRECTOR_NAME, PAST_ONLY_LINE, PAST_ONLY_NAME, ROLE_LINES, ROLE_NAMES, ROLE_ORDER, STATUS_LINES, directorCan, roleCan, seatLine } from '@/modules/studio/team-rules';
 import { AddSomeone, PersonActions } from './TeamControls';
 import { studioSignInMode } from '@/modules/auth/studio-password-rules';
 import { RolesTab, SalesPersonControls, TeamTree, type SalesPerson } from './SalesTeam';
@@ -45,10 +45,12 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
   const pro = member?.fullSoftware === false;
   /* Owners and directors are added by a full owner only (owner, 24 Nov 2026). */
   const fullOwner = member?.role === 'OWNER' && !isDirector(member);
-  const roles: { role: StudioRoleName; name: string; line: string; can: string[]; director?: boolean }[] = ROLE_ORDER.filter(
+  const roles: { role: StudioRoleName; name: string; line: string; can: string[]; director?: boolean; pastOnly?: boolean }[] = ROLE_ORDER.filter(
     (role) => (!pro || !FULL_SOFTWARE_ROLES.includes(role)) && (view.full || role === 'SALES') && (role !== 'OWNER' || fullOwner),
   ).map((role) => ({ role, name: ROLE_NAMES[role], line: ROLE_LINES[role], can: roleCan(role) }));
   if (fullOwner && !pro) roles.push({ role: 'OWNER', director: true, name: DIRECTOR_NAME, line: DIRECTOR_LINE, can: directorCan() });
+  /* The records portal (owner, 19 Dec 2026): an accounts member who opens only Projects, by email. */
+  if (fullOwner && !pro) roles.push({ role: 'ACCOUNTS', pastOnly: true, name: PAST_ONLY_NAME, line: PAST_ONLY_LINE, can: ['See the old projects, type the day each payment came in, and print a tax invoice for each payment'] });
   const used = Math.min(view.seatsUsed, view.freeSeats);
   const salesPeople: SalesPerson[] = view.people.map((p) => ({ id: p.id, name: p.name, role: p.role, status: p.status, salesRoleId: p.salesRoleId, reportsToId: p.reportsToId, isYou: p.isYou }));
   const roleCards = view.roles.map((r) => ({ id: r.id, name: r.name, description: r.description, system: r.system, permissions: r.permissions, people: r.people }));
@@ -181,7 +183,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                       {p.isYou || !view.full ? null : (
                         /* A director never acts on another owner (team-store.ts `teammate`), so no controls are drawn for one. */
                         p.role === 'OWNER' && !fullOwner ? null : (
-                          <PersonActions person={{ id: p.id, name: p.name, role: p.role, status: p.status, siteIds: p.sites.map((s) => s.id), designHead: p.designHead, director: p.director }} sites={view.sites} passwordMode={passwordMode} mayMakeDirector={fullOwner} />
+                          <PersonActions person={{ id: p.id, name: p.name, role: p.role, status: p.status, siteIds: p.sites.map((s) => s.id), designHead: p.designHead, director: p.director, pastOnly: p.pastOnly }} sites={view.sites} passwordMode={passwordMode} mayMakeDirector={fullOwner} />
                         )
                       )}
                     </td>

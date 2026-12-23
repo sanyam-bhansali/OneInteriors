@@ -37,7 +37,8 @@ describe('the project closure step', () => {
     const handover = templateFor('HANDOVER');
     const labels = handover.map((s) => s.label);
     expect(PROJECT_CLOSURE_STEP).toBe('Final payment closure');
-    expect(labels.indexOf(PROJECT_CLOSURE_STEP)).toBe(labels.indexOf('Provisional handover') + 1);
+    // The site inventory check (20 Dec 2026) sits between them.
+    expect(labels.indexOf(PROJECT_CLOSURE_STEP)).toBeGreaterThan(labels.indexOf('Provisional handover'));
     expect(STEP_TEMPLATE.reduce((a, s) => a + s.weightBp, 0)).toBe(10_000);
     expect(templateFor('CARPENTRY').reduce((a, s) => a + s.weightBp, 0)).toBe(4_700);
     expect(isProjectClosureStep(' final payment closure ')).toBe(true);

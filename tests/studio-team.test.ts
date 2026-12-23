@@ -281,6 +281,7 @@ describe('seats', () => {
       'See which crew is on which job',
       'Crew rates, bills and balances',
       'Pay crews',
+      'Projects (records): payments and their invoices',
     ]);
     expect(roleCan('OWNER')).toContain('Add and remove people');
   });

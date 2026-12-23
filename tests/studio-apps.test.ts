@@ -9,7 +9,7 @@ const keys = (role: StudioRoleName) => appsFor(m(role)).map((a) => a.key);
 
 describe('studio apps (UI handoff 12 Oct 2026)', () => {
   it('the owner sees every app, Leads then Quotations then Projects (1 Nov 2026)', () => {
-    expect(keys('OWNER')).toEqual(['clients', 'quotes', 'projects', 'documents', 'site', 'money', 'vendors', 'today', 'calendar', 'chats', 'intros', 'rates', 'ask', 'team']);
+    expect(keys('OWNER')).toEqual(['clients', 'quotes', 'projects', 'documents', 'site', 'money', 'past', 'vendors', 'today', 'calendar', 'chats', 'intros', 'rates', 'ask', 'team']);
     expect(appsFor(m('OWNER'))[0].name).toBe('Leads');
   });
 
@@ -53,7 +53,7 @@ describe('studio apps (UI handoff 12 Oct 2026)', () => {
   });
 
   it('accounts keeps Money and Vendors, and the calendar everyone has (27 Oct 2026)', () => {
-    expect(keys('ACCOUNTS')).toEqual(['money', 'vendors', 'calendar']);
+    expect(keys('ACCOUNTS')).toEqual(['money', 'past', 'vendors', 'calendar']);
   });
 
   it('a supervisor has site mode (and the calendar everyone has) and lands there', () => {

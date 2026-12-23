@@ -52,6 +52,7 @@ import { PriorityStars } from './PriorityStars';
 import { CarcassToggle } from './CarcassToggle';
 import { carcassFor } from '@/modules/studio/expected-closing-store';
 import { mayDo } from '@/modules/studio/access';
+import { HandoverDocsCard } from './HandoverDocsCard';
 
 export const metadata: Metadata = { title: 'Project', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -273,6 +274,8 @@ export default async function ProjectWorkspacePage({
       <div className="wscols">
         <div className="wsmain">
           {tab === 'plan' ? <PlanSection w={w} now={now} /> : null}
+          {/* Handover documents at the end of the plan, from pre-execution on (owner, 23 Dec 2026): finals only. */}
+          {tab === 'plan' && life !== null && life.phase !== 'DESIGN' ? <HandoverDocsCard projectId={w.id} /> : null}
           {tab === 'design' ? <DesignSection projectId={w.id} now={now} /> : null}
           {/* Phase 2: the daily site log (SiteLogTab.tsx), with the old notes under it. */}
           {tab === 'log' ? <SiteLogTab projectId={w.id} customer={w.customerFirst} now={now} legacy={w.updates} /> : null}

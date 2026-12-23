@@ -75,8 +75,11 @@ describe('a director', () => {
 describe('a director joins with email (owner, 24 Nov 2026)', () => {
   it('is added by email, gets a team invite link, and turns active when they follow it', () => {
     const store = readFileSync('src/modules/studio/team-store.ts', 'utf8');
-    expect(store).toContain("if (raw.director === true && typeof raw.email === 'string' && raw.email.trim() !== '') return inviteDirectorByEmail(lead, raw, baseUrl);");
-    expect(store).toContain("data: { studioId: lead.studioId, userId, role: 'OWNER', status: 'INVITED', isOwner: true, director: true, invitedById: lead.id, invitedAt: now }");
+    expect(store).toContain("if (raw.director === true && typeof raw.email === 'string' && raw.email.trim() !== '') return inviteByEmail(lead, raw, baseUrl, 'director');");
+    expect(store).toContain("? { studioId: lead.studioId, userId, role: 'OWNER', status: 'INVITED', isOwner: true, director: true, invitedById: lead.id, invitedAt: now }");
+    /* The records portal (owner, 19 Dec 2026): a Projects only accounts member joins the same way. */
+    expect(store).toContain("if (raw.pastOnly === true && typeof raw.email === 'string' && raw.email.trim() !== '') return inviteByEmail(lead, raw, baseUrl, 'past');");
+    expect(store).toContain(": { studioId: lead.studioId, userId, role: 'ACCOUNTS', status: 'INVITED', isOwner: false, pastOnly: true, invitedById: lead.id, invitedAt: now }");
     expect(store).toContain("purpose: 'team-invite'");
     /* A customer account is never turned into a director by typing its email. */
     expect(store).toContain("if (existing.role === 'CUSTOMER') return { ok: false, error: 'That email already has a One Interiors customer account.");
