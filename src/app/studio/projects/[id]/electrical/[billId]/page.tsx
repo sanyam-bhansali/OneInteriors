@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { formatINR } from '@/lib/money';
 import { projectStatement } from '@/modules/project/statement';
 import { electricalForProject, electricalTerms } from '@/modules/project/electrical-bill';
-import { byRoom, qtyWords } from '@/modules/project/electrical-rules';
+import { byRoom, isDirectBill, qtyWords } from '@/modules/project/electrical-rules';
 import { nameWord } from '@/modules/studio-design/documents';
 import { parseTerms } from '@/modules/studio-quote/document';
 import { TermsBody } from '../../../../quotations/doc/QuotationDocument';
@@ -118,7 +118,7 @@ export default async function ElectricalBillPage({ params }: { params: Promise<{
           <table className="mdoc-totals mdoc-keep">
             <tbody>
               <tr>
-                <td>Work</td>
+                <td>{isDirectBill(bill.lines) ? 'Final amount' : 'Work'}</td>
                 <td className="r">{formatINR(bill.workPaise)}</td>
               </tr>
               {bill.discountPaise ? (
