@@ -3,6 +3,7 @@ import { siteLogForOffice, type OfficeLog } from '@/modules/project/site-log';
 import { REASON_WORDS_STUDIO, countsAgainstStudio } from '@/modules/project/site-log-rules';
 import { clock, shortDay } from '@/modules/studio/workspace-view';
 import { CustomerSees, OnlyYourTeam } from '../marks';
+import { SitePhotos } from './SitePhotos';
 
 /**
  * The Site log tab of the project workspace (studio workspace Phase 2):
@@ -125,24 +126,10 @@ function Entry({ log: l, customer }: { log: OfficeLog; customer: string }) {
         </p>
       ) : null}
       {l.photos.length ? (
-        <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5 p-0">
-          {l.photos.map((p, i) => (
-            <li key={i} className="flex flex-col gap-1">
-              {p.url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={p.url} alt={`Site photo ${i + 1}`} className="aspect-[4/3] w-full rounded-[8px] bg-[var(--fill)] object-cover" />
-              ) : (
-                <span className="flex aspect-[4/3] w-full items-center justify-center rounded-[8px] bg-[var(--fill)] text-[12px] text-[var(--muted)]">Photo {i + 1}</span>
-              )}
-              {p.step ? <span className="text-[13px] font-semibold text-[var(--good)]">{p.step}</span> : null}
-              <span className="text-[13.5px] leading-snug">{p.customerText ?? <span className="text-[var(--muted)]">No sentence</span>}</span>
-              <span className={muted}>
-                {clock(p.takenAt)}
-                {p.fromGallery ? ' · from gallery' : ''}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <SitePhotos
+          day={l.postedAt.toISOString().slice(0, 10)}
+          photos={l.photos.map((p) => ({ url: p.url ?? null, step: p.step ?? null, text: p.customerText ?? null, time: clock(p.takenAt), fromGallery: Boolean(p.fromGallery) }))}
+        />
       ) : null}
       {l.voice?.customerText ? <p className="m-0 text-[14.5px]">{l.voice.customerText}</p> : null}
       {l.crew.length ? (
