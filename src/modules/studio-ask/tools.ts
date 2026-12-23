@@ -341,7 +341,7 @@ const team_load: Lookup = async (ctx) => {
   const week = { gte: now, lte: new Date(now.getTime() + 7 * 86_400_000) };
   const [team, rows, onProjects, leadsOpen, overdue, guestOf, organised, leadMeetings, leave] = await Promise.all([
     prisma.studioMember.findMany({
-      where: { studioId, status: 'ACTIVE' },
+      where: { studioId, status: 'ACTIVE', pastOnly: false },
       orderBy: { createdAt: 'asc' },
       select: { id: true, role: true, designHead: true, director: true, user: { select: { name: true } } },
     }),

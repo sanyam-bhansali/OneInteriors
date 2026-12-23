@@ -12,13 +12,13 @@
  */
 
 import { asSeenBy, can, isDirector, type MemberRole, type StudioRoleName } from './roles';
-import { ASK_PATH, CREWS_HOME, DESIGN_HOME, DOCUMENTS_HOME, LEAD_SETTINGS_PATHS, PAYMENTS_HOME, SERVICE_VISITS_PATH, SITE_HOME, STUDIO_HOME, TEAM_PATH, TODAY_HOME, mayOpen } from './surfaces';
+import { ASK_PATH, CREWS_HOME, PAST_ACCOUNTS, PAST_HOME, DESIGN_HOME, DOCUMENTS_HOME, LEAD_SETTINGS_PATHS, PAYMENTS_HOME, SERVICE_VISITS_PATH, SITE_HOME, STUDIO_HOME, TEAM_PATH, TODAY_HOME, mayOpen } from './surfaces';
 
 export { STUDIO_HOME };
 
 export type AppKey =
   | 'today' | 'clients' | 'quotes' | 'projects' | 'documents' | 'site' | 'money'
-  | 'vendors' | 'calendar' | 'chats' | 'intros' | 'rates' | 'team' | 'ask';
+  | 'vendors' | 'calendar' | 'chats' | 'intros' | 'rates' | 'team' | 'ask' | 'past';
 
 export type AppIconName =
   | 'home' | 'users' | 'file' | 'layers' | 'camera' | 'rupee'
@@ -66,6 +66,9 @@ export interface StudioApp {
 const DIRECTOR_MORE: ReadonlySet<AppKey> = new Set<AppKey>(['clients', 'quotes']);
 
 const T = (label: string, href: string): AppTab => ({ label, href });
+
+/** The records portal's name where the live Projects app shows too (the owner, a director). */
+export const PAST_BESIDE_PROJECTS = 'Projects · records';
 
 /**
  * In the work's order (owner, 1 Nov 2026: "leads then quotation then
@@ -127,6 +130,12 @@ export const APPS: readonly StudioApp[] = [
     tabs: [T('Payments desk', PAYMENTS_HOME)],
     owns: [PAYMENTS_HOME],
   },
+  /* Past projects (owner, 19 Dec 2026; modules/studio-past): the old projects' payments and invoices. */
+  {
+    key: 'past', name: 'Projects', href: PAST_HOME, icon: 'file', bg: 'var(--fill)', fg: 'var(--text2)',
+    tabs: [T('Projects', PAST_HOME), T('Accounts', PAST_ACCOUNTS)],
+    owns: [PAST_HOME],
+  },
   {
     key: 'vendors', name: 'Vendors', href: CREWS_HOME, icon: 'truck', bg: 'var(--fill)', fg: 'var(--text2)',
     tabs: [
@@ -183,13 +192,13 @@ export const APPS: readonly StudioApp[] = [
  * project manager keeps the office they had). Shown in the `APPS` order.
  */
 const ROLE_APPS: Record<StudioRoleName, readonly AppKey[]> = {
-  OWNER: ['today', 'clients', 'quotes', 'projects', 'chats', 'documents', 'site', 'money', 'vendors', 'calendar', 'intros', 'rates', 'ask', 'team'],
+  OWNER: ['today', 'clients', 'quotes', 'projects', 'chats', 'documents', 'site', 'money', 'past', 'vendors', 'calendar', 'intros', 'rates', 'ask', 'team'],
   /* Sales roles (owner, 22 Oct 2026): Team / Settings shows only when their sales role opens it (`mayOpen`). */
   SALES: ['clients', 'quotes', 'calendar', 'team'],
   /* The design meeting (24 Oct 2026): a designer reaches the design final from the project, not a Quotations tile. */
   DESIGNER: ['projects', 'chats', 'documents', 'vendors', 'calendar'],
   PM: ['projects', 'chats', 'documents', 'vendors', 'quotes', 'today', 'clients', 'site', 'calendar', 'rates', 'team'],
-  ACCOUNTS: ['money', 'vendors', 'quotes', 'calendar'],
+  ACCOUNTS: ['money', 'past', 'vendors', 'quotes', 'calendar'],
   /* Office meetings (owner, 27 Oct 2026): everyone has the calendar. A supervisor reaches it from site mode. */
   SUPERVISOR: ['site', 'chats', 'calendar'],
 };
@@ -223,6 +232,11 @@ export function appsFor(viewer: MemberRole): StudioApp[] {
     const tabs = app.tabs.filter((t) => mayOpen(member, t.href) && tabFor(member, t.href));
     out.push({ ...app, href, tabs, name: app.key === 'team' && href !== TEAM_PATH ? 'Settings' : app.name });
   }
+  /* The records portal is "Projects" (owner, 19 Dec 2026); beside the live Projects app it says which one it is. */
+  if (out.some((a) => a.key === 'projects')) {
+    const i = out.findIndex((a) => a.key === 'past');
+    if (i >= 0) out[i] = { ...out[i]!, name: PAST_BESIDE_PROJECTS, tabs: out[i]!.tabs.map((t) => (t.href === PAST_HOME ? { ...t, label: PAST_BESIDE_PROJECTS } : t)) };
+  }
   /* A director (owner, 24 Nov 2026): projects first; Leads and Quotations last, under More. */
   if (isDirector(member)) {
     const order: readonly AppKey[] = ['projects', 'money', 'documents', 'site', 'vendors', 'chats', 'calendar', 'today', 'intros', 'rates', 'team'];
@@ -246,7 +260,8 @@ export function comingSoonApps(member: MemberRole): StudioApp[] {
   if (member.status !== 'ACTIVE' || member.fullSoftware !== false || member.role !== 'OWNER') return [];
   const open = new Set(appsFor(member).map((a) => a.key));
   const full = new Set(appsFor({ ...member, fullSoftware: true }).map((a) => a.key));
-  return APPS.filter((a) => full.has(a.key) && !open.has(a.key));
+  /* Past projects is old records, not a feature to show as coming soon. */
+  return APPS.filter((a) => full.has(a.key) && !open.has(a.key) && a.key !== 'past');
 }
 
 /**

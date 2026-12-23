@@ -95,6 +95,7 @@ const ACTION_LABELS: Record<StudioAction, string> = {
   'lead.settings': 'Change lead settings',
   'team.sales': 'Manage the sales team',
   'quote.build': 'Build quotations',
+  'past.manage': 'Projects (records): payments and their invoices',
 };
 
 /**
@@ -108,6 +109,9 @@ export function roleCan(role: StudioRoleName): string[] {
 
 /** Director (owner, 24 Nov 2026: Anshu Ashis, Chandraveer Kumar): an owner with projects first and leads and quotations read only. */
 export const DIRECTOR_NAME = 'Director';
+/** The records portal (owner, 19 Dec 2026): an accounts member who opens only Projects, joining by email. */
+export const PAST_ONLY_NAME = 'Projects only';
+export const PAST_ONLY_LINE = 'Opens Projects and nothing else: the old projects from the accounts sheet, the day each payment came in, and a tax invoice for every payment. Joins with their email.';
 export const DIRECTOR_LINE = 'Everything the owner has, with projects first on their home. Leads and Quotations sit under More and are read only: they see every lead and quotation and change none.';
 
 /** What a director may do, read off `can` like every other card. */
@@ -141,9 +145,13 @@ export function checkInvite(raw: { name?: unknown; phone?: unknown; role?: unkno
   return { ok: true, invite: { name: cleanName(name), phone, role: raw.role, sites: pickSites(raw.role) ? sites.slice(0, 200) : [] } };
 }
 
-/** Seats in use: signed in at least once and not suspended (`isSeat`). */
-export function seatsUsed(members: { status: StudioMemberStatusName }[]): number {
-  return members.filter(isSeat).length;
+/**
+ * Seats in use: signed in at least once and not suspended (`isSeat`). A
+ * Projects only member (the old projects' records, owner 19 Dec 2026) uses
+ * no seat: they work outside the studio software.
+ */
+export function seatsUsed(members: { status: StudioMemberStatusName; pastOnly?: boolean }[]): number {
+  return members.filter((m) => isSeat(m) && m.pastOnly !== true).length;
 }
 
 export function seatLine(used: number): string {
