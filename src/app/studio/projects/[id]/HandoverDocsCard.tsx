@@ -31,6 +31,16 @@ export async function HandoverDocsCard({ projectId }: { projectId: string }) {
           </Link>
         </div>
       </div>
+      {view.finalQuote ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--s-rule-soft)] px-4 py-2 text-[13.5px]" data-testid="handover-final-quote">
+          <span className="font-semibold">Final quotation {view.finalQuote.number}</span>
+          <span className={`chip ${view.finalQuote.kind === 'Design final' ? 'good' : 'warn'}`}>{view.finalQuote.kind === 'Design final' ? 'Design final' : 'Sales final · no design final saved yet'}</span>
+          <span className="min-w-0 flex-1" />
+          <Link href={view.finalQuote.href} className="acc-t" target="_blank">
+            Open PDF
+          </Link>
+        </div>
+      ) : null}
       {finals.length === 0 ? (
         <p className="muted m-0 px-4 py-3 text-[14px]">No document is marked final yet. The designer marks the final of each in the project&rsquo;s documents.</p>
       ) : (
