@@ -207,7 +207,7 @@ describe('quoteToPlan', () => {
 
   it('builds the same steps from an empty quote', () => {
     const p = quoteToPlan({ lines: [], startOn: START, totalDays: 30, contractPaise: 0, stages: [] });
-    expect(p.stages.map((s) => s.items.length)).toEqual([HAUSPIRE_DESIGN.length, 10, 26, 5, 7]);
+    expect(p.stages.map((s) => s.items.length)).toEqual([HAUSPIRE_DESIGN.length, 10, 26, 5, 8]);
     expect(p.materials).toEqual([]);
     expect(p.payments).toEqual([]);
   });
