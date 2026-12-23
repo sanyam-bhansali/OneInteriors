@@ -72,6 +72,48 @@ export function checkElectricalLines(raw: unknown, items: ReadonlyMap<string, El
 }
 
 /**
+ * A direct final amount (owner, 19 Dec 2026: "a direct final amount section if the quotation was made
+ * earlier"): for a project whose electrical quotation was agreed before the bill maker, outside the
+ * rate list. Staff type a short description, the earlier quotation's reference if any, and the amount
+ * before GST; the bill is that one line, no discount, GST at the project's rate, and goes to the client
+ * to approve like any other. Marked by its unit, so the bill reads "1 lump sum" everywhere it shows.
+ */
+export const DIRECT_UNIT = 'lump sum';
+export const DIRECT_TEXT_MAX = 120;
+export const DIRECT_REF_MAX = 60;
+export const DIRECT_DEFAULT_TEXT = 'Electrical work as per earlier quotation';
+export const DIRECT_REF_PREFIX = 'Earlier quotation ref: ';
+/** Up to ₹1 crore, whole rupees. */
+export const DIRECT_MAX_PAISE = 1_00_00_000 * 100;
+
+/** "1,25,000" → 1 25 000 rupees in paise; null when not a whole-rupee amount above zero. */
+export function parseRupees(raw: unknown): number | null {
+  const s = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.replace(/[₹,\s]/g, '').replace(/\.0{1,2}$/, '') : '';
+  if (!/^\d+$/.test(s)) return null;
+  const p = Number(s) * 100;
+  return p > 0 && p <= DIRECT_MAX_PAISE ? p : null;
+}
+
+export function checkDirectAmount(raw: unknown): { ok: true; line: Omit<ElectricalLine, 'itemId'> & { itemId: null } } | { ok: false; error: string } {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const text = typeof o.description === 'string' ? o.description.replace(/\s+/g, ' ').trim().slice(0, DIRECT_TEXT_MAX) : '';
+  if (text.length < 3) return { ok: false, error: 'Write what the amount is for, like "Electrical work as per earlier quotation".' };
+  const ref = typeof o.reference === 'string' ? o.reference.replace(/\s+/g, ' ').trim().slice(0, DIRECT_REF_MAX) : '';
+  const amountPaise = parseRupees(o.amount);
+  if (amountPaise === null) return { ok: false, error: 'Write the final amount before GST in whole rupees, like 1,25,000.' };
+  return {
+    ok: true,
+    line: { room: WHOLE_HOME, itemId: null, product: text, unitLabel: DIRECT_UNIT, details: null, note: ref ? DIRECT_REF_PREFIX + ref : null, qtyMilli: QTY_SCALE, ratePaise: amountPaise, amountPaise },
+  };
+}
+
+/** A bill made from a direct final amount: its one line carries the direct unit. */
+export const isDirectBill = (lines: readonly { unitLabel: string | null }[]): boolean => lines.length === 1 && lines[0]!.unitLabel === DIRECT_UNIT;
+
+/** The earlier quotation's reference back from a direct line's note. */
+export const directRef = (note: string | null): string => (note?.startsWith(DIRECT_REF_PREFIX) ? note.slice(DIRECT_REF_PREFIX.length) : (note ?? ''));
+
+/**
  * The discount on an electrical bill (owner, 22 Nov 2026: Hauspire's bills
  * take 15% off; "default 15, option to remove or change"): 15% unless the
  * designer changes it, 0 to 50%.
