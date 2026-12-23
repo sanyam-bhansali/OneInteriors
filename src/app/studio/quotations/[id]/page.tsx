@@ -166,6 +166,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
           basedOnId={quote.basedOnId}
           deletable={!viewOnly && quote.status === 'DRAFT' && !quote.issuedOn && !quote.fromMarketplace}
           viewOnly={viewOnly}
+          design={quote.stage === 'DESIGN'}
         />
         )}
       </div>
