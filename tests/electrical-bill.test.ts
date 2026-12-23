@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_DISCOUNT_BPS, WHOLE_HOME, byRoom, checkElectricalLines, electricalAmount, electricalOpen, electricalTotals, parseDiscount, parseQty, qtyWords, spreadOverUnpaid, type ElectricalItem } from '@/modules/project/electrical-rules';
+import { DEFAULT_DISCOUNT_BPS, DIRECT_REF_PREFIX, DIRECT_UNIT, WHOLE_HOME, byRoom, checkDirectAmount, checkElectricalLines, directRef, isDirectBill, parseRupees, electricalAmount, electricalOpen, electricalTotals, parseDiscount, parseQty, qtyWords, spreadOverUnpaid, type ElectricalItem } from '@/modules/project/electrical-rules';
 import { ELECTRICAL_TERMS } from '@/modules/project/electrical-terms';
 import { parseTerms } from '@/modules/studio-quote/document';
 
@@ -181,5 +181,45 @@ describe('open whenever needed after the project is created (owner, 22 Nov 2026)
     expect(bill.match(/electricalOpen\(project\.closedOutAt !== null\)/g)?.length).toBe(2);
     const orders = readFileSync('src/modules/project/change-orders.ts', 'utf8').replace(/\r\n/g, '\n');
     expect(orders).toContain('o.kind === ELECTRICAL\n      ? electricalOpen(project.closedOutAt !== null)');
+  });
+});
+
+/* Owner, 19 Dec 2026: "a direct final amount section if the quotation was made earlier". */
+describe('direct final amount', () => {
+  it('one line: the description, the earlier reference, the amount before GST', () => {
+    const r = checkDirectAmount({ description: '  Electrical work  as per earlier quotation ', reference: ' EQ-12 ', amount: '1,25,000' });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.line).toEqual({ room: WHOLE_HOME, itemId: null, product: 'Electrical work as per earlier quotation', unitLabel: DIRECT_UNIT, details: null, note: `${DIRECT_REF_PREFIX}EQ-12`, qtyMilli: 1000, ratePaise: 1_25_000_00, amountPaise: 1_25_000_00 });
+    expect(qtyWords(r.line.qtyMilli, r.line.unitLabel)).toBe('1 lump sum');
+  });
+
+  it('GST on top at the project rate, no discount, as on any bill', () => {
+    const r = checkDirectAmount({ description: 'Electrical work', amount: '100000' });
+    if (!r.ok) throw new Error(r.error);
+    expect(electricalTotals([r.line], 1800, 0)).toEqual({ workPaise: 1_00_000_00, discountPaise: 0, gstPaise: 18_000_00, totalPaise: 1_18_000_00 });
+  });
+
+  it('no reference is fine; no description or no amount is refused', () => {
+    const r = checkDirectAmount({ description: 'Electrical work', reference: '', amount: '5000' });
+    expect(r.ok && r.line.note).toBe(null);
+    expect(checkDirectAmount({ description: ' ', amount: '5000' })).toMatchObject({ ok: false });
+    expect(checkDirectAmount({ description: 'Electrical work', amount: '' })).toMatchObject({ ok: false });
+    expect(checkDirectAmount({ description: 'Electrical work', amount: '0' })).toMatchObject({ ok: false });
+  });
+
+  it('whole rupees only, up to a crore', () => {
+    expect(parseRupees('₹ 1,25,000')).toBe(1_25_000_00);
+    expect(parseRupees('5000.00')).toBe(5000_00);
+    expect(parseRupees('5000.50')).toBe(null);
+    expect(parseRupees('-5')).toBe(null);
+    expect(parseRupees('1,00,00,001')).toBe(null);
+  });
+
+  it('a direct bill is told apart from a rate-list bill, and its reference read back', () => {
+    expect(isDirectBill([{ unitLabel: DIRECT_UNIT }])).toBe(true);
+    expect(isDirectBill([{ unitLabel: 'point' }])).toBe(false);
+    expect(isDirectBill([{ unitLabel: DIRECT_UNIT }, { unitLabel: DIRECT_UNIT }])).toBe(false);
+    expect(directRef(`${DIRECT_REF_PREFIX}EQ-12`)).toBe('EQ-12');
+    expect(directRef(null)).toBe('');
   });
 });

@@ -19,7 +19,7 @@ import { recordEvent } from './events';
 import { staffOn } from './flow-access';
 import { lockProject } from './payments-flow';
 import { ELECTRICAL_TERMS } from './electrical-terms';
-import { checkElectricalLines, ELECTRICAL, ELECTRICAL_TITLE, electricalOpen, WHOLE_HOME, electricalTotals, parseDiscount, parseQty, type ElectricalItem } from './electrical-rules';
+import { checkDirectAmount, checkElectricalLines, ELECTRICAL, ELECTRICAL_TITLE, electricalOpen, WHOLE_HOME, electricalTotals, parseDiscount, parseQty, type ElectricalItem } from './electrical-rules';
 
 export type ElectricalResult = { ok: true; message: string; id?: string } | { ok: false; error: string };
 
@@ -99,8 +99,16 @@ async function gstOf(studioId: string, p: { designFinalQuoteId: string | null; s
 
 // ── A bill ────────────────────────────────────────────────────
 
-/** Saves the electrical bill as a draft (new, or a draft changed). Rates come from the list, never from the browser. */
-export async function saveElectricalDraft(projectId: string, input: { id?: unknown; lines: unknown; discount?: unknown }, now = new Date()): Promise<ElectricalResult> {
+/**
+ * Saves the electrical bill as a draft (new, or a draft changed). Rates come from the list, never from the browser;
+ * or, with `direct`, the one final amount typed for a quotation made earlier (owner, 19 Dec 2026): no discount,
+ * GST at the project's rate as on every bill.
+ */
+export async function saveElectricalDraft(
+  projectId: string,
+  input: { id?: unknown; lines?: unknown; discount?: unknown; direct?: { description?: unknown; reference?: unknown; amount?: unknown } | null },
+  now = new Date(),
+): Promise<ElectricalResult> {
   const staff = await staffOn(projectId, 'extras.write');
   if (!staff.ok) return staff;
   const project = await prisma.homeProject.findUnique({ where: { id: projectId }, select: { phase: true, closedOutAt: true, paymentPhases: true, designFinalQuoteId: true, signedQuoteId: true } });
@@ -109,12 +117,20 @@ export async function saveElectricalDraft(projectId: string, input: { id?: unkno
   const open = electricalOpen(project.closedOutAt !== null);
   if (!open.ok) return open;
   if (!readSignedStages(project.paymentPhases)) return { ok: false, error: 'This project has no signed payment plan for the electrical bill to land on.' };
-  const items = await activeItems(staff.studioId);
-  if (items.length === 0) return { ok: false, error: 'The electrical rate list is empty. The owner or the design head adds the items first.' };
-  const checked = checkElectricalLines(input.lines, new Map(items.map((i) => [i.id, i])));
+  let checked: { ok: true; lines: { room: string; product: string; details: string | null; note: string | null; unitLabel: string; qtyMilli: number; ratePaise: number; amountPaise: number }[] } | { ok: false; error: string };
+  let discountBps: number | null;
+  if (input.direct) {
+    const d = checkDirectAmount(input.direct);
+    checked = d.ok ? { ok: true, lines: [d.line] } : d;
+    discountBps = 0;
+  } else {
+    const items = await activeItems(staff.studioId);
+    if (items.length === 0) return { ok: false, error: 'The electrical rate list is empty. The owner or the design head adds the items first.' };
+    checked = checkElectricalLines(input.lines, new Map(items.map((i) => [i.id, i])));
+    // 15% off unless the designer changes it (owner, 22 Nov 2026).
+    discountBps = parseDiscount(input.discount);
+  }
   if (!checked.ok) return checked;
-  // 15% off unless the designer changes it (owner, 22 Nov 2026).
-  const discountBps = parseDiscount(input.discount);
   if (discountBps === null) return { ok: false, error: 'The discount is a percent from 0 to 50, like 15.' };
   const terms = await gstOf(staff.studioId, project);
   const totals = electricalTotals(checked.lines, terms.gstBps, discountBps);
@@ -145,7 +161,7 @@ export async function saveElectricalDraft(projectId: string, input: { id?: unkno
         if (o.status !== 'DRAFT') throw new Refused('Only a draft can be changed. Cancel it and make a new one if the client has not answered.');
         await tx.homeChangeOrderLine.deleteMany({ where: { changeOrderId: o.id } });
         await tx.homeChangeOrder.update({ where: { id: o.id }, data: { ...money, lines: { create: lineRows } } });
-        await recordEvent(tx, { projectId, type: 'extra.edited', actor: staff.actor, refId: o.id, at: now, payload: { electrical: true, lines: lineRows.length, totalPaise: totals.totalPaise } });
+        await recordEvent(tx, { projectId, type: 'extra.edited', actor: staff.actor, refId: o.id, at: now, payload: { electrical: true, direct: Boolean(input.direct), lines: lineRows.length, totalPaise: totals.totalPaise } });
         return o.id;
       }
       const last = await tx.homeChangeOrder.findFirst({ where: { projectId }, orderBy: { number: 'desc' }, select: { number: true } });
@@ -154,7 +170,7 @@ export async function saveElectricalDraft(projectId: string, input: { id?: unkno
         select: { id: true },
       });
       await tx.homeChangeOrderEvent.create({ data: { changeOrderId: row.id, fromStatus: null, toStatus: 'DRAFT', actorType: staff.actor.type, actorId: staff.userId, at: now } });
-      await recordEvent(tx, { projectId, type: 'extra.created', actor: staff.actor, refId: row.id, at: now, payload: { electrical: true, lines: lineRows.length, totalPaise: totals.totalPaise } });
+      await recordEvent(tx, { projectId, type: 'extra.created', actor: staff.actor, refId: row.id, at: now, payload: { electrical: true, direct: Boolean(input.direct), lines: lineRows.length, totalPaise: totals.totalPaise } });
       return row.id;
     });
     return { ok: true, id, message: editId ? 'Draft saved.' : 'Saved as a draft. Send it to the client when it is right.' };

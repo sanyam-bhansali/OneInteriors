@@ -78,7 +78,8 @@ const Y = true;
 
 /**
  * The execution team's list (owner, 18 Dec 2026, their sheet "Stage 1 / 2A /
- * 2B / 3" with "Show to client"): 48 steps. Stage 3 is split over our
+ * 2B / 3" with "Show to client"): 48 steps, and a site inventory check after
+ * the provisional handover (20 Dec 2026). Stage 3 is split over our
  * finishing and handover stages. The sheet gave no weights or days: each
  * stage keeps the share it had (civil 23%, carpentry 47%, finishing 17%,
  * handover 11%), each step takes the weight and days of the step it replaces,
@@ -139,9 +140,11 @@ const ROWS: readonly Row[] = [
   step('HANDOVER', S3, 'Final snags closed', 1, '2026-11-01', [42, 58, 68]),
   // The provisional handover (owner, 13 Oct 2026): its tick moves the project to the project closure (lifecycle-rules.ts).
   step('HANDOVER', S3, 'Provisional handover', 2, '2026-11-02', [43, 59, 69], Y),
+  // After the handover, the execution team checks what is left on site (owner, 20 Dec 2026). Not shown to the client.
+  step('HANDOVER', S3, 'Site inventory check', 0.5, '2026-11-02', [43, 59, 69]),
   // Locked until the project handover payment is in (owner, 18 Dec 2026); the project closure (PROJECT_CLOSURE_STEP).
   step('HANDOVER', S3, PROJECT_CLOSURE_STEP, 2, '2026-11-03', [44, 59, 69], Y),
-  step('HANDOVER', S3, 'Final handover with warranty certificate', 2, SHEET_HANDOVER, [45, 60, 70], Y),
+  step('HANDOVER', S3, 'Final handover with warranty certificate', 1.5, SHEET_HANDOVER, [45, 60, 70], Y),
 ];
 
 /** In the sheet's order. Stage order follows `PLAN_KINDS`. */

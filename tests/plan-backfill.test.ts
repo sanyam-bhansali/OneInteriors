@@ -115,7 +115,7 @@ describe('the plan backfill', () => {
 
     const byOps = f.stages.filter((s) => s.projectId === 'by-ops');
     expect(byOps.map((s) => s.actualEnd !== null)).toEqual([true, true, false, false, false]);
-    expect(byOps.map((s) => s.items.create.length)).toEqual([1, 10, 26, 5, 7]);
+    expect(byOps.map((s) => s.items.create.length)).toEqual([1, 10, 26, 5, 8]);
     expect(byOps[1]!.items.create.every((i) => i.doneAt?.getTime() === byOps[1]!.actualEnd!.getTime())).toBe(true);
     expect(byOps[2]!.items.create.every((i) => !i.doneAt)).toBe(true);
   });

@@ -124,8 +124,9 @@ export async function meetingPeople(): Promise<MeetingPerson[]> {
   const m = await me();
   if (!m) return [];
   try {
+    /* A Projects only member (the old projects' records) is not someone to meet (owner, 19 Dec 2026). */
     const rows = await prisma.studioMember.findMany({
-      where: { studioId: m.studioId, status: { in: ['ACTIVE', 'INVITED'] }, id: { not: m.id } },
+      where: { studioId: m.studioId, status: { in: ['ACTIVE', 'INVITED'] }, id: { not: m.id }, pastOnly: false },
       orderBy: { createdAt: 'asc' },
       select: { id: true, role: true, user: PERSON },
     });
@@ -243,7 +244,7 @@ async function sendNotices(memberIds: string[], what: 'asked' | 'accepted' | 'pr
 export async function createMeeting(input: MeetingInput, now = new Date()): Promise<Done & { id?: string }> {
   const m = await writer();
   if ('error' in m) return { ok: false, error: m.error };
-  const others = await prisma.studioMember.findMany({ where: { studioId: m.studioId, status: { in: ['ACTIVE', 'INVITED'] }, id: { not: m.id } }, select: { id: true } });
+  const others = await prisma.studioMember.findMany({ where: { studioId: m.studioId, status: { in: ['ACTIVE', 'INVITED'] }, id: { not: m.id }, pastOnly: false }, select: { id: true } });
   const checked = checkMeeting(input, m.id, new Set(others.map((o) => o.id)), now);
   if (!checked.ok) return checked;
   const v = checked.value;

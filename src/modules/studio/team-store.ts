@@ -104,6 +104,8 @@ export interface TeamPerson {
   designHead: boolean;
   /** An owner who is a director (owner, 24 Nov 2026): projects first, leads and quotations read only. */
   director: boolean;
+  /** An accounts member who opens only Past projects (owner, 19 Dec 2026). */
+  pastOnly: boolean;
 }
 
 export interface TeamView {
@@ -142,6 +144,7 @@ export async function teamView(now = new Date()): Promise<TeamView | null> {
         reportsToId: true,
         designHead: true,
         director: true,
+        pastOnly: true,
         salesRole: { select: { name: true } },
         user: { select: { name: true, phone: true, email: true, locale: true } },
         projects: { select: { homeProjectId: true } },
@@ -180,6 +183,7 @@ export async function teamView(now = new Date()): Promise<TeamView | null> {
       reportsToId: m.role === 'SALES' ? m.reportsToId : null,
       designHead: m.role === 'DESIGNER' && m.designHead,
       director: m.role === 'OWNER' && m.director,
+      pastOnly: m.role === 'ACCOUNTS' && m.pastOnly,
     }))
     .sort((a, b) => order[a.role] - order[b.role]);
 
@@ -245,7 +249,7 @@ function sentLine(delivered: boolean, via: string): string {
  * The seat is used only once they sign in.
  */
 export async function inviteMember(
-  raw: { name?: unknown; phone?: unknown; email?: unknown; role?: unknown; sites?: unknown; salesRoleId?: unknown; reportsToId?: unknown; director?: unknown },
+  raw: { name?: unknown; phone?: unknown; email?: unknown; role?: unknown; sites?: unknown; salesRoleId?: unknown; reportsToId?: unknown; director?: unknown; pastOnly?: unknown },
   baseUrl: string,
 ): Promise<TeamResult> {
   const access = await teamAccess();
@@ -254,7 +258,9 @@ export async function inviteMember(
   if (lead.solo === true) return { ok: false, error: SOLO_SEAT };
 
   /* A director joins with their email (owner, 24 Nov 2026): no mobile number needed. */
-  if (raw.director === true && typeof raw.email === 'string' && raw.email.trim() !== '') return inviteDirectorByEmail(lead, raw, baseUrl);
+  if (raw.director === true && typeof raw.email === 'string' && raw.email.trim() !== '') return inviteByEmail(lead, raw, baseUrl, 'director');
+  /* The records portal (owner, 19 Dec 2026): an accounts member who opens only Projects (the old projects' invoices), by email. */
+  if (raw.pastOnly === true && typeof raw.email === 'string' && raw.email.trim() !== '') return inviteByEmail(lead, raw, baseUrl, 'past');
 
   const check = checkInvite(raw);
   if (!check.ok) return check;
@@ -379,8 +385,9 @@ export async function inviteMember(
  * mailbox, so their membership turns ACTIVE then (magic-link.ts). Only a full
  * owner; the same one-person-one-account rules as a mobile number.
  */
-async function inviteDirectorByEmail(lead: StudioMemberRef, raw: { name?: unknown; email?: unknown }, baseUrl: string): Promise<TeamResult> {
-  if (lead.role !== 'OWNER' || isDirector(lead)) return { ok: false, error: 'Only the owner adds an owner or a director.' };
+/* The same for an accounts member who opens only Projects (owner, 19 Dec 2026; modules/studio-past). */
+async function inviteByEmail(lead: StudioMemberRef, raw: { name?: unknown; email?: unknown }, baseUrl: string, kind: 'director' | 'past'): Promise<TeamResult> {
+  if (lead.role !== 'OWNER' || isDirector(lead)) return { ok: false, error: kind === 'director' ? 'Only the owner adds an owner or a director.' : 'Only the owner adds someone who opens Projects only.' };
   const name = typeof raw.name === 'string' ? raw.name : '';
   if (!isValidName(name)) return { ok: false, error: 'Add their name.' };
   const email = normaliseEmail(String(raw.email ?? '').slice(0, 200));
@@ -402,10 +409,14 @@ async function inviteDirectorByEmail(lead: StudioMemberRef, raw: { name?: unknow
     await prisma.$transaction(async (tx) => {
       const userId = existing?.id ?? (await tx.user.create({ data: { email, name: clean, role: 'STUDIO' }, select: { id: true } })).id;
       const member = await tx.studioMember.create({
-        data: { studioId: lead.studioId, userId, role: 'OWNER', status: 'INVITED', isOwner: true, director: true, invitedById: lead.id, invitedAt: now },
+        data:
+          kind === 'director'
+            ? { studioId: lead.studioId, userId, role: 'OWNER', status: 'INVITED', isOwner: true, director: true, invitedById: lead.id, invitedAt: now }
+            : { studioId: lead.studioId, userId, role: 'ACCOUNTS', status: 'INVITED', isOwner: false, pastOnly: true, invitedById: lead.id, invitedAt: now },
         select: { id: true },
       });
-      await tx.auditLog.create({ data: { actorId: lead.userId, action: 'studio.member.invite', entityType: 'StudioMember', entityId: member.id, after: { role: 'OWNER', director: true, by: 'email' } } });
+      const after = kind === 'director' ? { role: 'OWNER', director: true, by: 'email' } : { role: 'ACCOUNTS', pastOnly: true, by: 'email' };
+      await tx.auditLog.create({ data: { actorId: lead.userId, action: 'studio.member.invite', entityType: 'StudioMember', entityId: member.id, after } });
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return { ok: false, error: 'That email was just added. Refresh the page.' };
@@ -414,9 +425,10 @@ async function inviteDirectorByEmail(lead: StudioMemberRef, raw: { name?: unknow
 
   const sent = await sendDirectorEmail(lead, email, clean, baseUrl);
   const first = clean.split(' ')[0] || clean;
+  const as = kind === 'director' ? 'a director' : 'Projects only';
   return sent
-    ? { ok: true, message: `Added as a director. ${first} gets an email with a link to sign in; after that they sign in with Email at ${STUDIO_SIGN_IN}.` }
-    : { ok: true, message: `Added as a director, but the email could not be sent just now. Press Resend on their row, or ask ${first} to sign in with Email at ${STUDIO_SIGN_IN}.` };
+    ? { ok: true, message: `Added as ${as}. ${first} gets an email with a link to sign in; after that they sign in with Email at ${STUDIO_SIGN_IN}.` }
+    : { ok: true, message: `Added as ${as}, but the email could not be sent just now. Press Resend on their row, or ask ${first} to sign in with Email at ${STUDIO_SIGN_IN}.` };
 }
 
 /** The director's welcome: a seven-day sign-in link to the studio. */
@@ -551,6 +563,23 @@ export async function setDesignHead(memberId: string, on: boolean): Promise<Team
   await prisma.studioMember.update({ where: { id: m.id }, data: { designHead: on } });
   await audit(lead, 'studio.member.design_head', m.id, null, { designHead: on });
   return { ok: true, message: on ? `${m.user.name || 'They'} ${m.user.name ? 'is' : 'are'} the design head now: every project and every designer's load.` : 'Not the design head any more.' };
+}
+
+/**
+ * Past projects only (owner, 19 Dec 2026; modules/studio-past): an accounts
+ * member who opens the Past projects portal and nothing else (surfaces.ts
+ * `mayOpen`, roles.ts `can`). Owner's whole team screen only; only accounts.
+ */
+export async function setPastOnly(memberId: string, on: boolean): Promise<TeamResult> {
+  const access = await teamAccess();
+  if (!access?.full) return { ok: false, error: NOT_ALLOWED };
+  const { lead } = access;
+  const m = await teammate(lead, memberId);
+  if (!m) return { ok: false, error: 'That person is not on your team.' };
+  if (m.role !== 'ACCOUNTS') return { ok: false, error: 'Only an accounts member can be Projects only.' };
+  await prisma.studioMember.update({ where: { id: m.id }, data: { pastOnly: on } });
+  await audit(lead, 'studio.member.past_only', m.id, null, { pastOnly: on });
+  return { ok: true, message: on ? 'Projects only now: they open the old projects and nothing else.' : 'Back to the full accounts screens.' };
 }
 
 async function audit(lead: StudioMemberRef, action: string, entityId: string, before: object | null, after: object | null) {
