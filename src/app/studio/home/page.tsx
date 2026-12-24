@@ -26,6 +26,8 @@ import { SalesCalls, YourList, type ListRow } from './HomeSections';
 import { MyWork } from './MyWork';
 import { MoneyDesk } from './MoneyDesk';
 import { moneyDeskFor } from '@/modules/studio/money-desk';
+import { ExecutionDesk } from './ExecutionDesk';
+import { executionDeskFor } from '@/modules/studio/execution-desk';
 import { workFor } from '@/modules/studio/my-work';
 import { meetingsWaiting } from '@/modules/studio-office/meetings';
 import { mySitesToday, type SiteCard } from '@/modules/project/site-log';
@@ -50,7 +52,7 @@ export const dynamic = 'force-dynamic';
  * already asked the door (`mayOpen`); the counts come from `myToday`, which
  * is scoped to what this person may see (a salesperson's own leads only).
  */
-export default async function StudioHomePage({ searchParams }: { searchParams: Promise<{ tab?: string; work?: string; desk?: string; due?: string }> }) {
+export default async function StudioHomePage({ searchParams }: { searchParams: Promise<{ tab?: string; work?: string; desk?: string; due?: string; exec?: string }> }) {
   const [user, member] = await Promise.all([getCurrentUser(), currentMember()]);
   /* Without the full software site mode is closed, so a supervisor stays here and is told why. */
   if (member?.role === 'SUPERVISOR' && member.fullSoftware !== false) redirect(SITE_HOME);
@@ -133,6 +135,8 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
 
   /* The Money desk (owner, 23 Dec 2026): the home the owner gave this person on the Team page; "Show everything" opens the usual one. */
   const moneyDesk = member && prefs.desk === 'money' && sp.desk !== 'all' ? await moneyDeskFor(member).catch(() => null) : null;
+  /* The Execution desk (owner, 24 Dec 2026): the same, for execution and crews. */
+  const execDesk = member && prefs.desk === 'execution' && sp.desk !== 'all' ? await executionDeskFor(member).catch(() => null) : null;
   const headers = (
     <>
         <header className="top homehead hm-desk" style={{ background: 'transparent', border: 0, padding: '18px 32px' }}>
@@ -183,13 +187,17 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
         </header>
     </>
   );
-  if (moneyDesk)
+  if (moneyDesk || execDesk)
     return (
       <div style={{ minHeight: '100vh', background: 'var(--ground)', color: 'var(--ink)' }}>
         {headers}
         <main className="homemain" style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 32px 64px', display: 'flex', flexDirection: 'column', gap: 28 }}>
           {fresh ? <NewProjects data={fresh} /> : null}
-          <MoneyDesk desk={moneyDesk} greeting={greeting} dateLine={`${dateLine} · ${roleLine}`} tab={sp.due} apps={[...apps, ...moreApps]} />
+          {moneyDesk ? (
+            <MoneyDesk desk={moneyDesk} greeting={greeting} dateLine={`${dateLine} · ${roleLine}`} tab={sp.due} apps={[...apps, ...moreApps]} />
+          ) : execDesk ? (
+            <ExecutionDesk desk={execDesk} greeting={greeting} dateLine={`${dateLine} · ${roleLine}`} tab={sp.exec} apps={[...apps, ...moreApps]} />
+          ) : null}
         </main>
       </div>
     );
