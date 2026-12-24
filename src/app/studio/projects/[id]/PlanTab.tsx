@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { StudioPlan, PlanStageView, PlanStepView, PlanEditResult } from '@/modules/project/plan-edit';
@@ -9,23 +9,16 @@ import {
   gateWords,
   handoverStage,
   isCustomerDelay,
-  moveSentence,
-  overallDelay,
-  planMove,
   reasonWords,
-  type DelayReason,
-  type RuleChange,
-  type RuleStage,
 } from '@/modules/project/project-rules';
-import { findReason, storedReason } from '@/modules/project/delay-reasons';
-import { daysBetween, istDay, shiftWorkingDays, workingDaysBetween } from '@/modules/project/working-days';
+import { istDay, shiftWorkingDays, workingDaysBetween } from '@/modules/project/working-days';
 import { pushFromStep } from '@/modules/project/plan-dates';
 import { doneLabel, parsePercent } from '@/modules/project/step-rules';
 import { isProjectClosureStep } from '@/modules/project/step-template';
 import type { ClosureDue } from '@/modules/project/closure-due';
 import { formatINR } from '@/lib/money';
 import { CustomerSees, OnlyYourTeam } from '../marks';
-import { HandoverDialog, planCalendar, planStages, planSteps, Preview, ReasonSelect, WhyLateDialog } from './PlanDates';
+import { CommitDialog, HandoverDialog, planCalendar, planStages, planSteps, ReasonSelect, StageEndDialog, WhyLateDialog } from './PlanDates';
 import { MilestoneCount, STAR_HINT, StarToggle } from './StarToggle';
 import { newClientRef, uploadFile } from '../../site/lib/queue';
 import { readyPhoto, type ReadyPhoto } from '../../site/lib/photo';
@@ -33,8 +26,8 @@ import {
   addStepAction,
   explainLateStepAction,
   markStageDoneAction,
-  moveDateAction,
   moveStepDayAction,
+  noteStepAction,
   removeStepAction,
   renameStageAction,
   renameStepAction,
@@ -69,24 +62,38 @@ export function PlanTab({ plan, customer }: { plan: StudioPlan; customer: string
   const [toast, setToast] = useState<Toast>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [handing, setHanding] = useState(false);
+  const [committing, setCommitting] = useState(false);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 6000);
     return () => clearTimeout(t);
   }, [toast]);
   const say = (r: PlanEditResult) => setToast(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error });
-  const current = plan.stages.find((s) => s.state === 'now') ?? null;
+  /* Owner, 24 Dec 2026: the design has its own tab, so the plan here is execution's only. */
+  const stages = plan.stages.filter((s) => s.kind !== 'DESIGN');
+  const current = stages.find((s) => s.state === 'now') ?? null;
+  const draft = plan.committedAt === null;
 
   return (
     <section aria-label="Plan" className="flex flex-col gap-4">
-      <Overall plan={plan} customer={customer} onMove={plan.canPlan ? () => setMoving(current?.id ?? plan.stages[0]!.id) : null} onHandover={plan.canPlan && plan.executionPlanned && !plan.overall.handedOver ? () => setHanding(true) : null} />
+      <Overall
+        plan={plan}
+        customer={customer}
+        onMove={plan.canPlan && draft && plan.executionPlanned && stages.length ? () => setMoving(current?.id ?? stages[0]!.id) : null}
+        onHandover={plan.canPlan && plan.executionPlanned && !plan.overall.handedOver ? () => setHanding(true) : null}
+        onCommit={plan.canPlan && draft && plan.executionPlanned ? () => setCommitting(true) : null}
+      />
 
       <div className="card flush">
         <div className="chead">
           <div className="flex flex-col gap-[3px]">
-            <h2>Plan</h2>
+            <h2>Execution plan</h2>
             <span className="muted sm">
-              Hauspire&rsquo;s steps, each worth a share of the project. A stage finishes when its last step in scope is ticked, each with its photo.
+              Hauspire&rsquo;s execution steps, each worth a share of the project. A stage finishes when its last step in scope is ticked, each with its photo. The design&rsquo;s steps are on the{' '}
+              <Link href={`/studio/projects/${plan.projectId}?tab=design`} className="acc-t">
+                Design tab
+              </Link>
+              .
             </span>
           </div>
           {/* The client sees the stages and only the starred steps; the rest stays with the team. */}
@@ -99,7 +106,8 @@ export function PlanTab({ plan, customer }: { plan: StudioPlan; customer: string
           <span>{customer} sees</span>
         </div>
         <ol className="m-0 flex list-none flex-col p-0">
-          {plan.stages.map((s) => (
+          {plan.preExecution.length ? <PreExecutionRow plan={plan} /> : null}
+          {stages.map((s) => (
             <StageRow key={s.id} plan={plan} stage={s} customer={customer} onMove={() => setMoving(s.id)} say={say} />
           ))}
         </ol>
@@ -107,7 +115,8 @@ export function PlanTab({ plan, customer }: { plan: StudioPlan; customer: string
 
       {plan.moves.length ? <Moves plan={plan} customer={customer} /> : null}
 
-      {moving ? <MoveDialog plan={plan} customer={customer} initialStage={moving} onClose={() => setMoving(null)} say={say} /> : null}
+      {moving ? <StageEndDialog plan={plan} customer={customer} stageId={moving} onClose={() => setMoving(null)} say={say} /> : null}
+      {committing ? <CommitDialog plan={plan} customer={customer} onClose={() => setCommitting(false)} say={say} /> : null}
       {handing ? <HandoverDialog plan={plan} customer={customer} onClose={() => setHanding(false)} say={say} /> : null}
 
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
@@ -127,7 +136,7 @@ export function PlanTab({ plan, customer }: { plan: StudioPlan; customer: string
 
 // ── The overall line ───────────────────────────────────────────
 
-function Overall({ plan, customer, onMove, onHandover }: { plan: StudioPlan; customer: string; onMove: (() => void) | null; onHandover: (() => void) | null }) {
+function Overall({ plan, customer, onMove, onHandover, onCommit }: { plan: StudioPlan; customer: string; onMove: (() => void) | null; onHandover: (() => void) | null; onCommit: (() => void) | null }) {
   const o = plan.overall;
   const c = plan.current;
   const stageLine = c ? `${c.name} · ${c.status === 'late' ? `${days(c.lateDays)} late` : 'on track'}` : 'Handed over';
@@ -137,11 +146,29 @@ function Overall({ plan, customer, onMove, onHandover }: { plan: StudioPlan; cus
     <div className="card oi-overall">
       <div className="flex w-full flex-col gap-1.5">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="lbl">Project done</span>
-          <span className="mono text-[22px] font-semibold">{plan.progressPct}%</span>
+          <span className="lbl">Execution done</span>
+          <span className="mono text-[22px] font-semibold">{plan.executionPct}%</span>
         </div>
-        <Bar pct={plan.progressPct} label={`Project ${plan.progressPct}% done`} />
-        <span className={muted}>From the steps ticked, each by its share. {customer} sees this percentage go up as steps are ticked.</span>
+        <Bar pct={plan.executionPct} label={`Execution ${plan.executionPct}% done`} />
+        <span className={muted}>From execution&rsquo;s steps ticked, each by its share. The design&rsquo;s % is on the Design tab.</span>
+        {plan.executionPlanned ? (
+          <dl className="m-0 mt-2 grid grid-cols-3 gap-2 text-[13px]">
+            <div>
+              <dt className={muted}>Execution starts</dt>
+              <dd className="m-0 mono font-semibold">{plan.executionStart ? dayWords(plan.executionStart) : '—'}</dd>
+            </div>
+            <div>
+              <dt className={muted}>{plan.overall.handedOver ? 'Handed over' : 'Handover'}</dt>
+              <dd className="m-0 mono font-semibold">{plan.handoverOn ? dayWords(plan.handoverOn) : '—'}</dd>
+            </div>
+            <div>
+              <dt className={muted}>Total delay</dt>
+              <dd className="m-0 mono font-semibold" style={{ color: plan.delayDays > 0 ? 'var(--bad)' : undefined }}>
+                {plan.committedAt ? (plan.delayDays > 0 ? days(plan.delayDays).replace('day', 'working day') : 'None') : 'After commit'}
+              </dd>
+            </div>
+          </dl>
+        ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap gap-2">
@@ -182,16 +209,34 @@ function Overall({ plan, customer, onMove, onHandover }: { plan: StudioPlan; cus
           <p className={`m-0 ${muted}`}>Worked out from the plan, the ticks and the moved dates. Nobody types it.</p>
         )}
       </div>
-      {onMove || onHandover ? (
+      {onMove || onHandover || onCommit || plan.executionPlanned ? (
         <div className="flex flex-col gap-2">
+          {plan.executionPlanned ? (
+            plan.committedAt ? (
+              <span className="chip good">
+                <span className="dot" />
+                Plan committed {dayWords(istDay(new Date(plan.committedAt)))}
+              </span>
+            ) : (
+              <span className="chip warn">
+                <span className="dot" />
+                Setting the plan · {plan.customerSees ? `${customer} still sees the last plan` : `${customer} sees it after commit`}
+              </span>
+            )
+          ) : null}
+          {onCommit ? (
+            <button type="button" className="btn pri" onClick={onCommit}>
+              Commit plan
+            </button>
+          ) : null}
           {onHandover ? (
-            <button type="button" className="btn pri" onClick={onHandover}>
-              Change handover date
+            <button type="button" className={onCommit ? 'btn ghost' : 'btn pri'} onClick={onHandover}>
+              {plan.committedAt ? 'Move handover' : 'Change handover date'}
             </button>
           ) : null}
           {onMove ? (
             <button type="button" className="btn ghost" onClick={onMove}>
-              Move a stage date
+              Move a stage&rsquo;s end
             </button>
           ) : null}
         </div>
@@ -231,6 +276,39 @@ function Bar({ pct, label }: { pct: number; label: string }) {
     <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={v} className="pbar block w-full">
       <i style={{ width: `${v}%`, background: v >= 100 ? 'var(--good-s)' : 'var(--ink)' }} />
     </span>
+  );
+}
+
+/**
+ * Pre-execution (owner, 24 Dec 2026): the design's handover to the execution
+ * team and the procurement step, on the same days as on the Design tab, so the
+ * execution team sees when the project reaches them. Ticked on the Design tab.
+ */
+function PreExecutionRow({ plan }: { plan: StudioPlan }) {
+  const done = plan.preExecution.filter((s) => s.done).length;
+  return (
+    <li className="oi-stage" data-testid="pre-execution">
+      <div className="oi-prow">
+        <div className="min-w-0">
+          <span className="text-[14.5px] font-semibold">Pre-execution</span>
+          <span className={`block ${muted}`}>
+            {done} of {plan.preExecution.length} done · from the design, ticked on the{' '}
+            <Link href={`/studio/projects/${plan.projectId}?tab=design`} className="acc-t">
+              Design tab
+            </Link>
+          </span>
+        </div>
+        <ul className="m-0 flex list-none flex-col gap-1 p-0 md:col-span-3">
+          {plan.preExecution.map((s) => (
+            <li key={s.id} className="flex flex-wrap items-baseline gap-x-2 text-[13.5px]">
+              <span aria-hidden="true">{s.done ? '✓' : '○'}</span>
+              <span className={s.done ? 'text-[var(--muted)]' : ''}>{s.label}</span>
+              <span className={`mono ${muted}`}>{s.done ? `done ${s.doneOn ? dayWords(s.doneOn) : ''}` : s.plannedOn ? `planned ${dayWords(s.plannedOn)}` : 'not dated'}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </li>
   );
 }
 
@@ -341,9 +419,9 @@ function StageRow({
             {open ? 'Hide steps' : s.completion.open ? `Show steps (${s.completion.open} to do)` : 'Show steps'}
           </button>
         ) : null}
-        {plan.canPlan && s.state !== 'done' && !undated ? (
+        {plan.canPlan && plan.committedAt === null && s.state !== 'done' && !undated ? (
           <button type="button" className="btn ghost sm" onClick={onMove}>
-            Move a date
+            Move its end
           </button>
         ) : null}
         {plan.canTick && s.state !== 'done' && (s.completion.total === 0 || s.completion.complete) ? (
@@ -464,7 +542,7 @@ function Steps({ plan, stage, customer, say }: { plan: StudioPlan; stage: PlanSt
               ),
             )}
           </ul>
-          {plan.canPlan ? (
+          {plan.canPlan && (plan.committedAt === null || design) ? (
             adding === g.group ? (
               <AddStep plan={plan} stage={stage} group={g.group} customer={customer} onDone={(r) => { setAdding(null); if (r) say(r); }} />
             ) : (
@@ -502,6 +580,7 @@ function StepRow({
   onEdit: (() => void) | null;
   onWhy: (() => void) | null;
 }) {
+  const [noting, setNoting] = useState(false);
   const how = st.hasPhoto ? 'photo in the site log' : st.beforeJoining ? 'Done before joining One Interiors' : st.backfilled ? 'done with its stage, no photo' : st.fromVoice ? 'from a voice note' : null;
   const meta = !st.inScope
     ? `Not in scope · ${customer} does not see it`
@@ -549,13 +628,76 @@ function StepRow({
             Untick
           </button>
         ) : null}
+        {plan.canEdit && !noting ? (
+          <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setNoting(true)} aria-label={`${st.note ? 'Change the note on' : 'Add a note to'} ${st.label}`}>
+            {st.note ? 'Note' : '+ Note'}
+          </button>
+        ) : null}
         {onEdit ? (
           <button type="button" className="btn ghost sm" disabled={busy} onClick={onEdit} aria-label={`Edit ${st.label}`}>
             Edit
           </button>
         ) : null}
       </span>
+      {noting ? (
+        <StepNote plan={plan} step={st} onDone={(r) => { setNoting(false); if (r) say(r); }} />
+      ) : st.note ? (
+        <span className="basis-full rounded-[8px] border border-[var(--fill2)] bg-[var(--fill)] px-3 py-2 text-[13px] text-[var(--text2)]" data-testid="step-note">
+          <OnlyYourTeam>
+            <span className="whitespace-pre-wrap">{st.note}</span>
+          </OnlyYourTeam>
+        </span>
+      ) : null}
     </li>
+  );
+}
+
+/** The team's note on a step (owner, 24 Dec 2026): a reminder for the weekly meeting, never the client's. */
+function StepNote({ plan, step, onDone }: { plan: StudioPlan; step: PlanStepView; onDone: (r: PlanEditResult | null) => void }) {
+  const [text, setText] = useState(step.note ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const save = () =>
+    start(async () => {
+      const r = await noteStepAction(plan.projectId, step.id, text);
+      if (r.ok) onDone(r);
+      else setError(r.error);
+    });
+  return (
+    <form
+      className="flex basis-full flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <label htmlFor={`note-${step.id}`} className="text-[12.5px] font-semibold text-[var(--text2)]">
+        Note on this step, only your team sees it
+      </label>
+      <textarea
+        id={`note-${step.id}`}
+        rows={2}
+        maxLength={500}
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="e.g. Special hardware to order for the wardrobe. Check in the weekly meeting."
+        className="w-full resize-y rounded-[8px] border border-[var(--fill2)] bg-[var(--paper)] px-3 py-2 text-[13.5px]"
+      />
+      {error ? (
+        <p role="alert" className="m-0 text-[13.5px] font-medium text-[var(--bad)]">
+          {error}
+        </p>
+      ) : null}
+      <span className="flex gap-2">
+        <button type="submit" className="btn pri sm" disabled={pending}>
+          {pending ? 'Saving…' : 'Save note'}
+        </button>
+        <button type="button" className="btn ghost sm" disabled={pending} onClick={() => onDone(null)}>
+          Cancel
+        </button>
+      </span>
+    </form>
   );
 }
 
@@ -636,7 +778,9 @@ function StepEditor({ plan, step, stage, customer, onDone }: { plan: StudioPlan;
           <>
             {push.days > 0 ? (
               <div className="flex flex-col gap-1 text-[12.5px] font-semibold text-[var(--text2)]">
-                <label htmlFor={`move-why-${step.id}`}>Why is it moving later?</label>
+                <label htmlFor={`move-why-${step.id}`}>
+                  {plan.committedAt ? 'Why is it delayed? Hauspire’s side or the client’s' : 'Why does it take longer? (optional while you set the plan)'}
+                </label>
                 <ReasonSelect id={`move-why-${step.id}`} reasons={plan.reasons} customer={customer} value={why} onChange={setWhy} />
               </div>
             ) : null}
@@ -1090,301 +1234,5 @@ function Moves({ plan, customer }: { plan: StudioPlan; customer: string }) {
         ))}
       </ul>
     </div>
-  );
-}
-
-// ── Move a date ────────────────────────────────────────────────
-
-/** "Waiting on their decision", beside the studio's own reasons. */
-const DECISION = 'DECISION';
-
-function MoveDialog({
-  plan,
-  customer,
-  initialStage,
-  onClose,
-  say,
-}: {
-  plan: StudioPlan;
-  customer: string;
-  initialStage: string;
-  onClose: () => void;
-  say: (r: PlanEditResult) => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  // During design only the design's dates move: execution and the handover are planned when design is complete (owner, 21 Nov 2026).
-  const open = plan.stages.filter((s) => s.state !== 'done' && (plan.executionPlanned || s.kind === 'DESIGN'));
-  const [stageId, setStageId] = useState(open.some((s) => s.id === initialStage) ? initialStage : (open[0]?.id ?? initialStage));
-  const stage = plan.stages.find((s) => s.id === stageId)!;
-  const [field, setField] = useState<'PLANNED_START' | 'PLANNED_END'>('PLANNED_END');
-  const [to, setTo] = useState(stage.plannedEnd);
-  const [choice, setChoice] = useState('');
-  const waiting = plan.decisions.filter((d) => !d.picked);
-  const [decisionId, setDecisionId] = useState(waiting[0]?.id ?? '');
-  const [note, setNote] = useState('');
-  const [shiftLater, setShiftLater] = useState(true);
-  const [confirming, setConfirming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-
-  useEffect(() => {
-    const d = ref.current;
-    if (d && !d.open) d.showModal();
-  }, []);
-
-  const pickStage = (id: string) => {
-    const s = plan.stages.find((x) => x.id === id)!;
-    setStageId(id);
-    setTo(field === 'PLANNED_START' ? s.plannedStart : s.plannedEnd);
-    setConfirming(false);
-  };
-  const pickField = (f: 'PLANNED_START' | 'PLANNED_END') => {
-    setField(f);
-    setTo(f === 'PLANNED_START' ? stage.plannedStart : stage.plannedEnd);
-    setConfirming(false);
-  };
-
-  const cal = useMemo(() => planCalendar(plan), [plan]);
-  const picked = findReason(plan.reasons, choice);
-  const reason: DelayReason | null = choice === DECISION ? 'CUSTOMER_CHANGE' : picked ? storedReason(picked) : null;
-  const reasonLabel = picked?.label ?? null;
-  const linked = choice === DECISION && decisionId ? decisionId : null;
-  const rules = planStages(plan);
-  const result = planMove(rules, { stageId, field, to, reason: reason ?? 'OTHER', shiftLater: field === 'PLANNED_END' && shiftLater }, cal);
-
-  const preview = (() => {
-    if (!result.ok || !reason) return null;
-    const rows = result.plan.rows;
-    const lead = rows[0]!;
-    const hand = rows.find((r, i) => i > 0 && r.field === 'HANDOVER');
-    const sentence = moveSentence({ stageName: stage.name, field: lead.field, from: lead.from, to: lead.to, reason, reasonLabel, decisionId: linked, handoverTo: hand?.to ?? null });
-    const next = new Map(result.plan.stages.map((s) => [s.stageId, s]));
-    const after: RuleStage[] = rules.map((r) => {
-      const n = next.get(r.id);
-      return n ? { ...r, plannedStart: n.plannedStart, plannedEnd: n.plannedEnd } : r;
-    });
-    const at = new Date();
-    const changes: RuleChange[] = [...plan.changes, ...rows.map((r) => ({ ...r, reason, reasonLabel, decisionId: linked, at }))];
-    return { sentence, overall: overallDelay(after, changes, plan.today, cal, plan.executionPlannedAt ? new Date(plan.executionPlannedAt) : null), later: result.plan.stages.length - 1 };
-  })();
-
-  const shift = daysBetween(field === 'PLANNED_START' ? stage.plannedStart : stage.plannedEnd, to);
-
-  const close = () => {
-    ref.current?.close();
-    onClose();
-  };
-
-  const review = () => {
-    setError(null);
-    if (!choice) return setError('Pick why the date is moving. It decides whose delay it is.');
-    if (choice === DECISION && !decisionId) return setError('Pick which decision is late.');
-    if (!result.ok) return setError(result.error);
-    setConfirming(true);
-  };
-
-  const save = () =>
-    start(async () => {
-      const r = await moveDateAction({
-        projectId: plan.projectId,
-        stageId,
-        field,
-        to,
-        reason: choice === DECISION ? 'CUSTOMER_CHANGE' : choice,
-        decisionId: linked,
-        note,
-        shiftLater: field === 'PLANNED_END' && shiftLater,
-      });
-      if (r.ok) {
-        say(r);
-        close();
-      } else {
-        setConfirming(false);
-        setError(r.error);
-      }
-    });
-
-  const label = 'mb-1.5 block text-[13px] font-semibold text-[var(--text2)]';
-  return (
-    <dialog
-      ref={ref}
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      aria-labelledby="move-title"
-      className="m-auto w-[min(640px,calc(100vw-24px))] max-h-[calc(100vh-24px)] overflow-y-auto rounded-[16px] border bg-[var(--paper)] p-0 text-[var(--ink)] shadow-2xl backdrop:bg-[rgba(var(--sh),0.38)]"
-    >
-      <div className="flex flex-col gap-5 p-5 sm:p-6">
-        <div className="flex items-start justify-between gap-3">
-          <h2 id="move-title" className="m-0 text-[19px] font-semibold">
-            Move a date
-          </h2>
-          <button type="button" onClick={close} className="btn ghost sm" aria-label="Close without moving">
-            Close
-          </button>
-        </div>
-
-        {confirming && preview ? (
-          <div className="flex flex-col gap-4">
-            <p className="m-0 text-[16px] leading-relaxed">
-              Move {stage.name}&rsquo;s {field === 'PLANNED_START' ? 'start' : 'end'} from{' '}
-              <b>{dayWords(field === 'PLANNED_START' ? stage.plannedStart : stage.plannedEnd)}</b> to <b>{dayWords(to)}</b>
-              {preview.later > 0 ? `, and ${preview.later} later stage${preview.later === 1 ? '' : 's'} with it` : ''}?
-            </p>
-            <Preview customer={customer} sentence={preview.sentence} overall={preview.overall} />
-            <p className={`m-0 ${muted}`}>{customer}&rsquo;s app changes straight away. The old date stays in the history; nothing is overwritten.</p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn pri lg" disabled={pending} onClick={save} autoFocus>
-                {pending ? 'Moving…' : 'Yes, move it'}
-              </button>
-              <button type="button" className="btn ghost lg" disabled={pending} onClick={() => setConfirming(false)}>
-                Go back
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="move-stage" className={label}>
-                  Stage
-                </label>
-                <select
-                  id="move-stage"
-                  value={stageId}
-                  onChange={(e) => pickStage(e.target.value)}
-                  className="min-h-[44px] w-full rounded-[8px] border border-[var(--fill2)] bg-[var(--paper)] px-3 text-[15px]"
-                >
-                  {open.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <fieldset className="m-0 border-0 p-0">
-                <legend className={label}>Which date</legend>
-                <div className="flex gap-2">
-                  {(['PLANNED_END', 'PLANNED_START'] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      aria-pressed={field === f}
-                      onClick={() => pickField(f)}
-                      className="min-h-[44px] flex-1 rounded-[8px] border px-3 text-[14.5px] font-medium"
-                      style={field === f ? { borderColor: 'var(--acc)', background: 'var(--acc-soft)', color: 'var(--acc)' } : { borderColor: 'var(--fill2)' }}
-                    >
-                      {f === 'PLANNED_END' ? (stage.kind === 'HANDOVER' ? 'Handover day' : 'Ends') : 'Starts'}
-                    </button>
-                  ))}
-                </div>
-              </fieldset>
-            </div>
-
-            <div>
-              <label htmlFor="move-to" className={label}>
-                New date{' '}
-                <span className="font-normal text-[var(--muted)]">
-                  (now {dayWords(field === 'PLANNED_START' ? stage.plannedStart : stage.plannedEnd)}
-                  {shift !== 0 ? `, ${shift > 0 ? `${days(shift)} later` : `${days(-shift)} earlier`}` : ''})
-                </span>
-              </label>
-              <input
-                id="move-to"
-                type="date"
-                value={to}
-                onChange={(e) => {
-                  setTo(e.target.value);
-                  setError(null);
-                }}
-                className="min-h-[44px] w-full rounded-[8px] border border-[var(--fill2)] bg-[var(--paper)] px-3 text-[15px] sm:w-[240px]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="move-why" className={label}>
-                Why is it moving?
-              </label>
-              <ReasonSelect
-                id="move-why"
-                reasons={plan.reasons}
-                customer={customer}
-                value={choice}
-                onChange={(v) => {
-                  setChoice(v);
-                  setError(null);
-                }}
-                extra={waiting.length ? { value: DECISION, label: `Waiting on ${customer}'s decision` } : null}
-              />
-              {choice === DECISION ? (
-                <div className="mt-3">
-                  <label htmlFor="move-decision" className={label}>
-                    Which decision
-                  </label>
-                  <select
-                    id="move-decision"
-                    value={decisionId}
-                    onChange={(e) => setDecisionId(e.target.value)}
-                    className="min-h-[44px] w-full rounded-[8px] border border-[var(--fill2)] bg-[var(--paper)] px-3 text-[15px]"
-                  >
-                    {waiting.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.title} · due {dayWords(d.dueOn)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : null}
-            </div>
-
-            {field === 'PLANNED_END' && open.findIndex((s) => s.id === stageId) < open.length - 1 ? (
-              <label className="flex min-h-[44px] cursor-pointer items-center gap-3 text-[14.5px]">
-                <input type="checkbox" checked={shiftLater} onChange={(e) => setShiftLater(e.target.checked)} className="h-5 w-5 accent-[var(--acc)]" />
-                Move the later stages by the same number of days
-              </label>
-            ) : null}
-
-            <OnlyYourTeam title="Only your team · a note on why (optional)">
-              <label htmlFor="move-note" className="sr-only">
-                A note for your team
-              </label>
-              <textarea
-                id="move-note"
-                rows={2}
-                maxLength={500}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. Laminate batch held at the depot. Never shown to the customer."
-                className="w-full resize-y rounded-[8px] border border-[var(--fill2)] bg-[var(--paper)] px-3 py-2 text-[13.5px]"
-              />
-            </OnlyYourTeam>
-
-            {preview ? (
-              <Preview customer={customer} sentence={preview.sentence} overall={preview.overall} />
-            ) : (
-              <p className={`m-0 rounded-[10px] border border-dashed border-[var(--fill2)] p-3 ${muted}`}>
-                {result.ok ? `Pick why it is moving to see exactly what ${customer} will read.` : result.error}
-              </p>
-            )}
-
-            {error ? (
-              <p role="alert" className="m-0 text-[14px] font-medium text-[var(--bad)]">
-                {error}
-              </p>
-            ) : null}
-
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn pri lg" onClick={review}>
-                Review the move
-              </button>
-              <button type="button" className="btn ghost lg" onClick={close}>
-                Cancel
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </dialog>
   );
 }

@@ -63,7 +63,7 @@ import {
   type StageStatus,
 } from './project-rules';
 import { findReason, readReasons, storedReason, type ReasonSide, type StudioReason } from './delay-reasons';
-import { checkStepDay, pushFromStep, shiftAfter, spreadHandover, stepGap, STEP_DAYS_MAX, weightForDays, type DatesPlan, type PlanStepDay } from './plan-dates';
+import { checkStepDay, pushFromStep, shiftAfter, spreadHandover, stepGap, STEP_DAYS_MAX, stretchStage, weightForDays, type DatesPlan, type PlanStepDay } from './plan-dates';
 import { bpToPct, checkGroup, checkLabel, checkRemove, checkScope, checkWeight, progressOf } from './step-rules';
 import { countedSteps, photosByStage, settleStageAfterTicks, shiftStepsWithStage, writeDone } from './stage-settle';
 import { calendarOf, dayFromDb, dayToDb, EVERY_DAY, istDay, shiftWorkingDays, workingDaysBetween } from './working-days';
@@ -87,6 +87,7 @@ export const STEPS_PER_STAGE_MAX = 60;
 
 const isKind = (k: string): k is PlanKind => (PLAN_KINDS as readonly string[]).includes(k);
 const day = (d: Date) => istDay(d);
+const later = (a: string, b: string) => (a > b ? a : b);
 const GONE = 'That step is not on this plan any more. Reload the page.';
 
 // ── Move a date ───────────────────────────────────────────────
@@ -146,6 +147,9 @@ export async function moveDate(input: MoveDateInput, now = new Date()): Promise<
   const note = (input.note ?? '').replace(/\r\n/g, '\n').trim();
   if (note.length > NOTE_MAX) return { ok: false, error: `Keep the note under ${NOTE_MAX} characters.` };
   if (input.field !== 'PLANNED_START' && input.field !== 'PLANNED_END') return { ok: false, error: 'Pick which date is moving.' };
+  /* An execution stage (owner, 24 Dec 2026): its start stays and its end moves, with its days shared again by weight. */
+  const kind = await prisma.homeProjectStage.findFirst({ where: { id: input.stageId, projectId: input.projectId }, select: { kind: true } });
+  if (kind && kind.kind !== 'DESIGN') return moveStageEnd(input, check.member.userId, note, now);
   const decisionId = input.decisionId || null;
   /* One of the studio's reasons (delay-reasons.ts), or a late decision of the customer's. */
   const picked = decisionId || isDelayReason(input.reason) ? null : findReason(await reasonsFor(input.projectId), input.reason);
@@ -225,6 +229,31 @@ export async function moveDate(input: MoveDateInput, now = new Date()): Promise<
   };
 }
 
+/**
+ * An execution stage's end on a new day (owner, 24 Dec 2026, plan-dates.ts
+ * `stretchStage`): its start stays, its open steps share its days again by
+ * weight, and everything after it moves by the same working days. Only while
+ * the plan is being set; a reason is optional then.
+ */
+async function moveStageEnd(input: MoveDateInput, byId: string, note: string, now: Date): Promise<PlanEditResult> {
+  const p = await datedPlan(input.projectId, now);
+  if (!p.dated) return { ok: false, error: EXECUTION_UNDATED };
+  if (p.committed) return { ok: false, error: COMMITTED_ONLY_DELAY };
+  if (input.field !== 'PLANNED_END') return { ok: false, error: 'A stage keeps its start. Move its end, or the end of the stage before it.' };
+  const r = stretchStage(p.stages, p.steps, input.stageId, input.to, p.today, p.cal);
+  if (!r.ok) return r;
+  const picked = findReason(await reasonsFor(input.projectId), input.reason);
+  const why: Why = picked ? { reason: storedReason(picked), label: picked.label, note: note || null } : { ...PLANNING, note: note || null };
+  const actor: ProjectActor = { type: 'STUDIO', id: byId };
+  await prisma.$transaction((tx) => writeDates(tx, input.projectId, r.plan, why, byId, actor, now));
+  const name = p.stages.find((s) => s.id === input.stageId)?.name ?? 'The stage';
+  const later = r.plan.stages.length - 1;
+  return {
+    ok: true,
+    message: `${name} now ends ${dayWords(input.to)}, ${workDays(r.days)} ${r.days > 0 ? 'more' : 'less'}. Its start stays and its steps shared the days by weight${later > 0 ? `; ${later} later stage${later === 1 ? '' : 's'} moved ${workDays(r.days)}` : ''}.${handoverWords(r.plan)}`,
+  };
+}
+
 // ── Stages done ───────────────────────────────────────────────
 
 /**
@@ -271,12 +300,13 @@ export async function renameStage(projectId: string, stageId: string, name: stri
 // ── Dates that follow from a change (plan-dates.ts) ───────────
 
 /** The plan as the date rules read it: its stages, every step in plan order, the calendar, and whether execution is dated. */
-async function datedPlan(projectId: string, now: Date) {
+async function datedPlan(projectId: string, now: Date, db: Tx = prisma) {
   const [p, cal] = await Promise.all([
-    prisma.homeProject.findUnique({
+    db.homeProject.findUnique({
       where: { id: projectId },
       select: {
         executionPlannedAt: true,
+        planCommittedAt: true,
         stages: {
           orderBy: { sortOrder: 'asc' },
           select: {
@@ -296,9 +326,9 @@ async function datedPlan(projectId: string, now: Date) {
   const rows = p?.stages ?? [];
   const stages = rows.map(toRule);
   const steps: PlanStepDay[] = rows.flatMap((s) =>
-    s.items.map((i) => ({ id: i.id, stageId: s.id, done: i.doneAt !== null, inScope: i.inScope, day: i.plannedOn ? dayFromDb(i.plannedOn) : null })),
+    s.items.map((i) => ({ id: i.id, stageId: s.id, done: i.doneAt !== null, inScope: i.inScope, day: i.plannedOn ? dayFromDb(i.plannedOn) : null, weightBp: i.weightBp })),
   );
-  return { rows, stages, steps, cal, today: istDay(now), dated: p?.executionPlannedAt != null };
+  return { rows, stages, steps, cal, today: istDay(now), dated: p?.executionPlannedAt != null, committed: p?.planCommittedAt != null };
 }
 
 type Tx = Prisma.TransactionClient;
@@ -306,16 +336,28 @@ interface Why {
   reason: DelayReason;
   label: string | null;
   note: string | null;
+  /** The client's own change (a paid scope, a hold): kept for the customer even before commit. */
+  always?: boolean;
+  /** Extra fields for the `date.moved` event (the change order or hold it came from). */
+  ref?: Record<string, string>;
 }
 const TAKEN_OUT: Why = { reason: 'OTHER', label: 'Work taken out of the plan', note: null };
 const PUT_BACK: Why = { reason: 'OTHER', label: 'Work put back in the plan', note: null };
 const AHEAD: Why = { reason: 'OTHER', label: 'Work ahead of plan', note: null };
+/* A move while the plan is still being set, with no reason given: writeDates keeps no row for it. */
+const PLANNING: Why = { reason: 'OTHER', label: 'Plan being set', note: null };
+
+/** Once committed (owner, 24 Dec 2026), the plan changes only by a step's delay. */
+export const COMMITTED_ONLY_DELAY = 'This plan is committed. Now only a step can be delayed, with its reason: edit the step that is running late.';
 
 /** Writes new dates: the stages and steps, one append-only row per stage date, and one `date.moved` event. */
 async function writeDates(tx: Tx, projectId: string, plan: DatesPlan, why: Why, byId: string, actor: ProjectActor, now: Date): Promise<void> {
   for (const s of plan.stages)
     await tx.homeProjectStage.update({ where: { id: s.stageId }, data: { plannedStart: dayToDb(s.plannedStart), plannedEnd: dayToDb(s.plannedEnd) } });
   for (const st of plan.steps) await tx.homeChecklistItem.update({ where: { id: st.id }, data: { plannedOn: dayToDb(st.day) } });
+  /* First-time planning (owner, 24 Dec 2026): until the plan is committed a move is the plan being set, not a delay. No row, nothing for the customer. */
+  const p = await tx.homeProject.findUnique({ where: { id: projectId }, select: { planCommittedAt: true } });
+  if (!p?.planCommittedAt && !why.always) return;
   let leadId: string | null = null;
   for (const [i, r] of plan.rows.entries()) {
     const row = await tx.homeProjectDateChange.create({
@@ -343,7 +385,7 @@ async function writeDates(tx: Tx, projectId: string, plan: DatesPlan, why: Why, 
       type: 'date.moved',
       actor,
       refId: leadId,
-      payload: { stageId: lead.stageId, field: lead.field, days: plan.handoverDays, rows: plan.rows.length, reason: why.reason, customer: why.reason === 'CUSTOMER_CHANGE' },
+      payload: { stageId: lead.stageId, field: lead.field, days: plan.handoverDays, rows: plan.rows.length, reason: why.reason, customer: why.reason === 'CUSTOMER_CHANGE', ...why.ref },
       at: now,
     });
 }
@@ -378,15 +420,43 @@ export async function moveHandover(projectId: string, input: { to: string; reaso
   const note = noteOf(input.note);
   if (!note.ok) return note;
   const reason = findReason(await reasonsFor(projectId), input.reason);
-  if (!reason) return { ok: false, error: 'Pick why the handover is moving. It decides whose delay it is.' };
   const p = await datedPlan(projectId, now);
   if (!p.dated) return { ok: false, error: EXECUTION_UNDATED };
+  /* After commit (owner, 24 Dec 2026) a manual handover move always says why: Hauspire's side or the client's. */
+  if (p.committed && !reason) return { ok: false, error: 'This plan is committed: pick why the handover moves, Hauspire’s side or the client’s.' };
   const r = spreadHandover(p.stages, p.steps, input.to, p.today, p.cal);
   if (!r.ok) return r;
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
-  await prisma.$transaction((tx) => writeDates(tx, projectId, r.plan, { reason: storedReason(reason), label: reason.label, note: note.note }, check.member.userId, actor, now));
+  await prisma.$transaction((tx) => writeDates(tx, projectId, r.plan, reason ? { reason: storedReason(reason), label: reason.label, note: note.note } : { ...PLANNING, note: note.note }, check.member.userId, actor, now));
   const n = r.plan.steps.length;
-  return { ok: true, message: `${handoverWords(r.plan).trim()} ${n} open step${n === 1 ? '' : 's'} moved in proportion. The customer's app shows the new date now.` };
+  return {
+    ok: true,
+    message: `${handoverWords(r.plan).trim()} Execution keeps its start; ${n} open step${n === 1 ? '' : 's'} shared the days again by weight.${p.committed ? " The customer's app shows the new date now." : ''}`,
+  };
+}
+
+/**
+ * The client's change moves the handover (owner, 24 Dec 2026): a paid
+ * additional scope's days, or the days a project was on hold for the client.
+ * The handover moves later by those working days; execution keeps its start
+ * and every open step shares the days again by its weight. Never a slide of
+ * the whole plan. Null when execution is not dated yet or has no open
+ * handover: the caller moves the plan its old way.
+ */
+export async function extendHandoverForClient(
+  tx: Tx,
+  input: { projectId: string; days: number; note: string; byId: string; actor: ProjectActor; now: Date; ref: Record<string, string> },
+): Promise<number | null> {
+  if (input.days <= 0) return 0;
+  const p = await datedPlan(input.projectId, input.now, tx);
+  const hand = handoverStage(p.stages);
+  if (!p.dated || !hand || hand.kind === 'DESIGN' || hand.actualEnd !== null) return null;
+  // From the planned handover, or from today when that day has gone by.
+  const base = hand.plannedEnd > p.today ? hand.plannedEnd : p.today;
+  const r = spreadHandover(p.stages, p.steps, shiftWorkingDays(base, input.days, p.cal), p.today, p.cal);
+  if (!r.ok) return null;
+  await writeDates(tx, input.projectId, r.plan, { reason: 'CUSTOMER_CHANGE', label: null, note: input.note, always: true, ref: input.ref }, input.byId, input.actor, input.now);
+  return input.days;
 }
 
 /**
@@ -415,8 +485,9 @@ export async function moveStepDay(projectId: string, stepId: string, to: string,
   const push = pushFromStep(p.stages, p.steps, stepId, to, p.today, p.cal);
   const later = !!push && push.days > 0;
   const reason = later ? findReason(await reasonsFor(projectId), input.reason) : null;
-  if (later && !reason) return { ok: false, error: 'Pick why this step is moving later. It decides whose delay it is.' };
-  const why: Why | null = !push ? null : reason ? { reason: storedReason(reason), label: reason.label, note: note.note } : { ...AHEAD, note: note.note };
+  /* While the plan is being set a reason is optional (owner, 24 Dec 2026); after commit a delay always says why. */
+  if (later && !reason && p.committed) return { ok: false, error: 'Pick why this step is delayed: Hauspire’s side or the client’s. The client sees their side’s reason; ours stays with the team.' };
+  const why: Why | null = !push ? null : reason ? { reason: storedReason(reason), label: reason.label, note: note.note } : { ...(later ? PLANNING : AHEAD), note: note.note };
   const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
   await prisma.$transaction(async (tx) => {
     await recordEvent(tx, { projectId, type: 'step.moved', actor, refId: stepId, payload: { from, to, ...(push ? { days: push.days } : {}), ...(reason ? { reason: reason.id } : {}) }, at: now });
@@ -618,12 +689,13 @@ export async function addStep(
   const stage = p.rows.find((s) => s.id === input.stageId);
   if (!stage) return { ok: false, error: 'That stage is not on this plan any more. Reload the page.' };
   if (stage.items.length >= STEPS_PER_STAGE_MAX) return { ok: false, error: `A stage holds up to ${STEPS_PER_STAGE_MAX} steps.` };
+  /* Owner, 24 Dec 2026: steps are not added once the plan is committed; a note on the step holds the extra work. */
+  if (p.committed && stage.kind !== 'DESIGN') return { ok: false, error: 'This plan is committed, so no step is added. Put the extra work in a note on the step it belongs to, and delay that step if it needs days.' };
   const reason = days > 0 ? findReason(await reasonsFor(projectId), input.reason) : null;
   if (days > 0) {
     if (stage.kind === 'DESIGN') return { ok: false, error: 'Add days to the design on the Design tab.' };
     if (!p.dated) return { ok: false, error: EXECUTION_UNDATED };
     if (stage.actualEnd) return { ok: false, error: `${stage.name} is done. Reopen it before adding days to it.` };
-    if (!reason) return { ok: false, error: 'Pick why this step is needed. It decides whose days they are.' };
   }
   const after = input.afterStepId === null ? null : stage.items.find((i) => i.id === input.afterStepId && i.room === group.group);
   if (after === undefined) return { ok: false, error: GONE };
@@ -650,7 +722,7 @@ export async function addStep(
       select: { id: true },
     });
     await recordEvent(tx, { projectId, type: 'step.added', actor, refId: made.id, payload: { stageId: stage.id, weightBp, days, ...(reason ? { reason: reason.id } : {}) } });
-    if (dates && reason) await writeDates(tx, projectId, dates, { reason: storedReason(reason), label: reason.label, note: note.note }, check.member.userId, actor, now);
+    if (dates) await writeDates(tx, projectId, dates, reason ? { reason: storedReason(reason), label: reason.label, note: note.note } : { ...PLANNING, note: note.note }, check.member.userId, actor, now);
     // A stage that was done has an open step now.
     await settleStageAfterTicks(tx, projectId, stage.id, actor, now);
   });
@@ -675,6 +747,49 @@ export async function removeStep(projectId: string, stepId: string, now = new Da
     await settleStageAfterTicks(tx, projectId, step.stageId, actor, now);
   });
   return { ok: true, message: `Removed “${step.label}”. Its weight is shared across the other steps.${handoverWords(dates)}` };
+}
+
+// ── Commit plan and notes (owner, 24 Dec 2026) ───────────────
+
+/** The word typed to commit, so a stray click never does. */
+export const COMMIT_WORD = 'COMMIT';
+
+/**
+ * Commits the execution plan: from now the customer sees its dates, moves are
+ * delays with a reason, and total delay counts from today's handover date.
+ * Once only. The owner, with the word typed.
+ */
+export async function commitPlan(projectId: string, typed: string, now = new Date()): Promise<PlanEditResult> {
+  const check = await ownerOn(projectId);
+  if (!check.ok) return check;
+  if (typed.trim().toUpperCase() !== COMMIT_WORD) return { ok: false, error: `Type ${COMMIT_WORD} to commit the plan.` };
+  const p = await datedPlan(projectId, now);
+  if (!p.dated) return { ok: false, error: EXECUTION_UNDATED };
+  if (p.committed) return { ok: false, error: 'This plan is committed already.' };
+  const hand = handoverStage(p.stages);
+  if (!hand || hand.kind === 'DESIGN') return { ok: false, error: 'This project has no handover on its plan.' };
+  const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
+  await prisma.$transaction(async (tx) => {
+    await tx.homeProject.update({ where: { id: projectId }, data: { planCommittedAt: now, planCommittedHandover: dayToDb(hand.plannedEnd) } });
+    await recordEvent(tx, { projectId, type: 'plan.committed', actor, payload: { handover: hand.plannedEnd }, at: now });
+  });
+  return { ok: true, message: `Plan committed, handover ${dayWords(hand.plannedEnd)}. The client sees it now. From here a step is delayed with its reason.` };
+}
+
+/** The team's note on a step: a reminder for the weekly meeting. Never sent to the customer. Empty clears it. */
+export async function noteStep(projectId: string, stepId: string, text: string): Promise<PlanEditResult> {
+  const check = await memberOnProject(projectId, 'plan.edit');
+  if (!check.ok) return check;
+  const note = noteOf(text);
+  if (!note.ok) return note;
+  const { step } = await stepOn(projectId, stepId);
+  if (!step) return { ok: false, error: GONE };
+  const actor: ProjectActor = { type: 'STUDIO', id: check.member.userId };
+  await prisma.$transaction(async (tx) => {
+    await tx.homeChecklistItem.update({ where: { id: step.id }, data: { teamNote: note.note } });
+    await recordEvent(tx, { projectId, type: 'step.noted', actor, refId: step.id, payload: { cleared: note.note === null } });
+  });
+  return { ok: true, message: note.note ? `Note saved on “${step.label}”. Only your team sees it.` : `Note cleared from “${step.label}”.` };
 }
 
 // ── The Plan tab's read ───────────────────────────────────────
@@ -706,7 +821,21 @@ export interface PlanStepView {
   lateBy: number;
   /** Why it was late, once somebody said. */
   late: { label: string; side: ReasonSide } | null;
+  /** The team's own note (owner, 24 Dec 2026). Never the customer's. */
+  note: string | null;
 }
+
+/** A design step shown on the execution plan too (owner, 24 Dec 2026): ticked on the Design tab. */
+export interface PreExecutionStep {
+  id: string;
+  label: string;
+  plannedOn: string | null;
+  done: boolean;
+  doneOn: string | null;
+}
+
+/** The design steps the execution team also follows, by name. */
+export const PRE_EXECUTION_STEPS: readonly ((label: string) => boolean)[] = [(l) => /^handover to execution team/i.test(l), (l) => /^material procurement/i.test(l)];
 
 export interface PlanStageView extends StageStatus {
   /** The client is not shown its last move: one that started on the design stage (the client reads no design date; tracker-view.ts). */
@@ -765,6 +894,21 @@ export interface StudioPlan {
    * it (the handover payment first). Null without a closure step, a signed plan, or the right to read payments.
    */
   closureDue: ClosureDue | null;
+  /** Commit plan (owner, 24 Dec 2026): null while the plan is being set. */
+  committedAt: string | null;
+  /** The handover day as committed; total delay counts from it. */
+  committedHandover: string | null;
+  /** The customer sees the plan: committed, or a project already running before Commit plan. */
+  customerSees: boolean;
+  /** Whole percent of execution done: its own steps only, not the design's. */
+  executionPct: number;
+  /** Execution's first day and the handover (planned, or the day it was handed over). */
+  executionStart: string | null;
+  handoverOn: string | null;
+  /** Working days the handover is behind the committed one (or today, once that day has passed undone). 0 before commit. */
+  delayDays: number;
+  /** "Handover to execution team" and the procurement step, from the design. */
+  preExecution: PreExecutionStep[];
 }
 
 export type StudioPlanResult = { ok: true; plan: StudioPlan | null } | { ok: false; error: string };
@@ -789,7 +933,7 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
           actualEnd: true,
           items: {
             orderBy: { sortOrder: 'asc' },
-            select: { id: true, room: true, label: true, weightBp: true, inScope: true, plannedOn: true, doneAt: true, doneSource: true, donePhotoId: true, customerMilestone: true },
+            select: { id: true, room: true, label: true, weightBp: true, inScope: true, plannedOn: true, doneAt: true, doneSource: true, donePhotoId: true, customerMilestone: true, teamNote: true },
           },
         },
       },
@@ -801,6 +945,10 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
       decisions: { orderBy: { dueOn: 'asc' }, select: { id: true, title: true, dueOn: true, chosenIndex: true } },
       holds: { where: { status: 'ON' }, take: 1, select: { id: true } },
       executionPlannedAt: true,
+      planCommittedAt: true,
+      planCommittedHandover: true,
+      planShownBeforeCommit: true,
+      provisionalHandoverAt: true,
     },
   });
   if (!p) return { ok: false, error: 'That project is not one of yours.' };
@@ -810,7 +958,10 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
   const cal = calendarOf({ workingDays: p.introduction.studio.workingDays, holidays: p.introduction.studio.holidays });
   const today = istDay(now);
   const stages = stored.map(toRule);
-  const changes: RuleChange[] = p.dateChanges.map((c) => ({
+  /* Owner, 24 Dec 2026: a move counts as a delay only after the plan is committed; before, the plan is being set. */
+  const committedAt = p.planCommittedAt;
+  const counted = committedAt ? p.dateChanges.filter((c) => c.at >= committedAt) : [];
+  const changes: RuleChange[] = counted.map((c) => ({
     stageId: c.stageId,
     field: c.field as DateField,
     from: dayFromDb(c.fromDate),
@@ -842,11 +993,37 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
     };
   };
 
+  const execIds = new Set(stored.filter((s) => s.kind !== 'DESIGN').map((s) => s.id));
+  const execProgress = progressOf(stored.filter((s) => execIds.has(s.id)).flatMap((s) => s.items.map((it) => ({ id: it.id, stageId: s.id, weightBp: it.weightBp, inScope: it.inScope, done: it.doneAt !== null }))));
+  const execStages = stages.filter((s) => s.kind !== 'DESIGN');
+  const dated = p.executionPlannedAt !== null && execStages.length > 0;
+  const hand = handoverStage(stages);
+  const handedOn = p.provisionalHandoverAt ? day(p.provisionalHandoverAt) : hand?.actualEnd ?? null;
+  const handoverOn = dated ? (handedOn ?? hand?.plannedEnd ?? null) : null;
+  const committedHandover = p.planCommittedHandover ? dayFromDb(p.planCommittedHandover) : null;
+  // Behind the committed handover: the day it was handed over, else the expected handover (the stage under way running over counts), never before today.
+  const overall = overallDelay(stages, changes, today, cal, p.executionPlannedAt);
+  const behind = committedHandover && handoverOn ? (handedOn ?? later(overall.forecastHandover ?? handoverOn, today)) : null;
+  const delayDays = committedHandover && behind && behind > committedHandover ? workingDaysBetween(committedHandover, behind, cal) : 0;
+  const design = stored.find((s) => s.kind === 'DESIGN');
+  const preExecution: PreExecutionStep[] = PRE_EXECUTION_STEPS.flatMap((is) => {
+    const it = design?.items.find((x) => is(x.label));
+    return it ? [{ id: it.id, label: it.label, plannedOn: it.plannedOn ? dayFromDb(it.plannedOn) : null, done: it.doneAt !== null, doneOn: it.doneAt ? day(it.doneAt) : null }] : [];
+  });
+
   return {
     ok: true,
     plan: {
       projectId,
       today,
+      committedAt: committedAt?.toISOString() ?? null,
+      committedHandover,
+      customerSees: committedAt !== null || p.planShownBeforeCommit,
+      executionPct: execProgress.pct,
+      executionStart: dated ? execStages[0]!.plannedStart : null,
+      handoverOn,
+      delayDays,
+      preExecution,
       onHold: (p.holds?.length ?? 0) > 0,
       progressPct: progress.pct,
       weightTotalPct: bpToPct(weightTotalBp),
@@ -874,6 +1051,7 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
             backfilled: it.doneSource === 'BACKFILL',
             beforeJoining: it.doneSource === 'BEFORE_JOINING',
             milestone: it.customerMilestone,
+            note: it.teamNote,
             ...lateness(it, stored[i]!.kind),
           });
           groups.set(it.room, list);
@@ -891,7 +1069,7 @@ export async function planForStudio(projectId: string, now = new Date()): Promis
           milestones: items.filter((it) => it.inScope && it.customerMilestone).length,
         };
       }),
-      overall: overallDelay(stages, changes, today, cal, p.executionPlannedAt),
+      overall,
       /* Execution is planned, and the handover given, once design is complete (owner, 21 Nov 2026). */
       executionPlanned: p.executionPlannedAt !== null,
       executionPlannedAt: p.executionPlannedAt?.toISOString() ?? null,

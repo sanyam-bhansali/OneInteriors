@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkReasons, DEFAULT_REASONS, readReasons, storedReason } from '@/modules/project/delay-reasons';
-import { shiftAfter, spreadHandover, stepGap, weightForDays, type PlanStepDay } from '@/modules/project/plan-dates';
+import { shiftAfter, spreadHandover, stepGap, stretchStage, weightForDays, type PlanStepDay } from '@/modules/project/plan-dates';
 import { overallDelay, reasonWords, type RuleStage } from '@/modules/project/project-rules';
 import { calendarOf, isWorkingDay } from '@/modules/project/working-days';
 
@@ -46,12 +46,13 @@ describe('a new handover date', () => {
     expect(plan.handoverDays).toBeGreaterThan(0);
   });
 
-  it('plans overdue steps again from today, so the project is on the new plan', () => {
+  it('plans overdue steps again from today, by weight, so the project is on the new plan', () => {
     const late = STAGES.map((s) => (s.id === 'civil' ? { ...s, plannedEnd: '2026-12-13' } : s));
     const steps = STEPS.map((s) => (s.id === 'b' ? { ...s, day: '2026-12-09' } : s));
     const r = spreadHandover(late, steps, '2027-02-14', TODAY, CAL);
     if (!r.ok) throw new Error(r.error);
-    expect(dayIn(r.plan, 'b')).toBe(TODAY);
+    expect(dayIn(r.plan, 'b')! >= TODAY).toBe(true);
+    expect(dayIn(r.plan, 'b')! < dayIn(r.plan, 'c')!).toBe(true);
     const civil = r.plan.stages.find((s) => s.stageId === 'civil')!;
     expect(civil.plannedStart).toBe('2026-12-01'); // under way: its start stays
     expect(civil.plannedEnd > TODAY).toBe(true);
@@ -106,6 +107,49 @@ describe('a step that takes days', () => {
   it('its weight comes from its days', () => {
     expect(weightForDays(0, 10_000, STAGES, CAL)).toBe(0);
     expect(weightForDays(4, 10_000, STAGES, CAL)).toBeGreaterThan(weightForDays(1, 10_000, STAGES, CAL));
+  });
+});
+
+describe('reallocation by weight (owner, 24 Dec 2026)', () => {
+  const W = (id: string, stageId: string, day: string, weightBp: number): PlanStepDay => ({ id, stageId, day, done: false, inScope: true, weightBp });
+  const stages = [stage('civil', 'CIVIL', '2027-01-05', '2027-01-16'), stage('carp', 'CARPENTRY', '2027-01-19', '2027-02-09'), stage('hand', 'HANDOVER', '2027-02-10', '2027-02-16')];
+  const steps = [W('c1', 'civil', '2027-01-10', 1000), W('c2', 'civil', '2027-01-16', 1000), W('k1', 'carp', '2027-01-22', 1000), W('k2', 'carp', '2027-02-09', 3000), W('h1', 'hand', '2027-02-16', 4000)];
+  const today = '2026-12-20';
+
+  it('a new handover keeps execution’s start and shares the days by weight', () => {
+    const r = spreadHandover(stages, steps, '2027-03-02', today, CAL);
+    if (!r.ok) throw new Error(r.error);
+    const civil = r.plan.stages.find((s) => s.stageId === 'civil');
+    expect(civil?.plannedStart ?? '2027-01-05').toBe('2027-01-05');
+    const span = (a: string, b: string) => Math.abs(new Date(b).getTime() - new Date(a).getTime());
+    // k2 weighs three times k1: it gets about three times the days after k1.
+    const at = (id: string) => dayIn(r.plan, id) ?? steps.find((s) => s.id === id)!.day!;
+    const k1 = at('k1'), k2 = at('k2'), c2 = at('c2');
+    expect(span(k1, k2) / span(c2, k1)).toBeGreaterThan(2);
+    expect(dayIn(r.plan, 'h1')).toBe('2027-03-02');
+  });
+
+  it('a stage’s new end keeps its start, shares its own days by weight, and moves what follows by the same working days', () => {
+    const r = stretchStage(stages, steps, 'carp', '2027-02-16', today, CAL);
+    if (!r.ok) throw new Error(r.error);
+    const carp = r.plan.stages.find((s) => s.stageId === 'carp')!;
+    expect(carp.plannedStart).toBe('2027-01-19');
+    expect(carp.plannedEnd).toBe('2027-02-16');
+    expect(dayIn(r.plan, 'k2')).toBe('2027-02-16');
+    // k1 is a quarter of the stage's weight: it lands about a quarter of the way in, not 6 days later than before.
+    expect(dayIn(r.plan, 'k1')! < '2027-01-27').toBe(true);
+    expect(r.days).toBe(6);
+    const hand = r.plan.stages.find((s) => s.stageId === 'hand')!;
+    expect(hand.plannedStart).toBe('2027-02-17');
+    expect(dayIn(r.plan, 'h1')).toBe('2027-02-23');
+    expect(r.plan.stages.some((s) => s.stageId === 'civil')).toBe(false);
+    expect(dayIn(r.plan, 'c1')).toBeUndefined();
+  });
+
+  it('refuses a done stage, a day before it starts, and the same day', () => {
+    expect(stretchStage(stages, steps, 'carp', '2027-02-09', today, CAL).ok).toBe(false);
+    expect(stretchStage(stages, steps, 'carp', '2027-01-10', today, CAL).ok).toBe(false);
+    expect(stretchStage(stages.map((s) => (s.id === 'carp' ? { ...s, actualEnd: '2027-02-01' } : s)), steps, 'carp', '2027-02-20', today, CAL).ok).toBe(false);
   });
 });
 

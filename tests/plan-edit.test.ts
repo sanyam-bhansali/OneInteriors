@@ -42,6 +42,8 @@ const db = vi.hoisted(() => {
     photos: 0,
     doneStages: [] as string[],
     executionPlannedAt: D('2026-09-01') as Date | null,
+    /* Commit plan (owner, 24 Dec 2026): committed unless a test sets the plan as a draft. */
+    committedAt: D('2026-09-02') as Date | null,
     delays: [] as Record<string, unknown>[],
   };
   const item = (id: string, label: string, doneAt: Date | null, more: Partial<Item> = {}): Item => ({
@@ -68,6 +70,7 @@ const db = vi.hoisted(() => {
     state.photos = 0;
     state.doneStages = [];
     state.executionPlannedAt = D('2026-09-01');
+    state.committedAt = D('2026-09-02');
     state.delays = [];
   };
   reset();
@@ -88,10 +91,11 @@ const db = vi.hoisted(() => {
     },
     homeProject: {
       findUnique: rec('homeProject.findUnique', (a: { where: { id: string } }) =>
-        ['p1', 'p2'].includes(a.where.id) ? { introduction: { studioId: 's1' }, doneStages: state.doneStages, executionPlannedAt: state.executionPlannedAt, stages: state.stages.map((s) => ({ ...s, items: [...s.items].sort((x, y) => x.sortOrder - y.sortOrder) })) } : null,
+        ['p1', 'p2'].includes(a.where.id) ? { introduction: { studioId: 's1' }, doneStages: state.doneStages, executionPlannedAt: state.executionPlannedAt, planCommittedAt: state.committedAt, stages: state.stages.map((s) => ({ ...s, items: [...s.items].sort((x, y) => x.sortOrder - y.sortOrder) })) } : null,
       ),
-      update: rec('homeProject.update', (a: { data: { doneStages: string[] } }) => {
-        state.doneStages = a.data.doneStages;
+      update: rec('homeProject.update', (a: { data: { doneStages?: string[]; planCommittedAt?: Date } }) => {
+        if (a.data.doneStages) state.doneStages = a.data.doneStages;
+        if (a.data.planCommittedAt) state.committedAt = a.data.planCommittedAt;
         return {};
       }),
     },
@@ -153,7 +157,7 @@ vi.mock('@/modules/auth/session', () => ({
   hasRole: (user: { role: string } | null) => !!user,
 }));
 
-import { addStep, explainLateStep, markStageDone, moveDate, moveHandover, moveStepDay, OWNER_ONLY, removeStep, renameStage, renameStep, reweightStep, scopeStep, untickStep } from '@/modules/project/plan-edit';
+import { addStep, commitPlan, COMMITTED_ONLY_DELAY, explainLateStep, extendHandoverForClient, noteStep, markStageDone, moveDate, moveHandover, moveStepDay, OWNER_ONLY, removeStep, renameStage, renameStep, reweightStep, scopeStep, untickStep } from '@/modules/project/plan-edit';
 import { settleStageAfterTicks } from '@/modules/project/stage-settle';
 
 const as = (userId: string) => {
@@ -171,61 +175,40 @@ beforeEach(() => {
   session.user = null;
 });
 
-describe('moving a date', () => {
-  const move = { projectId: 'p1', stageId: 'carp', field: 'PLANNED_END' as const, to: '2026-11-05', reason: 'SUPPLIER', shiftLater: true, note: 'Laminate held at the depot' };
+describe('moving a stage’s end (owner, 24 Dec 2026)', () => {
+  const move = { projectId: 'p1', stageId: 'carp', field: 'PLANNED_END' as const, to: '2026-11-05', reason: '', shiftLater: true, note: 'Complex wardrobe' };
+  const day = (d: Date) => d.toISOString().slice(0, 10);
 
-  it('needs a reason, and writes nothing without one', async () => {
+  it('while the plan is set: the start stays, its open steps share the new days, later stages move by the same days, and no delay is written', async () => {
     as('u-owner');
-    for (const reason of [undefined, '', 'LATE']) {
-      const r = await moveDate({ ...move, reason }, NOW);
-      expect(r).toEqual({ ok: false, error: expect.stringMatching(/Pick why the date is moving/) });
-    }
+    db.state.committedAt = null;
+    const r = await moveDate(move, NOW);
+    expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/Carpentry now ends 5 Nov.*5 working days more.*start stays/) });
+    const [carp, finish, hand] = db.state.stages;
+    expect([day(carp!.plannedStart), day(carp!.plannedEnd)]).toEqual(['2026-10-05', '2026-11-05']);
+    expect(day(carp!.items[0]!.plannedOn!)).toBe('2026-10-20'); // ticked: stays
+    expect(day(carp!.items[1]!.plannedOn!)).toBe('2026-11-05');
+    expect([day(finish!.plannedStart), day(finish!.plannedEnd)]).toEqual(['2026-11-06', '2026-11-25']);
+    expect(day(hand!.plannedEnd)).toBe('2026-11-30');
+    expect(ops('homeProjectDateChange.create')).toEqual([]);
+    expect(ops('homeProjectEvent.create')).toEqual([]);
+  });
+
+  it('a stage keeps its start', async () => {
+    as('u-owner');
+    db.state.committedAt = null;
+    expect(await moveDate({ ...move, field: 'PLANNED_START', to: '2026-10-08' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/keeps its start/) });
     expect(writes()).toEqual([]);
   });
 
-  it('one transaction: new stage dates, append-only change rows with one `at`, the note once, one event', async () => {
+  it('after commit a stage never moves: only a step is delayed', async () => {
     as('u-owner');
-    const r = await moveDate(move, NOW);
-    expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/Carpentry moved, with 2 later stages/) });
-    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
-    expect(rows.map((d) => [d.stageId, d.field, (d.fromDate as Date).toISOString().slice(0, 10), (d.toDate as Date).toISOString().slice(0, 10)])).toEqual([
-      ['carp', 'PLANNED_END', '2026-10-31', '2026-11-05'],
-      ['finish', 'PLANNED_START', '2026-11-01', '2026-11-06'],
-      ['finish', 'PLANNED_END', '2026-11-20', '2026-11-25'],
-      ['hand', 'PLANNED_START', '2026-11-20', '2026-11-25'],
-      ['hand', 'HANDOVER', '2026-11-25', '2026-11-30'],
-    ]);
-    expect(new Set(rows.map((d) => (d.at as Date).getTime()))).toEqual(new Set([NOW.getTime()]));
-    expect(rows.map((d) => d.note)).toEqual(['Laminate held at the depot', null, null, null, null]);
-    expect(rows.every((d) => d.reason === 'SUPPLIER' && d.decisionId === null && d.byId === 'u-owner')).toBe(true);
-    expect(ops('homeProjectStage.update')).toHaveLength(3);
-    const events = ops('homeProjectEvent.create').map((c) => (c.args as { data: { type: string; refId: string; payload: Record<string, unknown> } }).data);
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ type: 'date.moved', refId: 'dc1', payload: { stageId: 'carp', field: 'PLANNED_END', days: 5, rows: 5, customer: false } });
-    // The PM's note never goes into the event payload.
-    expect(JSON.stringify(events[0])).not.toContain('Laminate');
-    // Never an update or delete of a date change.
-    expect(db.calls.some((c) => /^homeProjectDateChange\.(update|delete|upsert)/.test(c.op))).toBe(false);
-  });
-
-  it('a late decision makes it the customer’s delay, whatever reason was picked', async () => {
-    as('u-owner');
-    await moveDate({ ...move, reason: 'STUDIO', decisionId: 'd1', shiftLater: false }, NOW);
-    const d = (ops('homeProjectDateChange.create')[0]!.args as { data: Record<string, unknown> }).data;
-    expect(d).toMatchObject({ reason: 'CUSTOMER_CHANGE', decisionId: 'd1' });
-  });
-
-  it('refuses a decision from another project, and a move the rules refuse', async () => {
-    as('u-owner');
-    expect(await moveDate({ ...move, decisionId: 'd-other' }, NOW)).toEqual({ ok: false, error: 'That decision is not on this project.' });
-    expect(await moveDate({ ...move, to: '2026-10-31' }, NOW)).toEqual({ ok: false, error: 'That is already its end date.' });
+    expect(await moveDate({ ...move, reason: 'labour-short' }, NOW)).toEqual({ ok: false, error: COMMITTED_ONLY_DELAY });
     expect(writes()).toEqual([]);
   });
 
   it('the owner alone may (17 Dec 2026): never the assigned PM, a supervisor or accounts', async () => {
-    as('u-owner');
-    expect((await moveDate(move, NOW)).ok).toBe(true);
-    db.calls.length = 0;
+    db.state.committedAt = null;
     as('u-pm');
     expect(await moveDate(move, NOW)).toEqual({ ok: false, error: OWNER_ONLY });
     as('u-sup');
@@ -237,14 +220,34 @@ describe('moving a date', () => {
 
   it('caps the internal note', async () => {
     as('u-owner');
+    db.state.committedAt = null;
     expect((await moveDate({ ...move, note: 'x'.repeat(501) }, NOW)).ok).toBe(false);
   });
+});
 
-  it('moves the stage’s steps by the days its end moved, inside its new window', async () => {
+describe('commit plan and notes (owner, 24 Dec 2026)', () => {
+  it('commits once, with the word typed, the owner alone', async () => {
+    db.state.committedAt = null;
+    as('u-pm');
+    expect(await commitPlan('p1', 'COMMIT', NOW)).toEqual({ ok: false, error: OWNER_ONLY });
     as('u-owner');
-    await moveDate({ ...move, shiftLater: false }, NOW);
-    const days = db.state.stages[0]!.items.map((i) => i.plannedOn!.toISOString().slice(0, 10));
-    expect(days).toEqual(['2026-10-25', '2026-11-05']);
+    expect(await commitPlan('p1', 'yes', NOW)).toEqual({ ok: false, error: expect.stringMatching(/Type COMMIT/) });
+    expect(await commitPlan('p1', 'commit', NOW)).toMatchObject({ ok: true, message: expect.stringMatching(/Plan committed, handover 25 Nov/) });
+    const u = (ops('homeProject.update')[0]!.args as { data: Record<string, Date> }).data;
+    expect(u.planCommittedAt).toEqual(NOW);
+    expect(u.planCommittedHandover!.toISOString().slice(0, 10)).toBe('2026-11-25');
+    expect(types()).toEqual(['plan.committed']);
+    expect(await commitPlan('p1', 'COMMIT', NOW)).toEqual({ ok: false, error: expect.stringMatching(/already/) });
+  });
+
+  it('a note on a step: the PM too, never a supervisor; empty clears it', async () => {
+    as('u-sup');
+    expect(await noteStep('p1', 'i2', 'Order the special hinges')).toEqual(NOT_YOUR_ROLE);
+    as('u-pm');
+    expect(await noteStep('p1', 'i2', '  Order the special hinges ')).toMatchObject({ ok: true });
+    expect((db.state.stages[0]!.items[1] as unknown as { teamNote: string }).teamNote).toBe('Order the special hinges');
+    expect(await noteStep('p1', 'i2', '')).toMatchObject({ ok: true, message: expect.stringMatching(/cleared/) });
+    expect((db.state.stages[0]!.items[1] as unknown as { teamNote: string | null }).teamNote).toBeNull();
   });
 });
 
@@ -353,8 +356,9 @@ describe('editing steps', () => {
   const loft = { stageId: 'carp', group: 'Execution stage 2A', label: 'Loft shutters fixed', days: 3, afterStepId: 'i1', reason: 'complex-carpentry' };
   const dayOf = (id: string) => db.state.stages.flatMap((s) => s.items).find((i) => i.id === id)!.plannedOn!.toISOString().slice(0, 10);
 
-  it('adds a step where it was put, by its days: only what comes after it moves', async () => {
+  it('adds a step where it was put, by its days, while the plan is set: only what comes after it moves', async () => {
     as('u-owner');
+    db.state.committedAt = null;
     const r = await addStep('p1', loft, NOW);
     expect(r).toMatchObject({ ok: true, message: expect.stringMatching(/Added “Loft shutters fixed”.*3 working days.*Handover moves from 25 Nov.* to 28 Nov/) });
     const made = db.state.stages[0]!.items.find((i) => i.label === 'Loft shutters fixed')!;
@@ -363,32 +367,60 @@ describe('editing steps', () => {
     expect(made.plannedOn!.toISOString().slice(0, 10)).toBe('2026-10-23'); // i1 on the 20th, then 3 days
     expect([dayOf('i1'), dayOf('i2')]).toEqual(['2026-10-20', '2026-11-03']);
     expect(db.state.stages[0]!.items.find((i) => i.id === 'i2')!.sortOrder).toBe(2);
-    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
-    // The handover leads, and the reason picked makes it the client's delay, in the studio's words.
-    expect(rows[0]).toMatchObject({ stageId: 'hand', field: 'HANDOVER', reason: 'CUSTOMER_CHANGE', reasonLabel: 'Complex onsite carpentry' });
-    expect(types()).toEqual(['step.added', 'date.moved']);
-  });
-
-  it('a step with days needs a reason; with none it sits alongside and moves nothing', async () => {
-    as('u-owner');
-    expect(await addStep('p1', { ...loft, reason: '' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/Pick why/) });
-    expect(writes()).toEqual([]);
-    expect(await addStep('p1', { ...loft, days: 0, reason: '' }, NOW)).toMatchObject({ ok: true });
+    // Setting the plan is no delay: nothing written for the customer.
     expect(ops('homeProjectDateChange.create')).toEqual([]);
-    expect(dayOf('i2')).toBe('2026-10-31');
+    expect(types()).toEqual(['step.added']);
   });
 
-  it('a new handover date spreads the open steps and leaves the ticked ones', async () => {
+  it('no step is added once the plan is committed; while set, a reason is optional', async () => {
     as('u-owner');
-    expect(await moveHandover('p1', { to: '2026-12-25', reason: 'nope' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/Pick why/) });
-    expect(await moveHandover('p1', { to: '2026-12-25', reason: 'labour-short', note: 'Two men short' }, NOW)).toMatchObject({ ok: true });
+    expect(await addStep('p1', loft, NOW)).toEqual({ ok: false, error: expect.stringMatching(/committed, so no step is added/) });
+    expect(writes()).toEqual([]);
+    db.state.committedAt = null;
+    expect(await addStep('p1', { ...loft, reason: '' }, NOW)).toMatchObject({ ok: true });
+    expect(dayOf('i2')).toBe('2026-11-03');
+  });
+
+  it('a new handover date spreads the open steps and leaves the ticked ones; after commit always with a reason, either side', async () => {
+    as('u-owner');
+    expect(await moveHandover('p1', { to: '2026-12-25', reason: 'nope' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/pick why the handover moves/) });
+    expect(await moveHandover('p1', { to: '2026-12-25', reason: 'no-power', note: 'Extra loft approved' }, NOW)).toMatchObject({ ok: true });
     expect(db.state.stages[2]!.items).toEqual([]);
     expect(dayOf('i1')).toBe('2026-10-20');
     expect(dayOf('i2') > '2026-10-31').toBe(true);
+    expect(db.state.stages[0]!.plannedStart.toISOString().slice(0, 10)).toBe('2026-10-05'); // execution keeps its start
     const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
-    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'STUDIO', reasonLabel: 'Labour not available', note: 'Two men short' });
+    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'CUSTOMER_CHANGE', note: 'Extra loft approved' });
+    db.calls.length = 0;
+    db.state.committedAt = null;
+    expect(await moveHandover('p1', { to: '2026-12-28', reason: '' }, NOW)).toMatchObject({ ok: true });
+    expect(ops('homeProjectDateChange.create')).toEqual([]);
     db.state.executionPlannedAt = null;
     expect(await moveHandover('p1', { to: '2026-12-26', reason: 'labour-short' }, NOW)).toEqual({ ok: false, error: expect.stringMatching(/exits design/) });
+  });
+
+  it('our side may move the handover after commit too, counted as our delay', async () => {
+    as('u-owner');
+    expect(await moveHandover('p1', { to: '2026-12-25', reason: 'labour-short', note: 'Two men short' }, NOW)).toMatchObject({ ok: true });
+    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'STUDIO', reasonLabel: 'Labour not available', note: 'Two men short' });
+  });
+
+  it('the client’s paid extra work adds its days to the handover; execution keeps its start and the open steps share them by weight, even before commit', async () => {
+    db.state.committedAt = null;
+    const actor = { type: 'STUDIO' as const, id: 'u-acc' };
+    const moved = await extendHandoverForClient(db.client as never, { projectId: 'p1', days: 5, note: 'Additional scope 1: 5 days for the work.', byId: 'u-acc', actor, now: NOW, ref: { changeOrderId: 'co1' } });
+    expect(moved).toBe(5);
+    const [carp, , hand] = db.state.stages;
+    const day = (d: Date) => d.toISOString().slice(0, 10);
+    expect(day(carp!.plannedStart)).toBe('2026-10-05');
+    expect(day(hand!.plannedEnd) > '2026-11-25').toBe(true);
+    expect(dayOf('i1')).toBe('2026-10-20'); // ticked: stays
+    const rows = ops('homeProjectDateChange.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+    expect(rows[0]).toMatchObject({ field: 'HANDOVER', reason: 'CUSTOMER_CHANGE', note: 'Additional scope 1: 5 days for the work.' });
+    expect((ops('homeProjectEvent.create')[0]!.args as { data: { payload: Record<string, unknown> } }).data.payload).toMatchObject({ customer: true, changeOrderId: 'co1' });
+    db.state.executionPlannedAt = null;
+    expect(await extendHandoverForClient(db.client as never, { projectId: 'p1', days: 5, note: 'x', byId: 'u-acc', actor, now: NOW, ref: {} })).toBeNull();
   });
 
   it('moving a step earlier pulls what comes after it, with no reason needed (owner, 18 Dec 2026)', async () => {

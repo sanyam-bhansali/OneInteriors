@@ -169,8 +169,9 @@ describe('the handover is given only once design is complete', () => {
   it('no handover date and nothing to move on execution until the project exits design (owner, 21 Nov 2026)', () => {
     const tab = readFileSync('src/app/studio/projects/[id]/PlanTab.tsx', 'utf8');
     expect(tab).toMatch(/const undated = !plan\.executionPlanned && s\.kind !== 'DESIGN';/);
-    expect(tab).toMatch(/plan\.canPlan && s\.state !== 'done' && !undated/);
-    expect(tab).toMatch(/plan\.executionPlanned \|\| s\.kind === 'DESIGN'/);
+    expect(tab).toMatch(/plan\.canPlan && plan\.committedAt === null && s\.state !== 'done' && !undated/);
+    // The stage-end move offers execution's open stages only, and the server refuses them until execution is dated.
+    expect(readFileSync('src/app/studio/projects/[id]/PlanDates.tsx', 'utf8')).toMatch(/rules\.filter\(\(r\) => r\.kind !== 'DESIGN' && r\.actualEnd === null\)/);
     const edit = readFileSync('src/modules/project/plan-edit.ts', 'utf8');
     expect(edit).toMatch(/if \(p && p\.executionPlannedAt === null\) return \{ ok: false, error: EXECUTION_UNDATED \};/);
     expect(readFileSync('src/app/studio/projects/[id]/DesignPanel.tsx', 'utf8')).not.toMatch(/and handover move/);

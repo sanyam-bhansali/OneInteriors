@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import type { PlanEditResult, PlanStepView, StudioPlan } from '@/modules/project/plan-edit';
 import { findReason, storedReason, type StudioReason } from '@/modules/project/delay-reasons';
-import { spreadHandover, type PlanStepDay } from '@/modules/project/plan-dates';
+import { spreadHandover, stretchStage, type PlanStepDay } from '@/modules/project/plan-dates';
 import { dayWords, handoverStage, moveSentence, overallDelay, type RuleChange, type RuleStage } from '@/modules/project/project-rules';
-import { calendarOf } from '@/modules/project/working-days';
+import { calendarOf, shiftWorkingDays, workingDaysBetween } from '@/modules/project/working-days';
 import { OnlyYourTeam } from '../marks';
-import { explainLateStepAction, moveHandoverAction } from './plan-actions';
+import { commitPlanAction, explainLateStepAction, moveDateAction, moveHandoverAction } from './plan-actions';
 
 /**
  * The Plan tab's dates and delay reasons (owner, 17 Dec 2026): the reason
@@ -24,7 +24,7 @@ export const planStages = (plan: StudioPlan): RuleStage[] =>
 
 /** Every step in plan order, as the date rules read it. */
 export const planSteps = (plan: StudioPlan): PlanStepDay[] =>
-  plan.stages.flatMap((s) => s.groups.flatMap((g) => g.steps.map((st) => ({ id: st.id, stageId: s.id, done: st.done, inScope: st.inScope, day: st.plannedOn }))));
+  plan.stages.flatMap((s) => s.groups.flatMap((g) => g.steps.map((st) => ({ id: st.id, stageId: s.id, done: st.done, inScope: st.inScope, day: st.plannedOn, weightBp: st.weightBp }))));
 
 export const planCalendar = (plan: StudioPlan) => calendarOf({ workingDays: plan.calendar.workingDays, holidays: plan.calendar.holidays });
 
@@ -87,7 +87,7 @@ export function Preview({ customer, sentence, overall }: { customer: string; sen
 }
 
 /** A dialog that opens itself and closes on Escape, unless it is saving. */
-function Sheet({ title, onClose, busy, children }: { title: string; onClose: () => void; busy: boolean; children: React.ReactNode }) {
+export function Sheet({ title, onClose, busy, children }: { title: string; onClose: () => void; busy: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
@@ -147,8 +147,13 @@ export function HandoverDialog({ plan, customer, onClose, say }: { plan: StudioP
   const reason = findReason(plan.reasons, why);
   const steps = useMemo(() => planSteps(plan), [plan]);
   const result = spreadHandover(rules, steps, to, plan.today, cal);
+  const committed = plan.committedAt !== null;
+  /* Owner, 24 Dec 2026: while the plan is set, no reason is needed; after commit it always says why, Hauspire's side or the client's. */
+  const base = hand.plannedEnd > plan.today ? hand.plannedEnd : plan.today;
+  const addDays = to > base ? workingDaysBetween(base, to, cal) : 0;
+  const draftStages = result.ok ? rules.filter((r) => result.plan.stages.some((x) => x.stageId === r.id)).map((r) => ({ ...r, ...result.plan.stages.find((x) => x.stageId === r.id)! })) : [];
   const preview = (() => {
-    if (!result.ok || !reason) return null;
+    if (!result.ok || !reason || !committed) return null;
     const next = new Map(result.plan.stages.map((s) => [s.stageId, s]));
     const after = rules.map((r) => ({ ...r, ...(next.get(r.id) ?? {}) }));
     const stored = storedReason(reason);
@@ -165,8 +170,8 @@ export function HandoverDialog({ plan, customer, onClose, say }: { plan: StudioP
     start(async () => {
       setError(null);
       if (!result.ok) return setError(result.error);
-      if (!reason) return setError('Pick why the handover is moving. It decides whose delay it is.');
-      const r = await moveHandoverAction(plan.projectId, { to, reason: reason.id, note });
+      if (committed && !reason) return setError('Pick why the handover moves: Hauspire’s side or the client’s.');
+      const r = await moveHandoverAction(plan.projectId, { to, reason: reason?.id ?? '', note });
       if (!r.ok) return setError(r.error);
       say(r);
       onClose();
@@ -174,7 +179,28 @@ export function HandoverDialog({ plan, customer, onClose, say }: { plan: StudioP
 
   return (
     <Sheet title="Change the handover date" onClose={onClose} busy={pending}>
-      <p className={`m-0 ${muted}`}>Every step still open is spread in proportion, on working days, from today to the new date. Ticked steps keep their days.</p>
+      <p className={`m-0 ${muted}`}>
+        Execution keeps its start. The working days up to the new date are shared again over every open step by its weight, so each stage gets its share. Ticked steps keep their days.
+        {committed ? ` Extra work ${customer} approves and pays for moves the handover by its days on its own; use this for anything else.` : ''}
+      </p>
+      <div>
+        <label htmlFor="hand-days" className={label}>
+          Add working days <span className="font-normal text-[var(--muted)]">(or pick the date below)</span>
+        </label>
+        <input
+          id="hand-days"
+          type="number"
+          min={0}
+          max={365}
+          inputMode="numeric"
+          value={addDays || ''}
+          onChange={(e) => {
+            const n = Math.max(0, Math.min(365, Math.floor(Number(e.target.value) || 0)));
+            setTo(n > 0 ? shiftWorkingDays(base, n, cal) : hand.plannedEnd);
+          }}
+          className={`${box} sm:w-[140px]`}
+        />
+      </div>
       <div>
         <label htmlFor="hand-to" className={label}>
           New handover date <span className="font-normal text-[var(--muted)]">(now {dayWords(hand.plannedEnd)})</span>
@@ -183,7 +209,7 @@ export function HandoverDialog({ plan, customer, onClose, say }: { plan: StudioP
       </div>
       <div>
         <label htmlFor="hand-why" className={label}>
-          Why is it moving?
+          Why is it moving?{committed ? '' : <span className="font-normal text-[var(--muted)]"> (optional while you set the plan)</span>}
         </label>
         <ReasonSelect id="hand-why" reasons={plan.reasons} customer={customer} value={why} onChange={setWhy} />
       </div>
@@ -199,6 +225,14 @@ export function HandoverDialog({ plan, customer, onClose, say }: { plan: StudioP
           </ul>
           <Preview customer={customer} sentence={preview.sentence} overall={preview.overall} />
         </>
+      ) : !committed && draftStages.length ? (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13.5px] text-[var(--text2)]">
+          {draftStages.map((s) => (
+            <li key={s.id}>
+              {s.name}: {dayWords(s.plannedStart)} – {dayWords(s.plannedEnd)}
+            </li>
+          ))}
+        </ul>
       ) : to !== hand.plannedEnd && !result.ok ? (
         <p className="m-0 text-[13.5px] text-[var(--bad)]">{result.error}</p>
       ) : null}
@@ -210,6 +244,148 @@ export function HandoverDialog({ plan, customer, onClose, say }: { plan: StudioP
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn pri lg" disabled={pending} onClick={save}>
           {pending ? 'Saving…' : 'Change the date'}
+        </button>
+        <button type="button" className="btn ghost lg" disabled={pending} onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+/**
+ * A stage's new end while the plan is being set (owner, 24 Dec 2026): its
+ * start stays, its steps share the new days by weight, and everything after
+ * it moves by the same working days. A reason is optional.
+ */
+export function StageEndDialog({ plan, customer, stageId, onClose, say }: { plan: StudioPlan; customer: string; stageId: string; onClose: () => void; say: (r: PlanEditResult) => void }) {
+  const rules = useMemo(() => planStages(plan), [plan]);
+  const steps = useMemo(() => planSteps(plan), [plan]);
+  const cal = useMemo(() => planCalendar(plan), [plan]);
+  const open = rules.filter((r) => r.kind !== 'DESIGN' && r.actualEnd === null);
+  const [id, setId] = useState(open.some((r) => r.id === stageId) ? stageId : (open[0]?.id ?? ''));
+  const stage = rules.find((r) => r.id === id) ?? null;
+  const [to, setTo] = useState(stage?.plannedEnd ?? '');
+  const [why, setWhy] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const result = stage && to ? stretchStage(rules, steps, stage.id, to, plan.today, cal) : null;
+  const moved = result?.ok ? rules.filter((r) => result.plan.stages.some((x) => x.stageId === r.id)).map((r) => ({ ...r, ...result.plan.stages.find((x) => x.stageId === r.id)! })) : [];
+  const save = () =>
+    start(async () => {
+      setError(null);
+      if (!stage || !result) return setError('Pick the stage and its new end.');
+      if (!result.ok) return setError(result.error);
+      const r = await moveDateAction({ projectId: plan.projectId, stageId: stage.id, field: 'PLANNED_END', to, reason: why, decisionId: null, note, shiftLater: true });
+      if (!r.ok) return setError(r.error);
+      say(r);
+      onClose();
+    });
+  return (
+    <Sheet title="Move a stage’s end" onClose={onClose} busy={pending}>
+      <p className={`m-0 ${muted}`}>The stage keeps its start. Its steps share the new days by their weight, and every stage after it moves by the same working days.</p>
+      <div>
+        <label htmlFor="end-stage" className={label}>
+          Stage
+        </label>
+        <select
+          id="end-stage"
+          value={id}
+          onChange={(e) => {
+            setId(e.target.value);
+            setTo(rules.find((r) => r.id === e.target.value)?.plannedEnd ?? '');
+          }}
+          className={box}
+        >
+          {open.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {stage ? (
+        <div>
+          <label htmlFor="end-to" className={label}>
+            New end <span className="font-normal text-[var(--muted)]">(now {dayWords(stage.plannedEnd)}, starts {dayWords(stage.plannedStart)})</span>
+          </label>
+          <input id="end-to" type="date" value={to} min={stage.plannedStart} onChange={(e) => setTo(e.target.value)} className={`${box} sm:w-[240px]`} />
+        </div>
+      ) : null}
+      <div>
+        <label htmlFor="end-why" className={label}>
+          Why? <span className="font-normal text-[var(--muted)]">(optional while you set the plan)</span>
+        </label>
+        <ReasonSelect id="end-why" reasons={plan.reasons} customer={customer} value={why} onChange={setWhy} />
+      </div>
+      <Note id="end-note" value={note} onChange={setNote} />
+      {result?.ok ? (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13.5px] text-[var(--text2)]">
+          {moved.map((s) => (
+            <li key={s.id}>
+              {s.name}: {dayWords(s.plannedStart)} – {dayWords(s.plannedEnd)}
+            </li>
+          ))}
+          <li className={muted}>{Math.abs(result.days)} working day{Math.abs(result.days) === 1 ? '' : 's'} {result.days > 0 ? 'more' : 'less'} for {stage?.name}.</li>
+        </ul>
+      ) : result && stage && to !== stage.plannedEnd ? (
+        <p className="m-0 text-[13.5px] text-[var(--bad)]">{result.error}</p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="m-0 text-[14px] font-medium text-[var(--bad)]">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn pri lg" disabled={pending} onClick={save}>
+          {pending ? 'Saving…' : 'Move the end'}
+        </button>
+        <button type="button" className="btn ghost lg" disabled={pending} onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Commit plan (owner, 24 Dec 2026): typed, so it is never a stray click. */
+export function CommitDialog({ plan, customer, onClose, say }: { plan: StudioPlan; customer: string; onClose: () => void; say: (r: PlanEditResult) => void }) {
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const ready = typed.trim().toUpperCase() === 'COMMIT';
+  const save = () =>
+    start(async () => {
+      setError(null);
+      const r = await commitPlanAction(plan.projectId, typed);
+      if (!r.ok) return setError(r.error);
+      say(r);
+      onClose();
+    });
+  return (
+    <Sheet title="Commit the execution plan" onClose={onClose} busy={pending}>
+      <ul className={`m-0 flex list-disc flex-col gap-1 pl-5 text-[14px] text-[var(--text2)]`}>
+        <li>
+          {customer} sees the plan and its handover, <b>{plan.handoverOn ? dayWords(plan.handoverOn) : '—'}</b>.
+        </li>
+        <li>From then on only a step can be delayed, always with a reason: Hauspire&rsquo;s side or {customer}&rsquo;s.</li>
+        <li>Stages no longer move, and no step is added. Total delay counts from this handover date.</li>
+      </ul>
+      <div>
+        <label htmlFor="commit-word" className={label}>
+          Type COMMIT to confirm
+        </label>
+        <input id="commit-word" value={typed} autoComplete="off" onChange={(e) => setTyped(e.target.value)} className={`${box} sm:w-[240px]`} />
+      </div>
+      {error ? (
+        <p role="alert" className="m-0 text-[14px] font-medium text-[var(--bad)]">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn pri lg" disabled={pending || !ready} onClick={save}>
+          {pending ? 'Committing…' : 'Commit plan'}
         </button>
         <button type="button" className="btn ghost lg" disabled={pending} onClick={onClose}>
           Cancel
