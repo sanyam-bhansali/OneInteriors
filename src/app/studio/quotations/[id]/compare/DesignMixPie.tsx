@@ -6,7 +6,8 @@ import type { DesignMix } from '@/modules/studio-quote/final-doc';
  * pie chart for decor, additional element, sales final etc that gives me the
  * percentage increase of decor compared to sales final"; same day, "the chart
  * should be here in the empty space": beside the totals, drawn like the room
- * donut). For the studio: on screen only, left out of the printed Final PDF.
+ * donut). Printed in the Final PDF too (owner, 24 Dec 2026: it showed on screen
+ * but not in the PDF; asked, chose "always print it", client's copy included).
  * Colours: the dataviz reference categorical slots 1, 2, 7, validated (light).
  */
 const SLICES = [
@@ -34,7 +35,7 @@ export function DesignMixPie({ mix }: { mix: DesignMix }) {
   const gap = drawn.length > 1 ? 2 : 0;
   let acc = 0;
   return (
-    <div className="qd-mix no-print" data-testid="design-mix" aria-label="Design final vs sales final">
+    <div className="qd-mix qd-keep" data-testid="design-mix" aria-label="Design final vs sales final">
       <div className="qd-mix-h">Design final vs sales final</div>
       <div className="qd-donut">
         <svg viewBox="0 0 140 140" width="140" height="140" role="img" aria-label={`Decor ${pctText(mix.decorPct)} of the sales final; ${drawn.map((s) => `${s.label} ${Math.round((s.paise / total) * 100)}%`).join(', ')}`}>
@@ -83,7 +84,7 @@ export function DesignMixPie({ mix }: { mix: DesignMix }) {
           </tbody>
         </table>
       </div>
-      <p className="qd-mix-note">+% is against the sales final. Decor: lines tagged Decor. After the modular discount. Not printed.</p>
+      <p className="qd-mix-note">+% is against the sales final. Decor: lines tagged Decor. After the modular discount.</p>
     </div>
   );
 }
