@@ -1,0 +1,20 @@
+/* The Execution desk (owner, 24 Dec 2026). Builds on money-desk.css; studio tokens only. */
+.md-tr.ed-tr{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,.8fr) minmax(0,1.1fr)}
+.md-tr.ed-cr{grid-template-columns:minmax(0,1.2fr) minmax(0,1.4fr) minmax(0,.8fr) minmax(0,.8fr)}
+a.ed-link{color:inherit;text-decoration:none}
+a.ed-link:hover b{color:var(--acc)}
+.ed-prog{display:flex;align-items:center;gap:8px}
+.ed-prog i{flex:1;height:6px;border-radius:99px;background:var(--fill);position:relative;overflow:hidden;max-width:110px}
+.ed-prog i::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--p);background:var(--acc);border-radius:99px}
+.ed-prog.late i::after{background:var(--bad)}
+.ed-sup{font-size:13.5px;display:flex;align-items:center;gap:8px}
+.ed-sup i{width:8px;height:8px;border-radius:50%;flex:none;background:var(--bad)}
+.ed-sup i.ok{background:var(--good)}
+.md-pill.good{background:var(--good-bg);color:var(--good)}
+.md-pill.warn{background:var(--warn-bg);color:var(--warn)}
+.md-count.bad{background:var(--bad-bg);color:var(--bad)}
+.md-count.plain{background:var(--fill);color:var(--text2)}
+@media (max-width:900px){
+  .md-tr.ed-tr,.md-tr.ed-cr{grid-template-columns:minmax(0,1fr) auto}
+  .md-tr.ed-tr > span:nth-child(n+3):not(:nth-child(5)){display:none}
+}

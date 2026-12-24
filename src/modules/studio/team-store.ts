@@ -235,6 +235,7 @@ export async function setDesk(memberId: string, desk: unknown): Promise<TeamResu
   const m = await teammate(lead, memberId);
   if (!m) return { ok: false, error: 'That person is not on your team.' };
   if (desk === 'money' && m.role !== 'OWNER' && m.role !== 'ACCOUNTS') return { ok: false, error: 'The Money desk is for an owner, a director or accounts.' };
+  if (desk === 'execution' && m.role !== 'OWNER' && m.role !== 'PM') return { ok: false, error: 'The Execution desk is for an owner, a director or a project manager.' };
   const row = await prisma.studioMember.findUnique({ where: { id: m.id }, select: { homePrefs: true } });
   const before = parseHomePrefs(row?.homePrefs ?? null);
   const next: Desk = desk;

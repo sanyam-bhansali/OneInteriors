@@ -35,10 +35,10 @@ export interface HomePrefs {
   desk: Desk;
 }
 
-export const DESKS = ['standard', 'money'] as const;
+export const DESKS = ['standard', 'money', 'execution'] as const;
 export type Desk = (typeof DESKS)[number];
 export const isDesk = (v: unknown): v is Desk => typeof v === 'string' && (DESKS as readonly string[]).includes(v);
-export const DESK_NAMES: Record<Desk, string> = { standard: 'Usual home', money: 'Money desk' };
+export const DESK_NAMES: Record<Desk, string> = { standard: 'Usual home', money: 'Money desk', execution: 'Execution desk' };
 
 export const DEFAULT_HOME_PREFS: HomePrefs = { order: [], hidden: [], strip: true, landing: 'home', focus: 'all', desk: 'standard' };
 

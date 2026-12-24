@@ -841,6 +841,61 @@ export async function crewToday(now = new Date()): Promise<CrewToday | null> {
   return out;
 }
 
+export interface CrewPastDue {
+  id: string;
+  projectId: string;
+  crewName: string;
+  projectName: string;
+  trades: string;
+  dueOn: string;
+  /** Null for a member who sees no crew money. */
+  balancePaise: number | null;
+}
+
+/**
+ * The Execution desk's crew panel (owner, 24 Dec 2026): issued or running
+ * work orders past their due day and not marked work done, the most overdue
+ * first, plus how many are open. Balance only for whoever sees crew money.
+ */
+export async function crewsPastDue(given?: StudioMemberRef, now = new Date()): Promise<{ pastDue: CrewPastDue[]; open: number } | null> {
+  const m = given ?? (await currentMember());
+  if (!m || !can(m, 'workorder.read', { assigned: true })) return null;
+  const money = can(m, 'workorder.money');
+  const settings = await settingsOf(m.studioId);
+  const rows = await prisma.homeWorkOrder.findMany({
+    where: { studioId: m.studioId, archivedAt: null, status: { in: ['ISSUED', 'IN_PROGRESS'] }, project: { cancelledAt: null, ...projectsVisibleTo(m) } },
+    select: {
+      id: true,
+      projectId: true,
+      trades: true,
+      dueOn: true,
+      vendor: { select: { name: true } },
+      project: { select: PROJECT_LABEL },
+      lines: { select: LINE_MONEY },
+      payments: { select: { amountPaise: true, kind: true } },
+    },
+    take: 500,
+  });
+  const today = istDay(now);
+  const pastDue: CrewPastDue[] = [];
+  for (const r of rows) {
+    const due = r.dueOn ? dayFromDb(r.dueOn) : null;
+    if (!due || due >= today) continue;
+    const mm = money ? workOrderMoney(r.lines.map(lineMoneyLite), r.payments.map((p) => ({ amountPaise: fromDb(p.amountPaise), kind: p.kind }))) : null;
+    pastDue.push({
+      id: r.id,
+      projectId: r.projectId,
+      crewName: r.vendor.name,
+      projectName: projectName(r.project.introduction.brief),
+      trades: r.trades.map((k) => tradeLabel(settings.trades, k)).join(', '),
+      dueOn: due,
+      balancePaise: mm ? mm.balancePaise : null,
+    });
+  }
+  pastDue.sort((a, b) => a.dueOn.localeCompare(b.dueOn));
+  return { pastDue, open: rows.length };
+}
+
 /** Site mode: which crew is on which of this member's jobs. Names and trades only, never money. */
 export async function crewsOnMySites(): Promise<{ projectId: string; projectName: string; crews: { name: string; trades: string; status: WorkOrderStatusName }[] }[]> {
   const m = await currentMember();
