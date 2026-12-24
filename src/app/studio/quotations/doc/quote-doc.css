@@ -136,7 +136,7 @@
 .qd-tag-added { background: var(--qd-green); color: #fff; }
 .qd-tag-removed { background: #8a8a8a; color: #fff; }
 .qd-tag-changed { background: #c98a1b; color: #fff; }
-/* Design final make-up donut (owner, 12 Dec 2026): beside the totals, drawn like the room donut; screen only. */
+/* Design final make-up donut (owner, 12 Dec 2026): beside the totals, drawn like the room donut; printed too (24 Dec 2026). */
 .qd-totalsbeside { display: flex; flex-wrap: wrap; gap: 2rem; align-items: center; }
 .qd-totalsbeside > .qd-totals { flex: 0 1 auto; }
 .qd-mix { display: flex; flex-direction: column; gap: .4rem; }
