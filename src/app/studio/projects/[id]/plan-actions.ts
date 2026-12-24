@@ -5,6 +5,8 @@ import { guarded, SAVE_FAILED } from '@/lib/action-guard';
 import { revalidatePath } from 'next/cache';
 import {
   addStep,
+  commitPlan,
+  noteStep,
   explainLateStep,
   markStageDone,
   moveDate,
@@ -167,5 +169,21 @@ export async function renameStageAction(projectId: string, stageId: string, name
   return guarded('renameStageAction', { ok: false, error: SAVE_FAILED }, async () => {
   const p = id(projectId);
   return done(p, await renameStage(p, id(stageId), String(name ?? '').slice(0, 200)));
+});
+}
+
+/** Commit plan (owner, 24 Dec 2026): with the word typed. */
+export async function commitPlanAction(projectId: string, typed: string): Promise<PlanEditResult> {
+  return guarded('commitPlanAction', { ok: false, error: SAVE_FAILED }, async () => {
+  const p = id(projectId);
+  return done(p, await commitPlan(p, String(typed ?? '').slice(0, 20)));
+});
+}
+
+/** The team's note on a step. Empty clears it. */
+export async function noteStepAction(projectId: string, stepId: string, text: string): Promise<PlanEditResult> {
+  return guarded('noteStepAction', { ok: false, error: SAVE_FAILED }, async () => {
+  const p = id(projectId);
+  return done(p, await noteStep(p, id(stepId), String(text ?? '').slice(0, 2000)));
 });
 }

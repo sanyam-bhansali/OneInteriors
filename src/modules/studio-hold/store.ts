@@ -16,6 +16,7 @@ import type { RuleStage, StageKind } from '@/modules/project/project-rules';
 import { dayFromDb, dayToDb, istDay } from '@/modules/project/working-days';
 import { projectCalendar } from '@/modules/studio-design/step-settle';
 import { checkHoldAsk, holdDays, holdEndShift, HOLD_REASONS, isHoldReason, mayApproveHold, mayEndHold, openHold, type HoldReason } from './rules';
+import { extendHandoverForClient } from '@/modules/project/plan-edit';
 
 export type HoldResult = { ok: true; message: string } | { ok: false; error: string };
 
@@ -217,6 +218,9 @@ export async function shiftPlanForClient(
 ): Promise<number> {
   const { projectId, days, now } = input;
   if (days <= 0) return 0;
+  /* Execution dated (owner, 24 Dec 2026): the handover takes the days and the open steps share them by weight. */
+  const spread = await extendHandoverForClient(tx, input);
+  if (spread !== null) return spread;
   const rows = await tx.homeProjectStage.findMany({
     where: { projectId },
     orderBy: { sortOrder: 'asc' },

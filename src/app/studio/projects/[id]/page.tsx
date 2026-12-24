@@ -148,7 +148,8 @@ export default async function ProjectWorkspacePage({
   const fallback: Tab = viewer?.role === 'DESIGNER' ? 'design' : 'plan';
   const tab: Tab = tabs.some((t) => t.key === rawTab) ? (rawTab as Tab) : fallback;
   const counts: Record<Tab, string | null> = {
-    plan: `${w.stages.length} stages`,
+    /* The execution plan's own stages (owner, 24 Dec 2026): the design has its own tab. */
+    plan: `${w.stages.filter((s) => s.key !== 'DESIGN').length} stages`,
     design: null,
     log: null, // Phase 2: the Site log tab counts its own days
     snags: `${w.work?.snags.filter((s) => s.status === 'OPEN').length ?? 0} open`,

@@ -251,6 +251,9 @@ export const CUSTOMER_PROJECT_SELECT = {
   phase: true,
   /* The handover is given only once design is complete (owner, 21 Nov 2026). */
   executionPlannedAt: true,
+  /* Commit plan (owner, 24 Dec 2026): the client sees execution's dates only once the plan is committed. */
+  planCommittedAt: true,
+  planShownBeforeCommit: true,
   warrantyEndsOn: true,
   /* The snag window (project/snag-window.ts): the closure day only, to place the window; never sent. */
   closedOutAt: true,
@@ -430,9 +433,14 @@ export function designFinalDoc(p: { designFinalQuoteId?: string | null; designCl
 export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Date, links: CustomerProjectLinks = NO_LINKS): CustomerProject {
   const names = new Map(p.family.map((f) => [f.userId, f.name]));
   /* While design is under way, execution has no dates yet (owner, 21 Nov 2026): none of its stages reads as late. */
-  const stages = projectStages(p, now).map((s) => (p.executionPlannedAt !== null || s.key === 'DESIGN' ? s : { ...s, late: false }));
+  /* Commit plan (owner, 24 Dec 2026): until it is committed the execution plan is a draft, read as not dated yet — except on a project the client already followed before Commit plan existed. Once committed, only moves since then count. */
+  const shown = p.planCommittedAt !== null || p.planShownBeforeCommit;
+  const executionPlannedAt = shown ? p.executionPlannedAt : null;
+  const committedAt = p.planCommittedAt;
+  const dateChanges = committedAt ? p.dateChanges.filter((c) => c.at >= committedAt) : p.dateChanges;
+  const stages = projectStages(p, now).map((s) => (executionPlannedAt !== null || s.key === 'DESIGN' ? s : { ...s, late: false }));
   const ledgerOf = customerLedger(p);
-  const tracked = customerTracker({ stages: p.stages, dateChanges: p.dateChanges, studio: p.introduction.studio, executionPlannedAt: p.executionPlannedAt }, stages, now);
+  const tracked = customerTracker({ stages: p.stages, dateChanges, studio: p.introduction.studio, executionPlannedAt }, stages, now);
   const owner = p.introduction.brief.userId === userId;
   const snags: CustomerSnag[] = p.snags.map((s, i) => ({
     id: s.id,
@@ -538,7 +546,7 @@ export function toCustomerProject(p: CustomerProjectRow, userId: string, now: Da
     plan: planName(p.plan),
     studio: p.introduction.studio.tradeName,
     startOn: p.startOn.toISOString(),
-    handoverKnown: p.executionPlannedAt !== null,
+    handoverKnown: executionPlannedAt !== null,
     stages,
     phases: customerPhases(p.paymentPhases, p.introduction.studio.paymentPhases),
     /* Phase 5: from the payment rows and the recorded quote changes, never from what was marked. */

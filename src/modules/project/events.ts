@@ -63,6 +63,9 @@ export const PROJECT_EVENT_TYPES = [
   'step.moved',
   // Customer milestones (docs/studio-os/CUSTOMER-MILESTONES.md): a step starred or unstarred
   'step.starred',
+  // Commit plan and the team's notes on steps (owner, 24 Dec 2026)
+  'plan.committed',
+  'step.noted',
   // Phase 4 — snags (one per HomeSnagEvent kind)
   'snag.raised',
   'snag.accepted',

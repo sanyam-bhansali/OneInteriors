@@ -1923,6 +1923,15 @@ model HomeProject {
   /// Null while in design: no handover date is shown anywhere. The planned
   /// handover counts from this plan, not from moves made during design.
   executionPlannedAt    DateTime?
+  /// Commit plan (owner, 24 Dec 2026): until then the execution plan is a draft,
+  /// moved freely with no delay counted, and the customer sees no execution
+  /// dates. After it only a step delay with a reason moves the plan.
+  planCommittedAt       DateTime?
+  /// The handover day as committed: total delay is counted from it.
+  planCommittedHandover DateTime? @db.Date
+  /// A project already in execution before Commit plan existed: its customer
+  /// keeps seeing the plan until it is committed again.
+  planShownBeforeCommit Boolean   @default(false)
   provisionalHandoverAt DateTime?
   closedOutAt           DateTime?
   handoverSignedAt      DateTime?
@@ -2344,6 +2353,9 @@ model HomeChecklistItem {
   /// planned and current side by side; the client never sees dates. Null on a
   /// step made before this, where the current day stands in.
   firstPlannedOn DateTime? @db.Date
+  /// The team's own reminder on the step (owner, 24 Dec 2026), shown on the
+  /// plan for the weekly meeting. Never sent to the customer.
+  teamNote       String?   @db.Text
   /// The signed quote line it came from. A snapshot reference, not a key:
   /// quote lines are copied at signing and may be edited or deleted later.
   quoteLineId    String?
