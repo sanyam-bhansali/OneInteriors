@@ -383,13 +383,14 @@ export function PersonActions({
           Director: projects first; leads and quotations read only
         </label>
       ) : null}
-      {(person.role === 'OWNER' || person.role === 'ACCOUNTS') && mayMakeDirector && person.status !== 'SUSPENDED' && !person.pastOnly ? (
+      {(person.role === 'OWNER' || person.role === 'ACCOUNTS' || person.role === 'PM') && mayMakeDirector && person.status !== 'SUSPENDED' && !person.pastOnly ? (
         // A person's desk (owner, 23 Dec 2026): what their home shows first, never a permission.
         <label className="hstack sm" style={{ gap: 6 }}>
           Home:
           <select value={person.desk ?? 'standard'} disabled={pending} onChange={(e) => run(() => setDeskAction(person.id, e.target.value))} data-testid="desk-select">
             <option value="standard">Usual home</option>
-            <option value="money">Money desk</option>
+            {person.role !== 'PM' ? <option value="money">Money desk</option> : null}
+            {person.role !== 'ACCOUNTS' ? <option value="execution">Execution desk</option> : null}
           </select>
         </label>
       ) : null}
