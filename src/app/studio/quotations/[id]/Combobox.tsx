@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Plus } from 'lucide-react';
 
 /**
@@ -87,13 +88,25 @@ export function Combobox({
   const [active, setActive] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const listId = useId();
   /* Where the open list sits on the screen (owner, 22 Nov 2026: "the dropdown should be full length so the name
      doesn't get cut"). Fixed to the viewport, so a table's scroller cannot clip it, and at least LIST_MIN wide, so a
-     product's whole name shows even from a narrow cell; it flips above the box when there is no room below. */
+     product's whole name shows even from a narrow cell; it flips above the box when there is no room below.
+     The list is drawn into the page's .oi-studio root through a portal (24 Dec 2026, "the dropdown opens somewhere
+     else"): every .card plays the oiUp slide-in with fill-mode both, and in Chrome an element holding a transform
+     animation becomes the frame `position: fixed` is measured from, so a list inside a card landed off to one side by
+     the card's own offset. Outside the card, fixed means the screen again. Measured before paint (layout effect), and
+     forgotten on close, so a reopened list never flashes where the last one was. */
   const [place, setPlace] = useState<React.CSSProperties | null>(null);
-  useEffect(() => {
-    if (!open) return;
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlace(null);
+      return;
+    }
+    /* Inside an open <dialog> the list must stay in the dialog's top layer, or it would draw beneath it. */
+    setHost((box.current?.closest('dialog, .oi-studio') as HTMLElement | null) ?? document.body);
     const measure = () => {
       const r = field.current?.getBoundingClientRect();
       if (!r) return;
@@ -143,7 +156,10 @@ export function Combobox({
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (box.current?.contains(t) || list.current?.contains(t)) return;
+      setOpen(false);
+      setQuery('');
     };
     document.addEventListener('mousedown', away);
     return () => document.removeEventListener('mousedown', away);
@@ -216,6 +232,12 @@ export function Combobox({
             setActive(0);
           }}
           onKeyDown={onKey}
+          /* Tab, or a click anywhere else, leaves the box: the list goes with it rather than staying open, floating
+             over the next field. A press on a row keeps focus here (onMouseDown below), so it never closes this way. */
+          onBlur={() => {
+            setOpen(false);
+            setQuery('');
+          }}
           aria-label={compact ? label : undefined}
           title={open ? undefined : (selected?.label ?? value) || undefined}
           className="fld"
@@ -231,12 +253,16 @@ export function Combobox({
         />
       </div>
 
-      {open ? (
+      {open && place && host ? createPortal(
         <ul
+          ref={list}
           id={listId}
           role="listbox"
+          aria-label={label}
           className="pick float"
-          style={place ?? undefined}
+          style={place}
+          /* A press on the list's own scrollbar or padding must not take focus from the input either. */
+          onMouseDown={(e) => e.preventDefault()}
         >
           {matches.map((o, i) => (
             <li key={o.value} id={`${listId}-${i}`} role="option" aria-selected={o.value === value}>
@@ -290,7 +316,8 @@ export function Combobox({
               {emptyNote ?? 'Nothing matches that.'}
             </li>
           ) : null}
-        </ul>
+        </ul>,
+        host,
       ) : null}
     </div>
   );
