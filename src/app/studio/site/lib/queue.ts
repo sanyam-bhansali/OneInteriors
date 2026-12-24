@@ -14,6 +14,11 @@
  *      A resend after a dropped answer lands once (the server finds the
  *      `clientRef`).
  *
+ * Every request has a time limit (24 Dec 2026: a supervisor's phone sat on
+ * "Sending…" for days behind one upload that never answered, and nothing
+ * after it went). Photos go up three at a time. A failed try keeps why
+ * (no signal, too slow), so the Me tab says it.
+ *
  * It is retried when the connection comes back (`online`), when the screen
  * is shown again, every 20 seconds while anything waits, and from "Send
  * now". Status per post: waiting → sending → sent (or failed, for a post the
@@ -28,6 +33,8 @@ export type SpeechLangName = 'en' | 'hi' | 'mr';
 
 export interface QueuedVoice {
   blob?: Blob;
+  /** The file's bytes (saved this way since 24 Dec 2026: an iPhone can lose a Blob kept in IndexedDB). */
+  bytes?: ArrayBuffer;
   type?: string;
   path?: string;
   transcript?: string | null;
@@ -39,6 +46,8 @@ export interface QueuedVoice {
 export interface QueuedPhoto {
   key: string;
   blob?: Blob;
+  /** As QueuedVoice.bytes. */
+  bytes?: ArrayBuffer;
   type: string;
   path?: string;
   takenAt: string;
@@ -166,8 +175,24 @@ class Refused extends Error {
   }
 }
 
+/** fetch with a time limit; a request that runs over is "timeout", one that cannot reach us is "network". Both are tried again. */
+async function timed(url: string, init: RequestInit, ms: number): Promise<Response> {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), ms) : null;
+  try {
+    return await fetch(url, { ...init, signal: ctl?.signal });
+  } catch {
+    throw new Refused(ctl?.signal.aborted ? 'timeout' : 'network', true);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** How long one file may take to go up: a minute, plus 40 s a megabyte (a slow site connection). */
+export const uploadLimitMs = (bytes: number): number => 60_000 + Math.ceil(bytes / 1_048_576) * 40_000;
+
 async function postJson(url: string, body: unknown): Promise<Record<string, unknown>> {
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
+  const res = await timed(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }, 30_000);
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (res.ok && json.ok) return json;
   const code = typeof json.error === 'string' ? json.error : `http_${res.status}`;
@@ -181,10 +206,38 @@ export async function uploadFile(projectId: string, kind: 'site' | 'voice', blob
   const ticket = await postJson('/api/studio/site/upload', { projectId, kind, contentType: type });
   const path = String(ticket.path);
   if (typeof ticket.url === 'string') {
-    const res = await fetch(ticket.url, { method: 'PUT', headers: { 'content-type': type, 'x-upsert': 'false' }, body: blob });
+    const res = await timed(ticket.url, { method: 'PUT', headers: { 'content-type': type, 'x-upsert': 'false' }, body: blob }, uploadLimitMs(blob.size));
     if (!res.ok) throw new Refused('storage', true);
   }
   return path;
+}
+
+/** A saved file as a Blob to send. A Blob the phone can no longer read is gone: the post cannot be sent ("photo_lost"). */
+async function fileOf(f: { blob?: Blob; bytes?: ArrayBuffer }, type: string): Promise<Blob | null> {
+  if (f.bytes) return new Blob([f.bytes], { type });
+  if (!f.blob) return null;
+  try {
+    return new Blob([await f.blob.arrayBuffer()], { type });
+  } catch {
+    throw new Refused('photo_lost', false);
+  }
+}
+
+/** Run `work` over `items`, `n` at a time; the first error stops the rest and is thrown. */
+async function inBatches<T>(items: readonly T[], n: number, work: (item: T) => Promise<void>): Promise<void> {
+  for (let i = 0; i < items.length; i += n) await Promise.all(items.slice(i, i + n).map(work));
+}
+
+/** Keep a file as bytes, not a Blob (see QueuedVoice.bytes). Leaves it as it was if the browser cannot. */
+async function asBytes<F extends { blob?: Blob; bytes?: ArrayBuffer }>(f: F): Promise<F> {
+  if (!f.blob || f.bytes) return f;
+  try {
+    const bytes = await f.blob.arrayBuffer();
+    const { blob: _blob, ...rest } = f;
+    return { ...rest, bytes } as F;
+  } catch {
+    return f;
+  }
 }
 
 let flushing: Promise<void> | null = null;
@@ -199,9 +252,13 @@ export function flush(): Promise<void> {
       for (const p of posts) {
         if (p.status === 'sent' && p.sentAt && now - Date.parse(p.sentAt) > KEEP_SENT_MS) await remove(p.clientRef);
       }
-      for (const p of posts.filter((x) => x.status === 'waiting' || x.status === 'sending').reverse()) {
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
-        await sendOne(p);
+      // Oldest first, each post once a run; a post saved while this run is going is picked up before it ends.
+      const tried = new Set<string>();
+      for (;;) {
+        const next = (await listPosts()).filter((x) => (x.status === 'waiting' || x.status === 'sending') && !tried.has(x.clientRef)).reverse()[0];
+        if (!next || (typeof navigator !== 'undefined' && navigator.onLine === false)) break;
+        tried.add(next.clientRef);
+        await sendOne(next);
       }
     } finally {
       flushing = null;
@@ -216,23 +273,23 @@ async function sendOne(post: QueuedPost): Promise<void> {
   await save(p);
   await emit();
   try {
-    for (const ph of p.photos) {
-      if (!ph.path && ph.blob) {
-        ph.path = await uploadFile(p.projectId, 'site', ph.blob, ph.type);
-        delete ph.blob;
-        await save(p);
-      }
-      if (ph.voice && !ph.voice.path && ph.voice.blob) {
-        ph.voice.path = await uploadFile(p.projectId, 'voice', ph.voice.blob, ph.voice.type ?? 'audio/webm');
-        delete ph.voice.blob;
-        await save(p);
-      }
-    }
-    if (p.voice && !p.voice.path && p.voice.blob) {
-      p.voice.path = await uploadFile(p.projectId, 'voice', p.voice.blob, p.voice.type ?? 'audio/webm');
-      delete p.voice.blob;
+    // Three files at a time; each path is saved the moment it is up, so a retry skips it.
+    const up = async (f: { blob?: Blob; bytes?: ArrayBuffer; path?: string }, kind: 'site' | 'voice', type: string) => {
+      if (f.path) return;
+      const file = await fileOf(f, type);
+      if (!file) return;
+      f.path = await uploadFile(p.projectId, kind, file, type);
+      delete f.blob;
+      delete f.bytes;
       await save(p);
+    };
+    const files: { f: QueuedPhoto | QueuedVoice; kind: 'site' | 'voice'; type: string }[] = [];
+    for (const ph of p.photos) {
+      files.push({ f: ph, kind: 'site', type: ph.type });
+      if (ph.voice) files.push({ f: ph.voice, kind: 'voice', type: ph.voice.type ?? 'audio/webm' });
     }
+    if (p.voice) files.push({ f: p.voice, kind: 'voice', type: p.voice.type ?? 'audio/webm' });
+    await inBatches(files, 3, (x) => up(x.f, x.kind, x.type));
     const spoken = (v: QueuedVoice | null) =>
       v ? { voicePath: v.path ?? null, transcript: v.transcript ?? null, transcriptLang: v.transcriptLang ?? null, customerText: v.customerText ?? null, customerLang: v.customerLang ?? null } : {};
     const res = await postJson('/api/studio/site/post', {
@@ -255,13 +312,15 @@ async function sendOne(post: QueuedPost): Promise<void> {
     const refused = e instanceof Refused ? e : null;
     // A network failure (fetch threw) is just "no signal yet".
     const retry = refused ? refused.retry : true;
-    await save({ ...p, status: retry ? 'waiting' : 'failed', error: refused?.code ?? null });
+    await save({ ...p, status: retry ? 'waiting' : 'failed', error: refused?.code ?? 'network' });
   }
 }
 
 /** Save a post on the phone and start sending it. */
 export async function enqueue(post: Omit<QueuedPost, 'status' | 'error' | 'sentAt' | 'result'>): Promise<void> {
-  await save({ ...post, status: 'waiting', error: null, sentAt: null, result: null });
+  const photos = await Promise.all(post.photos.map(async (ph) => ({ ...(await asBytes(ph)), voice: ph.voice ? await asBytes(ph.voice) : null })));
+  const voice = post.voice ? await asBytes(post.voice) : null;
+  await save({ ...post, photos, voice, status: 'waiting', error: null, sentAt: null, result: null });
   await emit();
   void flush();
 }
