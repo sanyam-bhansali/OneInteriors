@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Fragment, useMemo, useState, useTransition } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ElectricalBillView } from '@/modules/project/electrical-bill';
 import { byRoom, DEFAULT_DISCOUNT_BPS, DIRECT_DEFAULT_TEXT, DIRECT_REF_MAX, DIRECT_TEXT_MAX, directRef, electricalAmount, electricalTotals, isDirectBill, parseDiscount, parseQty, parseRupees, qtyWords, WHOLE_HOME, type ElectricalItem } from '@/modules/project/electrical-rules';
@@ -10,10 +10,11 @@ import { cancelElectricalAction, saveElectricalAction, sendElectricalAction } fr
 import '../../quotations/quotes.css';
 
 type Data = { bills: ElectricalBillView[]; items: ElectricalItem[]; canWrite: boolean; open: string | null; gstBps: number; rooms: string[] };
-type Row = { key: string; room: string; itemId: string; qty: string; note: string };
-type Draft = { id?: string; rooms: string[]; rows: Row[]; discount: string };
+/** `was`: the item's name on a saved line whose item is no longer on the rate list, so it is not dropped unseen. */
+type Row = { key: string; room: string; itemId: string; qty: string; note: string; was?: string };
+type Draft = { id?: string; rooms: string[]; rows: Row[]; discount: string; nonce: number };
 /** A direct final amount being typed (owner, 19 Dec 2026). */
-type Direct = { id?: string; description: string; reference: string; amount: string };
+type Direct = { id?: string; description: string; reference: string; amount: string; nonce?: number };
 type Result = { ok: true; message: string; id?: string } | { ok: false; error: string };
 
 const inr = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
@@ -43,6 +44,18 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
   const [direct, setDirect] = useState<Direct | null>(null);
+  /* One form open at a time, and a fresh one each time (24 Dec 2026): opening a second bill's Edit while the first was
+     open kept the first one's lines on screen under the second one's id, so saving would have written them over it. */
+  const openBuilder = (d: Omit<Draft, 'nonce'>) => {
+    setDirect(null);
+    setMsg(null);
+    setEditing({ ...d, nonce: ++seq });
+  };
+  const openDirect = (d: Direct) => {
+    setEditing(null);
+    setMsg(null);
+    setDirect({ ...d, nonce: ++seq });
+  };
   const run = (fn: () => Promise<Result>, after?: () => void) =>
     start(async () => {
       const r = await fn();
@@ -85,6 +98,7 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
 
       {editing ? (
         <Builder
+          key={editing.nonce}
           items={data.items}
           gstBps={data.gstBps}
           quoteRooms={data.rooms}
@@ -100,6 +114,7 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
         />
       ) : direct ? (
         <DirectForm
+          key={direct.nonce}
           gstBps={data.gstBps}
           initial={direct}
           pending={pending}
@@ -117,13 +132,13 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
             <button
               type="button"
               className="btn pri sm"
-              onClick={() => setEditing({ rooms: [firstRoom], rows: [newRow(firstRoom)], discount: String(DEFAULT_DISCOUNT_BPS / 100) })}
+              onClick={() => openBuilder({ rooms: [firstRoom], rows: [newRow(firstRoom)], discount: String(DEFAULT_DISCOUNT_BPS / 100) })}
             >
               New electrical bill
             </button>
           ) : null}
           {/* Owner, 19 Dec 2026: "a direct final amount section if the quotation was made earlier". */}
-          <button type="button" className="btn sec sm" onClick={() => setDirect({ description: DIRECT_DEFAULT_TEXT, reference: '', amount: '' })}>
+          <button type="button" className="btn sec sm" onClick={() => openDirect({ description: DIRECT_DEFAULT_TEXT, reference: '', amount: '' })}>
             Final amount (quoted earlier)
           </button>
         </div>
@@ -153,11 +168,11 @@ export function ElectricalPanel({ projectId, data, customer }: { projectId: stri
                   onClick={() => {
                     if (isDirectBill(b.lines)) {
                       const l = b.lines[0]!;
-                      setDirect({ id: b.id, description: l.product, reference: directRef(l.note), amount: String(Math.round(l.amountPaise / 100)) });
+                      openDirect({ id: b.id, description: l.product, reference: directRef(l.note), amount: String(Math.round(l.amountPaise / 100)) });
                       return;
                     }
-                    const rows = b.lines.map((l) => ({ key: `r${++seq}`, room: l.room, itemId: l.itemId ?? '', qty: String(l.qtyMilli / 1000), note: l.note ?? '' }));
-                    setEditing({ id: b.id, discount: String(b.discountBps / 100), rooms: [...new Set(rows.map((r) => r.room))], rows });
+                    const rows: Row[] = b.lines.map((l) => ({ key: `r${++seq}`, room: l.room, itemId: l.itemId ?? '', qty: String(l.qtyMilli / 1000), note: l.note ?? '', was: l.itemId ? undefined : l.product }));
+                    openBuilder({ id: b.id, discount: String(b.discountBps / 100), rooms: [...new Set(rows.map((r) => r.room))], rows });
                   }}
                 >
                   Edit
@@ -288,6 +303,12 @@ function Builder({
   const [rows, setRows] = useState<Row[]>(initial.rows);
   const [discount, setDiscount] = useState(initial.discount);
   const [custom, setCustom] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  /* The form opens above the bills, so an Edit pressed further down would otherwise open off screen. */
+  useEffect(() => {
+    void form.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, []);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const options: ComboOption[] = useMemo(() => items.map((i) => ({ value: i.id, label: i.name, hint: `${inr(i.ratePaise)}/${i.unit}` })), [items]);
   const set = (key: string, patch: Partial<Row>) => setRows((list) => list.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -318,10 +339,22 @@ function Builder({
 
   return (
     <form
+      ref={form}
       className="card flex flex-col gap-3"
       aria-label="Electrical bill"
+      /* Enter in a quantity or note box moved on to saving the whole bill half typed; only the Save button saves. */
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') e.preventDefault();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
+        /* A line with a quantity or an old item but no item picked was dropped without a word on save. */
+        const loose = rows.filter((r) => !r.itemId && (r.was || r.qty.trim() || r.note.trim()));
+        if (loose.length) {
+          setProblem(`${loose.length === 1 ? 'One line has' : `${loose.length} lines have`} no item picked (${[...new Set(loose.map((r) => r.room))].join(', ')}). Pick the item or remove the line with ✕.`);
+          return;
+        }
+        setProblem(null);
         onSave(
           rows.filter((r) => r.itemId),
           discount,
@@ -396,7 +429,12 @@ function Builder({
                       <tr key={r.key}>
                         <td className="c">{i + 1}</td>
                         <td>
-                          <Combobox compact label={`${room} line ${i + 1} item`} value={r.itemId} options={options} placeholder="Search item…" emptyNote="Not on the electrical rate list." onChange={(v) => set(r.key, { itemId: v })} />
+                          <Combobox compact label={`${room} line ${i + 1} item`} value={r.itemId} options={options} placeholder="Search item…" emptyNote="Not on the electrical rate list." onChange={(v) => set(r.key, { itemId: v, was: undefined })} />
+                          {r.was && !r.itemId ? (
+                            <span className="block text-[12px]" style={{ color: 'var(--bad)', marginTop: 3 }}>
+                              “{r.was}” is no longer on the rate list: pick it again or remove the line.
+                            </span>
+                          ) : null}
                         </td>
                         <td>
                           {item?.details ? <span className="block muted" style={{ marginBottom: 3 }}>{item.details}</span> : null}
@@ -457,6 +495,11 @@ function Builder({
         </p>
       ) : null}
 
+      {problem ? (
+        <p role="alert" className="m-0 text-[13px]" style={{ color: 'var(--bad)' }}>
+          {problem}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className="btn pri sm" disabled={pending || !rows.some((r) => r.itemId) || discountBps === null}>
           {pending ? 'Saving…' : 'Save draft'}
@@ -476,11 +519,16 @@ function Builder({
  */
 function DirectForm({ gstBps, initial, pending, onCancel, onSave }: { gstBps: number; initial: Direct; pending: boolean; onCancel: () => void; onSave: (d: Direct) => void }) {
   const [d, setD] = useState<Direct>(initial);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    void form.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, []);
   const amountPaise = parseRupees(d.amount);
   const t = electricalTotals([{ amountPaise: amountPaise ?? 0 }], gstBps, 0);
   const ready = d.description.trim().length >= 3 && amountPaise !== null;
   return (
     <form
+      ref={form}
       className="card flex flex-col gap-3"
       aria-label="Electrical final amount"
       onSubmit={(e) => {
