@@ -100,7 +100,9 @@ export async function myProfile(): Promise<Profile | null> {
 export async function saveMyHomePrefs(raw: unknown): Promise<{ ok: true; prefs: HomePrefs } | { ok: false; error: string }> {
   const member = await currentMember();
   if (!member || member.status !== 'ACTIVE') return { ok: false, error: 'Sign in again to change your settings.' };
-  const prefs = fitHomePrefs(parseHomePrefs(raw), appsFor(member));
+  /* The desk is the owner's to set (Team page), so the person's own save keeps the stored one. */
+  const stored = await prisma.studioMember.findUnique({ where: { id: member.id }, select: { homePrefs: true } });
+  const prefs = { ...fitHomePrefs(parseHomePrefs(raw), appsFor(member)), desk: parseHomePrefs(stored?.homePrefs ?? null).desk };
   await prisma.studioMember.update({ where: { id: member.id }, data: { homePrefs: prefs as unknown as Prisma.InputJsonValue } });
   return { ok: true, prefs };
 }

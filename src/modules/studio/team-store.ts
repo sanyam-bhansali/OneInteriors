@@ -39,6 +39,7 @@ import { STUDIO_SIGN_IN } from '@/lib/host';
 import { isValidEmail, normaliseEmail, requestMagicLink } from '@/modules/auth/magic-link';
 import { cleanName, isValidName } from '@/modules/auth/otp-code';
 import { FULL_SOFTWARE_ROLES, isDirector } from './roles';
+import { DESK_NAMES, isDesk, parseHomePrefs, type Desk } from './home-prefs';
 import { assertCan, currentMember, StudioAccessError, type StudioMemberRef } from './access';
 import { rolesOf, salesTeamLead, type SalesRoleRow } from './sales-team-store';
 import { FREE_SEATS, type StudioMemberStatusName, type StudioRoleName } from './roles';
@@ -106,6 +107,8 @@ export interface TeamPerson {
   director: boolean;
   /** An accounts member who opens only Past projects (owner, 19 Dec 2026). */
   pastOnly: boolean;
+  /** Their home desk (owner, 23 Dec 2026). */
+  desk: Desk;
 }
 
 export interface TeamView {
@@ -145,6 +148,7 @@ export async function teamView(now = new Date()): Promise<TeamView | null> {
         designHead: true,
         director: true,
         pastOnly: true,
+        homePrefs: true,
         salesRole: { select: { name: true } },
         user: { select: { name: true, phone: true, email: true, locale: true } },
         projects: { select: { homeProjectId: true } },
@@ -184,6 +188,7 @@ export async function teamView(now = new Date()): Promise<TeamView | null> {
       designHead: m.role === 'DESIGNER' && m.designHead,
       director: m.role === 'OWNER' && m.director,
       pastOnly: m.role === 'ACCOUNTS' && m.pastOnly,
+      desk: parseHomePrefs(m.homePrefs).desk,
     }))
     .sort((a, b) => order[a.role] - order[b.role]);
 
@@ -216,6 +221,26 @@ export async function setDirector(memberId: string, on: boolean): Promise<TeamRe
   await prisma.studioMember.update({ where: { id: m.id }, data: { director: on } });
   await audit(lead, 'studio.member.director', m.id, { director: m.director }, { director: on });
   return { ok: true, message: on ? `${m.user.name || 'They'}: projects first, leads and quotations read only.` : `${m.user.name || 'They'} ${m.user.name ? 'is' : 'are'} a full owner again.` };
+}
+
+/**
+ * A person's home desk (owner, 23 Dec 2026): only a full owner sets it, for
+ * an owner, director or accounts member. It changes what their home shows
+ * first, never what they may open.
+ */
+export async function setDesk(memberId: string, desk: unknown): Promise<TeamResult> {
+  const lead = await teamLead();
+  if (!lead || lead.role !== 'OWNER' || isDirector(lead)) return { ok: false, error: 'Only the owner sets someone’s desk.' };
+  if (!isDesk(desk)) return { ok: false, error: 'Pick a desk.' };
+  const m = await teammate(lead, memberId);
+  if (!m) return { ok: false, error: 'That person is not on your team.' };
+  if (desk === 'money' && m.role !== 'OWNER' && m.role !== 'ACCOUNTS') return { ok: false, error: 'The Money desk is for an owner, a director or accounts.' };
+  const row = await prisma.studioMember.findUnique({ where: { id: m.id }, select: { homePrefs: true } });
+  const before = parseHomePrefs(row?.homePrefs ?? null);
+  const next: Desk = desk;
+  await prisma.studioMember.update({ where: { id: m.id }, data: { homePrefs: { ...before, desk: next } as unknown as Prisma.InputJsonValue } });
+  await audit(lead, 'studio.member.desk', m.id, { desk: before.desk }, { desk: next });
+  return { ok: true, message: `${m.user.name || 'They'}: ${DESK_NAMES[next].toLowerCase()} on their home.` };
 }
 
 /** The ids that are this studio's customer projects; refuses the lot if any is not. */

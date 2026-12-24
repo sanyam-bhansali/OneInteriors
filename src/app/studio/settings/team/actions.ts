@@ -12,6 +12,7 @@ import {
   resendInvite,
   setDesignHead,
   setPastOnly,
+  setDesk,
   setDirector,
   setMemberSites,
   setTemporaryPassword,
@@ -119,6 +120,12 @@ export async function setSitesAction(memberId: string, sites: string[]): Promise
 export async function setPasswordAction(memberId: string): Promise<TeamResult> {
   return guarded('setPasswordAction', { ok: false, error: SAVE_FAILED }, async () => {
   return done(setTemporaryPassword(String(memberId)));
+});
+}
+
+export async function setDeskAction(memberId: string, desk: string): Promise<TeamResult> {
+  return guarded('setDeskAction', { ok: false, error: SAVE_FAILED }, async () => {
+  return done(setDesk(String(memberId), String(desk)));
 });
 }
 

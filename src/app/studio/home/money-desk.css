@@ -1,0 +1,66 @@
+/* The Money desk (owner, 23 Dec 2026). Studio tokens only, so light and dark both work. */
+.md{display:flex;flex-direction:column;gap:18px}
+.md h1{margin:4px 0 0;font-size:30px;font-weight:600;letter-spacing:-.03em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.md h2{margin:0;font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
+.md-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.md-chip{font-size:12.5px;font-weight:500;letter-spacing:0;padding:3px 10px;border-radius:999px;background:var(--acc-soft);color:var(--acc-ink)}
+.md-count{font-size:12px;font-weight:600;min-width:22px;height:22px;padding:0 7px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;background:var(--warn-bg);color:var(--warn)}
+
+.md-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.md-tile{background:var(--paper);border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.md-tile span{font-size:13.5px;color:var(--muted)}
+.md-tile b{font-size:24px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.md-tile small{font-size:12.5px;color:var(--muted)}
+.md-tile.bad{background:var(--bad-bg)}
+.md-tile.bad span,.md-tile.bad b,.md-tile.bad small{color:var(--bad)}
+.md-tile.warn{background:var(--warn-bg)}
+.md-tile.warn span,.md-tile.warn b,.md-tile.warn small{color:var(--warn)}
+
+.md-grid{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:16px;align-items:start}
+.md-col,.md-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.md-wide{grid-column:1 / -1}
+.md-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+
+.md-seg{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--fill)}
+.md-seg a{font-size:13px;padding:6px 12px;border-radius:999px;color:var(--text2);text-decoration:none;display:inline-flex;gap:6px}
+.md-seg a[aria-current='true']{background:var(--paper);color:var(--ink);font-weight:600}
+
+.md-table{display:flex;flex-direction:column}
+.md-tr{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1.3fr) minmax(0,.9fr) minmax(0,.8fr) auto;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--fill)}
+.md-tr.c4{grid-template-columns:minmax(0,1.4fr) minmax(0,1.6fr) minmax(0,.9fr) auto}
+.md-th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);border-top:0;padding-top:0}
+.md-tr span{min-width:0}
+.md-tr b,.md-item b{display:block;font-weight:600;font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.md-tr small,.md-item small{display:block;font-size:12.5px;color:var(--muted)}
+.md .r{text-align:right;justify-self:end}
+.md-pill{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--fill);color:var(--text2);white-space:nowrap}
+.md-pill.bad{background:var(--bad-bg);color:var(--bad)}
+
+.md-item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--fill);color:inherit;text-decoration:none}
+.md-item span:first-child{min-width:0}
+a.md-item:hover b{color:var(--acc)}
+
+.md-bars{display:flex;align-items:flex-end;gap:10px;height:150px;padding-top:6px}
+.md-bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%;min-width:0}
+.md-bar i{display:block;width:100%;max-width:38px;background:var(--acc);border-radius:4px 4px 0 0}
+.md-bar i.now{background:var(--muted2)}
+.md-bar small{font-size:12px;color:var(--muted);white-space:nowrap}
+.md-bar:hover i{background:var(--acc-h)}
+
+.md-glance{padding:12px 16px;font-size:14px;color:var(--text2)}
+.md-apps{display:flex;flex-wrap:wrap;gap:10px}
+.md-app{display:inline-flex;align-items:center;gap:10px;padding:8px 14px 8px 8px;border-radius:14px;background:var(--paper);color:var(--ink);text-decoration:none;font-weight:500;font-size:14px}
+.md-app .tico{width:30px;height:30px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}
+.md-app .tico svg{width:17px;height:17px}
+
+@media (max-width:900px){
+  .md-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .md-grid{grid-template-columns:minmax(0,1fr)}
+  .md-wide{grid-column:1}
+  /* On a phone (owner, 23 Dec 2026): the figures and what is urgent only. */
+  .md-pc{display:none}
+  .md-tr{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}
+  .md-tr > span:nth-child(2){grid-column:1}
+  .md-th{display:none}
+  .md h1{font-size:24px}
+}

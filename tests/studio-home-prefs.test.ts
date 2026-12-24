@@ -16,6 +16,7 @@ describe('a member’s own home (profile menu)', () => {
       strip: true,
       landing: 'home',
       focus: 'all',
+      desk: 'standard',
     });
   });
 
