@@ -278,6 +278,9 @@ export const SITE_WORDS = {
     hi: 'इस साइट पर स्नैग अभी खुले हैं। पहले उन्हें ठीक करें, फिर यह काम टिक करें।',
     mr: 'या साइटवर स्नॅग अजून उघडे आहेत. आधी ते दुरुस्त करा, मग हे काम टिक करा.',
   },
+  'err.network': { en: 'No signal reaching us. It will try again.', hi: 'नेटवर्क नहीं पहुँच रहा। फिर से कोशिश होगी।', mr: 'नेटवर्क पोहोचत नाही. पुन्हा प्रयत्न होईल.' },
+  'err.timeout': { en: 'The connection is too slow. It will try again.', hi: 'नेटवर्क बहुत धीमा है। फिर से कोशिश होगी।', mr: 'नेटवर्क खूप हळू आहे. पुन्हा प्रयत्न होईल.' },
+  'err.photo_lost': { en: 'The phone lost this post’s photos. Post it again.', hi: 'फ़ोन से इस अपडेट की फ़ोटो चली गईं। फिर से डालें।', mr: 'फोनमधून या अपडेटचे फोटो गेले. पुन्हा टाका.' },
   'err.other': { en: 'Something is wrong with this post. Ask your office.', hi: 'इस अपडेट में कुछ गड़बड़ है। ऑफ़िस से पूछें।', mr: 'या अपडेटमध्ये काहीतरी चूक आहे. ऑफिसला विचारा.' },
 } satisfies Record<string, Tx>;
 
@@ -290,7 +293,7 @@ export const CREW_ROLES = ['Carpenter', 'Helper', 'Electrician', 'Plumber', 'Pai
 
 /** A failure code from the site routes, as words. */
 export function errorWords(t: SiteT, code: string | undefined): string {
-  if (code === 'sign_in' || code === 'not_yours' || code === 'not_your_role' || code === 'too_old' || code === 'storage' || code === 'tick_photo' || code === 'snags_open') return t(`err.${code}`);
+  if (code === 'sign_in' || code === 'not_yours' || code === 'not_your_role' || code === 'too_old' || code === 'storage' || code === 'tick_photo' || code === 'snags_open' || code === 'network' || code === 'timeout' || code === 'photo_lost') return t(`err.${code}`);
 
   return t('err.other');
 }
