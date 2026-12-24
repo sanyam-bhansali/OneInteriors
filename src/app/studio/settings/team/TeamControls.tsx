@@ -9,6 +9,7 @@ import {
   reinstateAction,
   resendAction,
   setDesignHeadAction,
+  setDeskAction,
   setPastOnlyAction,
   setDirectorAction,
   setPasswordAction,
@@ -286,7 +287,7 @@ export function PersonActions({
   mayMakeDirector = false,
 }: {
   passwordMode?: boolean;
-  person: { id: string; name: string; role: StudioRoleName; status: StudioMemberStatusName; siteIds: string[]; designHead?: boolean; director?: boolean; pastOnly?: boolean };
+  person: { id: string; name: string; role: StudioRoleName; status: StudioMemberStatusName; siteIds: string[]; designHead?: boolean; director?: boolean; pastOnly?: boolean; desk?: string };
   sites: Site[];
   /** The signed-in person is a full owner: only they make someone a director (owner, 24 Nov 2026). */
   mayMakeDirector?: boolean;
@@ -380,6 +381,16 @@ export function PersonActions({
         <label className="hstack sm" style={{ gap: 6 }}>
           <input type="checkbox" checked={person.director === true} disabled={pending} onChange={(e) => run(() => setDirectorAction(person.id, e.target.checked))} data-testid="director-toggle" />
           Director: projects first; leads and quotations read only
+        </label>
+      ) : null}
+      {(person.role === 'OWNER' || person.role === 'ACCOUNTS') && mayMakeDirector && person.status !== 'SUSPENDED' && !person.pastOnly ? (
+        // A person's desk (owner, 23 Dec 2026): what their home shows first, never a permission.
+        <label className="hstack sm" style={{ gap: 6 }}>
+          Home:
+          <select value={person.desk ?? 'standard'} disabled={pending} onChange={(e) => run(() => setDeskAction(person.id, e.target.value))} data-testid="desk-select">
+            <option value="standard">Usual home</option>
+            <option value="money">Money desk</option>
+          </select>
         </label>
       ) : null}
       {editing ? (

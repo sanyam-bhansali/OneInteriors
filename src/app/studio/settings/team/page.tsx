@@ -183,7 +183,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                       {p.isYou || !view.full ? null : (
                         /* A director never acts on another owner (team-store.ts `teammate`), so no controls are drawn for one. */
                         p.role === 'OWNER' && !fullOwner ? null : (
-                          <PersonActions person={{ id: p.id, name: p.name, role: p.role, status: p.status, siteIds: p.sites.map((s) => s.id), designHead: p.designHead, director: p.director, pastOnly: p.pastOnly }} sites={view.sites} passwordMode={passwordMode} mayMakeDirector={fullOwner} />
+                          <PersonActions person={{ id: p.id, name: p.name, role: p.role, status: p.status, siteIds: p.sites.map((s) => s.id), designHead: p.designHead, director: p.director, pastOnly: p.pastOnly, desk: p.desk }} sites={view.sites} passwordMode={passwordMode} mayMakeDirector={fullOwner} />
                         )
                       )}
                     </td>

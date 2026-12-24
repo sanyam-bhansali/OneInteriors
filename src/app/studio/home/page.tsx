@@ -24,6 +24,8 @@ import { ThemeToggle } from '../ui/theme';
 import { HomeSearch, LangSeg, Splash } from './HomeBits';
 import { SalesCalls, YourList, type ListRow } from './HomeSections';
 import { MyWork } from './MyWork';
+import { MoneyDesk } from './MoneyDesk';
+import { moneyDeskFor } from '@/modules/studio/money-desk';
 import { workFor } from '@/modules/studio/my-work';
 import { meetingsWaiting } from '@/modules/studio-office/meetings';
 import { mySitesToday, type SiteCard } from '@/modules/project/site-log';
@@ -48,7 +50,7 @@ export const dynamic = 'force-dynamic';
  * already asked the door (`mayOpen`); the counts come from `myToday`, which
  * is scoped to what this person may see (a salesperson's own leads only).
  */
-export default async function StudioHomePage({ searchParams }: { searchParams: Promise<{ tab?: string; work?: string }> }) {
+export default async function StudioHomePage({ searchParams }: { searchParams: Promise<{ tab?: string; work?: string; desk?: string; due?: string }> }) {
   const [user, member] = await Promise.all([getCurrentUser(), currentMember()]);
   /* Without the full software site mode is closed, so a supervisor stays here and is told why. */
   if (member?.role === 'SUPERVISOR' && member.fullSoftware !== false) redirect(SITE_HOME);
@@ -129,55 +131,73 @@ export default async function StudioHomePage({ searchParams }: { searchParams: P
   const list = listFrom(sections);
   const phoneName = firstName ? `Hi, ${firstName}` : 'Hi';
 
+  /* The Money desk (owner, 23 Dec 2026): the home the owner gave this person on the Team page; "Show everything" opens the usual one. */
+  const moneyDesk = member && prefs.desk === 'money' && sp.desk !== 'all' ? await moneyDeskFor(member).catch(() => null) : null;
+  const headers = (
+    <>
+        <header className="top homehead hm-desk" style={{ background: 'transparent', border: 0, padding: '18px 32px' }}>
+          <div className="hstack brandwrap" style={{ gap: 12 }}>
+            <Mark name={name} />
+            <span className="bn">
+              <span className="hstack" style={{ gap: 8 }}>
+                <b>{name}</b>
+                {studio?.status === 'ACTIVE' ? <Verified /> : null}
+              </span>
+            </span>
+            <span className="pwby">
+              <span>Powered by</span>
+              <Oim width={61} />
+            </span>
+          </div>
+          <div className="topr">
+            <LangSeg value={lang} />
+            <ThemeToggle />
+            <Link href="/studio/today" className="iconbtn" aria-label="Your list for today">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9M10 20.5a2 2 0 0 0 4 0" />
+              </svg>
+              {strip.length > 0 ? <span className="pip" /> : null}
+            </Link>
+            <ProfileMenu name={user?.name ?? null} signOut={signOutAction} />
+          </div>
+        </header>
+
+        <header className="hstack ph-head hm-phone">
+          <div style={{ minWidth: 0 }}>
+            <span className="hstack" style={{ gap: 8, marginBottom: 4 }}>
+              <b style={{ fontSize: 14 }}>{name}</b>
+              {studio?.status === 'ACTIVE' ? <Verified /> : null}
+            </span>
+            <h1 className="hi">{phoneName}</h1>
+          </div>
+          <div className="hstack" style={{ gap: 8, flexWrap: 'nowrap' }}>
+            <ThemeToggle />
+            <Link href="/studio/today" className="iconbtn" aria-label="Your list for today">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9M10 20.5a2 2 0 0 0 4 0" />
+              </svg>
+              {strip.length > 0 ? <span className="pip" /> : null}
+            </Link>
+            <ProfileMenu name={user?.name ?? null} signOut={signOutAction} size={40} />
+          </div>
+        </header>
+    </>
+  );
+  if (moneyDesk)
+    return (
+      <div style={{ minHeight: '100vh', background: 'var(--ground)', color: 'var(--ink)' }}>
+        {headers}
+        <main className="homemain" style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 32px 64px', display: 'flex', flexDirection: 'column', gap: 28 }}>
+          {fresh ? <NewProjects data={fresh} /> : null}
+          <MoneyDesk desk={moneyDesk} greeting={greeting} dateLine={`${dateLine} · ${roleLine}`} tab={sp.due} apps={[...apps, ...moreApps]} />
+        </main>
+      </div>
+    );
+
   return (
     <div style={{ minHeight: '100vh', background: 'var(--ground)', color: 'var(--ink)' }}>
       <Splash greeting={greeting} />
-      <header className="top homehead hm-desk" style={{ background: 'transparent', border: 0, padding: '18px 32px' }}>
-        <div className="hstack brandwrap" style={{ gap: 12 }}>
-          <Mark name={name} />
-          <span className="bn">
-            <span className="hstack" style={{ gap: 8 }}>
-              <b>{name}</b>
-              {studio?.status === 'ACTIVE' ? <Verified /> : null}
-            </span>
-          </span>
-          <span className="pwby">
-            <span>Powered by</span>
-            <Oim width={61} />
-          </span>
-        </div>
-        <div className="topr">
-          <LangSeg value={lang} />
-          <ThemeToggle />
-          <Link href="/studio/today" className="iconbtn" aria-label="Your list for today">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9M10 20.5a2 2 0 0 0 4 0" />
-            </svg>
-            {strip.length > 0 ? <span className="pip" /> : null}
-          </Link>
-          <ProfileMenu name={user?.name ?? null} signOut={signOutAction} />
-        </div>
-      </header>
-
-      <header className="hstack ph-head hm-phone">
-        <div style={{ minWidth: 0 }}>
-          <span className="hstack" style={{ gap: 8, marginBottom: 4 }}>
-            <b style={{ fontSize: 14 }}>{name}</b>
-            {studio?.status === 'ACTIVE' ? <Verified /> : null}
-          </span>
-          <h1 className="hi">{phoneName}</h1>
-        </div>
-        <div className="hstack" style={{ gap: 8, flexWrap: 'nowrap' }}>
-          <ThemeToggle />
-          <Link href="/studio/today" className="iconbtn" aria-label="Your list for today">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9M10 20.5a2 2 0 0 0 4 0" />
-            </svg>
-            {strip.length > 0 ? <span className="pip" /> : null}
-          </Link>
-          <ProfileMenu name={user?.name ?? null} signOut={signOutAction} size={40} />
-        </div>
-      </header>
+      {headers}
 
       <main className="homemain" style={{ maxWidth: 1180, margin: '0 auto', padding: '24px 32px 64px', display: 'flex', flexDirection: 'column', gap: 28 }}>
         {/* Waiting for approval (owner, 13–14 Nov 2026): every converted lead's new project, at the very top for

@@ -309,7 +309,7 @@ function ProfileSheet({ signOut, onClose }: { signOut: () => Promise<void>; onCl
                       {saved}
                     </span>
                     <span className="hstack">
-                      <button type="button" className="btn ghost sm" onClick={() => edit({ order: [], hidden: [], strip: true, landing: 'home', focus: 'all' })}>
+                      <button type="button" className="btn ghost sm" onClick={() => edit({ order: [], hidden: [], strip: true, landing: 'home', focus: 'all', desk: 'standard' })}>
                         Reset
                       </button>
                       <button type="button" className="btn pri sm" disabled={saving} onClick={save}>

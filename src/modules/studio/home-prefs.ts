@@ -27,9 +27,20 @@ export interface HomePrefs {
   landing: 'home' | AppKey;
   /** What My work shows first (owner, 13 Dec 2026); the rest is one link away. */
   focus: WorkFocus;
+  /**
+   * The home's desk (owner, 23 Dec 2026): set by the owner on the Team page,
+   * never by the person. 'money' opens the Money desk; 'standard' is the
+   * usual home. A desk reorders what shows first; it is never a permission.
+   */
+  desk: Desk;
 }
 
-export const DEFAULT_HOME_PREFS: HomePrefs = { order: [], hidden: [], strip: true, landing: 'home', focus: 'all' };
+export const DESKS = ['standard', 'money'] as const;
+export type Desk = (typeof DESKS)[number];
+export const isDesk = (v: unknown): v is Desk => typeof v === 'string' && (DESKS as readonly string[]).includes(v);
+export const DESK_NAMES: Record<Desk, string> = { standard: 'Usual home', money: 'Money desk' };
+
+export const DEFAULT_HOME_PREFS: HomePrefs = { order: [], hidden: [], strip: true, landing: 'home', focus: 'all', desk: 'standard' };
 
 const KEYS = new Set<string>(['today', 'clients', 'quotes', 'projects', 'documents', 'site', 'money', 'vendors', 'calendar', 'chats', 'intros', 'rates', 'team', 'ask']);
 
@@ -45,7 +56,7 @@ export function parseHomePrefs(raw: unknown): HomePrefs {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_HOME_PREFS };
   const r = raw as Record<string, unknown>;
   const landing = typeof r.landing === 'string' && (r.landing === 'home' || KEYS.has(r.landing)) ? (r.landing as HomePrefs['landing']) : 'home';
-  return { order: keyList(r.order), hidden: keyList(r.hidden), strip: r.strip !== false, landing, focus: isWorkFocus(r.focus) ? r.focus : 'all' };
+  return { order: keyList(r.order), hidden: keyList(r.hidden), strip: r.strip !== false, landing, focus: isWorkFocus(r.focus) ? r.focus : 'all', desk: isDesk(r.desk) ? r.desk : 'standard' };
 }
 
 /**
@@ -58,7 +69,7 @@ export function fitHomePrefs(prefs: HomePrefs, apps: readonly Pick<StudioApp, 'k
   let hidden = prefs.hidden.filter((k) => mine.has(k));
   if (apps.length > 0 && hidden.length >= apps.length) hidden = [];
   const landing = prefs.landing === 'home' || mine.has(prefs.landing) ? prefs.landing : 'home';
-  return { order, hidden, strip: prefs.strip, landing, focus: isWorkFocus(prefs.focus) ? prefs.focus : 'all' };
+  return { order, hidden, strip: prefs.strip, landing, focus: isWorkFocus(prefs.focus) ? prefs.focus : 'all', desk: isDesk(prefs.desk) ? prefs.desk : 'standard' };
 }
 
 /** All of the member's apps in their chosen order (saved order first, then the rest as the role lists them). */
