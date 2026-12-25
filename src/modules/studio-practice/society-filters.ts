@@ -48,6 +48,11 @@ export function parseSocietyFilters(p: URLSearchParams): SocietyFilters {
   };
 }
 
+/** The search box's words: at most 6, each up to 40 characters, repeats dropped. */
+export function searchWords(q: string): string[] {
+  return [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean).map((w) => w.slice(0, 40)))].slice(0, 6);
+}
+
 export function societyFiltersQuery(f: SocietyFilters): string {
   const p = new URLSearchParams();
   if (f.q.trim()) p.set('q', f.q.trim());

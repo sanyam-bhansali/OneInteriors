@@ -33,7 +33,7 @@ import { recordMany } from './events';
 import { intakeStageId } from './stages';
 import { LIVE } from './demo-lead';
 import type { SocietyImportPayload } from './society-import';
-import type { SocietyFilters } from './society-filters';
+import { searchWords, type SocietyFilters } from './society-filters';
 import {
   compareSocieties,
   effectiveHeat,
@@ -159,13 +159,15 @@ export async function societyLeadCheck(access: SocietyAccess): Promise<SocietyLe
 export async function listSocieties(access: SocietyAccess, filters: SocietyFilters, now = new Date()): Promise<SocietyRow[]> {
   await syncLeadSocieties(access.scope.studioId);
   await syncSocietyOwners(access.scope.studioId);
-  const q = filters.q;
+  /* Every word must match the name, the locality or the builder, in any order (24 Dec 2026: "the search bar doesn't
+     work properly"; "camelia wakad" found nothing, as the whole text had to sit in one field). */
+  const words = searchWords(filters.q);
   const owners = filters.owner.filter((o) => o !== 'none');
   const rows = await prisma.studioSociety.findMany({
     where: {
       AND: [
         access.where,
-        q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { locality: { contains: q, mode: 'insensitive' } }] } : {},
+        ...words.map((w) => ({ OR: [{ name: { contains: w, mode: 'insensitive' as const } }, { locality: { contains: w, mode: 'insensitive' as const } }, { builder: { contains: w, mode: 'insensitive' as const } }] })),
         filters.owner.length ? { OR: [{ assignedToId: { in: owners } }, ...(filters.owner.includes('none') ? [{ assignedToId: null }] : [])] } : {},
         filters.locality.length ? { locality: { in: filters.locality, mode: 'insensitive' } } : {},
         filters.status === 'all' ? {} : filters.status === 'done' ? { doneAt: { not: null } } : { doneAt: null },
