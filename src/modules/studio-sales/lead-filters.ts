@@ -123,6 +123,8 @@ export interface LeadFilters {
 
 /** "Not set": a custom field with nothing in it. */
 export const NOT_SET = '__none';
+/** Society only (owner, 25 Dec 2026): a society name typed on the lead that matches none of the studio's societies. */
+export const UNMATCHED = '__unmatched';
 
 const KINDS: readonly KindFilter[] = ['open', 'won', 'lost', 'closed'];
 const DUES = Object.keys(DUE_LABELS) as DueFilter[];
@@ -339,7 +341,7 @@ export function describeFilters(
   }
   for (const t of f.tags ?? []) out.push({ key: 'tags', value: t, label: `#${t}` });
   for (const [k, vs] of Object.entries(f.custom ?? {})) {
-    for (const v of vs) out.push({ key: 'custom', field: k, value: v, label: `${names.field?.(k) ?? k}: ${v === NOT_SET ? 'Not set' : v}` });
+    for (const v of vs) out.push({ key: 'custom', field: k, value: v, label: `${names.field?.(k) ?? k}: ${v === NOT_SET ? 'Not set' : v === UNMATCHED ? 'Name matches no society' : v}` });
   }
   if (f.kpi) out.push({ key: 'kpi', label: KPI_LABELS[f.kpi] });
   return out;
