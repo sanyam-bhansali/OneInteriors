@@ -11,7 +11,7 @@ import { Prisma } from '@prisma/client';
 import { istDayEnd, istDayStart, rangeBounds } from './ist-range';
 import { istDay } from '@/modules/project/working-days';
 import { QUIET_AFTER_DAYS, type ClientSourceName } from '@/modules/studio-practice/vocabulary';
-import { NOT_SET, salesOwner, type Cursor, type LeadFilters, type SortKey } from './lead-filters';
+import { NOT_SET, UNMATCHED, salesOwner, type Cursor, type LeadFilters, type SortKey } from './lead-filters';
 import { phoneSearchDigits } from '@/modules/studio/phone-search';
 
 const OPEN_STAGE: Prisma.StudioClientWhereInput = { stage: { kind: { in: ['OPEN', 'WON'] } } };
@@ -61,6 +61,7 @@ export function searchWhere(q: string): Prisma.StudioClientWhereInput[] {
 
 export function societyWhere(value: string): Prisma.StudioClientWhereInput {
   if (value === NOT_SET) return { societyId: null, OR: [{ society: null }, { society: '' }] };
+  if (value === UNMATCHED) return { societyId: null, NOT: [{ society: null }, { society: '' }] };
   return { OR: [{ societyRecord: { name: value } }, { societyId: null, society: value }] };
 }
 

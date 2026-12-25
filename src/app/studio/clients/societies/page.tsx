@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { cookies } from 'next/headers';
 import '../clients.css';
 import './societies.css';
-import { listSocieties, mySocietyAccess, societyLocalities, societyPeople } from '@/modules/studio-practice/societies';
+import { listSocieties, mySocietyAccess, societyLeadCheck, societyLocalities, societyPeople } from '@/modules/studio-practice/societies';
+import { NOT_SET, UNMATCHED } from '@/modules/studio-sales/lead-filters';
 import { HEAT_LABEL, PRIORITY_LABEL, monthLabel, type Priority } from '@/modules/studio-practice/society-rules';
 import { FILTERS_COOKIE, HEAT_VALUES, PRIORITY_VALUES, openingFilters, societyFiltersQuery } from '@/modules/studio-practice/society-filters';
 import { SocietyFilterBar } from './SocietyFilterBar';
@@ -38,7 +39,9 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
   for (const [k, v] of Object.entries(sp)) for (const x of Array.isArray(v) ? v : v === undefined ? [] : [v]) address.append(k, x);
   /* A plain link to the list opens it as this person left it (owner, 17 Dec 2026). */
   const filters = openingFilters(address, access.scope.member.id, (await cookies()).get(FILTERS_COOKIE)?.value);
-  const [rows, people, localities] = await Promise.all([listSocieties(access, filters), societyPeople(access), societyLocalities(access)]);
+  const [rows, people, localities, check] = await Promise.all([listSocieties(access, filters), societyPeople(access), societyLocalities(access), societyLeadCheck(access)]);
+  const shownLeads = rows.reduce((n, r) => n + r.leads, 0);
+  const n = (x: number) => x.toLocaleString('en-IN');
   const counts = { P1: 0, P2: 0, P3: 0 } as Record<Priority, number>;
   for (const r of rows) counts[r.priority]++;
   const filtered = societyFiltersQuery(filters) !== '';
@@ -53,6 +56,33 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
           <p className="muted">
             {counts.P1} P1 · {counts.P2} P2 · {counts.P3} P3. Possession sets the priority; the last 60 days of calls set Hot, Warm or Cold.
           </p>
+          {/* Do the societies hold every lead? (owner, 25 Dec 2026) */}
+          {check ? (
+            <p className="soc-check sm" data-testid="society-lead-check">
+              <b>{n(check.total)}</b> leads in all: <b>{n(check.inSocieties)}</b> in the {n(check.societies)} {check.societies === 1 ? "society" : "societies"}
+              {check.unmatched + check.blank > 0 ? (
+                <>
+                  {' '}
+                  + <b>{n(check.unmatched + check.blank)}</b> in no society (
+                  {check.blank > 0 ? (
+                    <Link href={`/studio/clients?view=list&cf.society=${NOT_SET}`} className="acc-t">
+                      {n(check.blank)} with none set
+                    </Link>
+                  ) : null}
+                  {check.blank > 0 && check.unmatched > 0 ? ', ' : null}
+                  {check.unmatched > 0 ? (
+                    <Link href={`/studio/clients?view=list&cf.society=${UNMATCHED}`} className="acc-t">
+                      {n(check.unmatched)} whose society name matches none
+                    </Link>
+                  ) : null}
+                  ).
+                </>
+              ) : (
+                '. Every lead is in a society.'
+              )}
+              {filtered ? ` The societies shown hold ${n(shownLeads)}.` : null}
+            </p>
+          ) : null}
         </div>
         <div className="hstack" style={{ gap: 8 }}>
           {access.mayImport ? (

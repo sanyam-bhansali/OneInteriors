@@ -123,6 +123,38 @@ async function callsBySociety(studioId: string, ids: readonly string[], now: Dat
   return out;
 }
 
+/** The studio's own lead source for leads from a society sheet. */
+export const SOCIETY_SOURCE = 'Society';
+
+export interface SocietyLeadCheck {
+  /** Every lead the studio has (the bin left out), as All leads counts them. */
+  total: number;
+  /** In one of the studio's societies: the societies' lead counts add up to this. */
+  inSocieties: number;
+  societies: number;
+  /** A society name typed on the lead that matches none of the societies. */
+  unmatched: number;
+  /** No society at all (uploaded with the area not set, digital leads…). */
+  blank: number;
+}
+
+/**
+ * Do the societies hold every lead? (owner, 25 Dec 2026: "is the total
+ * number of leads matching?"). For whoever sees every lead; null otherwise,
+ * since a person who sees some societies cannot add up the studio.
+ */
+export async function societyLeadCheck(access: SocietyAccess): Promise<SocietyLeadCheck | null> {
+  if (!access.scope.seesAll) return null;
+  const base = { studioId: access.scope.studioId };
+  const [total, inSocieties, unmatched, societies] = await Promise.all([
+    prisma.studioClient.count({ where: { ...base, ...LIVE } }),
+    prisma.studioClient.count({ where: { ...base, ...LIVE, societyId: { not: null } } }),
+    prisma.studioClient.count({ where: { ...base, ...LIVE, societyId: null, NOT: [{ society: null }, { society: '' }] } }),
+    prisma.studioSociety.count({ where: { studioId: access.scope.studioId } }),
+  ]);
+  return { total, inSocieties, societies, unmatched, blank: Math.max(0, total - inSocieties - unmatched) };
+}
+
 /** Every society this member sees, worked out and sorted (P1 first). */
 export async function listSocieties(access: SocietyAccess, filters: SocietyFilters, now = new Date()): Promise<SocietyRow[]> {
   await syncLeadSocieties(access.scope.studioId);
@@ -757,6 +789,8 @@ export async function importSocietySheet(access: SocietyAccess, payload: Society
   const now = new Date();
   const out: SocietyImportResult = { societiesNew: 0, societiesSeen: 0, wings: 0, leadsNew: 0, leadsLinked: 0, leadsLeft: 0, assigned: null };
   const by = { id: me.id, name: await authorName(me.id) };
+  /* A lead from a society sheet has the studio's "Society" source (owner, 25 Dec 2026), made once if the studio has none. */
+  const societySource = await prisma.studioLeadSource.upsert({ where: { studioId_name: { studioId, name: SOCIETY_SOURCE } }, update: {}, create: { studioId, name: SOCIETY_SOURCE }, select: { id: true } });
 
   try {
     for (const g of groups) {
@@ -830,6 +864,7 @@ export async function importSocietySheet(access: SocietyAccess, payload: Society
             wingId: o.wingId,
             notes: o.flat ? `Flat ${o.flat}` : null,
             source: 'OTHER' as const,
+            leadSourceId: societySource.id,
             sourceNote: `Imported from ${sheet}`,
             /* Given out after, through the bulk assign (history line + the person is told). */
             assignedToId: access.mayManage ? null : me.id,
