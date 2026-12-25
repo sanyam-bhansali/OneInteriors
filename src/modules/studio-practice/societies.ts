@@ -47,6 +47,7 @@ import {
   type AutoHeat,
   type Heat,
   type Priority,
+  wingFromUnit,
 } from './society-rules';
 
 export interface SocietyAccess {
@@ -158,6 +159,7 @@ export async function societyLeadCheck(access: SocietyAccess): Promise<SocietyLe
 /** Every society this member sees, worked out and sorted (P1 first). */
 export async function listSocieties(access: SocietyAccess, filters: SocietyFilters, now = new Date()): Promise<SocietyRow[]> {
   await syncLeadSocieties(access.scope.studioId);
+  await syncLeadWings(access.scope.studioId);
   await syncSocietyOwners(access.scope.studioId);
   /* Every word must match the name, the locality or the builder, in any order (24 Dec 2026: "the search bar doesn't
      work properly"; "camelia wakad" found nothing, as the whole text had to sit in one field). */
@@ -255,6 +257,7 @@ export async function societyLocalities(access: SocietyAccess): Promise<string[]
 /** One society with its wings, notes and the leads this member sees in it. */
 export async function getSociety(access: SocietyAccess, id: string, now = new Date()) {
   await syncLeadSocieties(access.scope.studioId);
+  await syncLeadWings(access.scope.studioId, id);
   await syncSocietyOwners(access.scope.studioId, id);
   const s = await prisma.studioSociety.findFirst({
     where: { AND: [access.where, { id }] },
@@ -375,6 +378,40 @@ export async function syncLeadSocieties(studioId: string): Promise<number> {
   for (const [target, ids] of moves) {
     for (let i = 0; i < ids.length; i += 1000) {
       const r = await prisma.studioClient.updateMany({ where: { studioId, id: { in: ids.slice(i, i + 1000) } }, data: { societyId: target || null, wingId: null } });
+      n += r.count;
+    }
+  }
+  return n;
+}
+
+/**
+ * Give each lead in a society, but in none of its wings, the wing its unit names (owner, 25 Dec 2026: "auto-assign
+ * wings to new leads from their unit"; `wingFromUnit`). Run with `syncLeadSocieties`, when the tab or a society is
+ * opened, for the same reason: leads arrive from the form, Meta, sheets and imports, and none of them has to know
+ * about wings. A wing set by hand is never changed, and a unit that names no wing, or two, leaves the lead as it is.
+ */
+export async function syncLeadWings(studioId: string, onlyId?: string): Promise<number> {
+  const leads = await prisma.studioClient.findMany({
+    where: { studioId, deletedAt: null, wingId: null, societyId: onlyId ?? { not: null } },
+    select: { id: true, societyId: true, fields: true },
+  });
+  const withUnit = leads.filter((l) => typeof (l.fields as Record<string, unknown> | null)?.unit === 'string');
+  if (withUnit.length === 0) return 0;
+  const wings = await prisma.studioSocietyWing.findMany({
+    where: { societyId: { in: [...new Set(withUnit.map((l) => l.societyId!))] } },
+    select: { id: true, name: true, societyId: true },
+  });
+  const bySociety = new Map<string, { id: string; name: string }[]>();
+  for (const w of wings) bySociety.set(w.societyId, [...(bySociety.get(w.societyId) ?? []), w]);
+  const moves = new Map<string, string[]>();
+  for (const l of withUnit) {
+    const wingId = wingFromUnit((l.fields as Record<string, unknown>).unit as string, bySociety.get(l.societyId!) ?? []);
+    if (wingId) moves.set(wingId, [...(moves.get(wingId) ?? []), l.id]);
+  }
+  let n = 0;
+  for (const [wingId, ids] of moves) {
+    for (let i = 0; i < ids.length; i += 1000) {
+      const r = await prisma.studioClient.updateMany({ where: { studioId, id: { in: ids.slice(i, i + 1000) }, wingId: null }, data: { wingId } });
       n += r.count;
     }
   }

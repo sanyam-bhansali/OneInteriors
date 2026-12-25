@@ -269,3 +269,35 @@ export function ownerFromLeads(current: string | null, held: readonly { memberId
   const top = held.filter((h) => h.leads === most).map((h) => h.memberId);
   return current && top.includes(current) ? current : [...top].sort()[0]!;
 }
+
+/**
+ * The wing a lead's unit names, from the society's own wings (owner, 25 Dec 2026: "auto-assign wings to new leads
+ * from their unit"). The unit is what the lead form or sheet gave: "B2-2 BHK", "T1-1004", "Meadows Tower 5-2 BHK",
+ * "Happinest Phase 1 Building D", "Eastern River Residency Wing C". A wing matches when its name stands on its own in
+ * the unit (not inside a longer word or number), case and spacing aside. "Tower 3" also answers to "T3", and a letter
+ * with a number ("B4") to "B-04", "B-4" or "B04". Null when no wing, or more than one, is named: guessing would file a
+ * lead under the wrong building, and a lead without a wing is only a lead not yet sorted.
+ */
+export function wingFromUnit(unit: string | null | undefined, wings: readonly { id: string; name: string }[]): string | null {
+  const text = ` ${(unit ?? '').toLowerCase().replace(/\s+/g, ' ').trim()} `;
+  if (text.trim() === '') return null;
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hits: { id: string; from: number; to: number }[] = [];
+  for (const w of wings) {
+    const name = w.name.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!name || name === 'main') continue;
+    const forms = new Set([name]);
+    const tower = name.match(/^tower ([a-z0-9]+)$/);
+    if (tower) forms.add(`t${tower[1]}`);
+    const lnum = name.match(/^([a-z])(\d+)$/);
+    if (lnum) for (const f of [`${lnum[1]}-${lnum[2]}`, `${lnum[1]}-0${lnum[2]}`, `${lnum[1]}0${lnum[2]}`]) forms.add(f);
+    for (const f of forms) {
+      const m = new RegExp(`[^a-z0-9]${esc(f).replace(/ /g, '\\s*')}(?=[^a-z0-9])`).exec(text);
+      if (m) hits.push({ id: w.id, from: m.index + 1, to: m.index + m[0].length });
+    }
+  }
+  /* A hit inside another wing's longer hit is that wing's name, not its own ("Tower B" holds "B"). */
+  const kept = hits.filter((h) => !hits.some((o) => o.id !== h.id && o.from <= h.from && o.to >= h.to && o.to - o.from > h.to - h.from));
+  const ids = new Set(kept.map((h) => h.id));
+  return ids.size === 1 ? [...ids][0]! : null;
+}
