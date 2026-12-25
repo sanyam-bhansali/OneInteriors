@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_SOCIETY_FILTERS, filtersCookieValue, openingFilters, parseSocietyFilters, societyFiltersQuery } from '@/modules/studio-practice/society-filters';
+import { NO_SOCIETY_FILTERS, filtersCookieValue, openingFilters, parseSocietyFilters, searchWords, societyFiltersQuery } from '@/modules/studio-practice/society-filters';
 import { ownerFromLeads } from '@/modules/studio-practice/society-rules';
 
 /** Societies, owner 17 Dec 2026: several choices in a filter, kept after opening a society, and the owner follows the leads. */
@@ -36,5 +36,16 @@ describe('the owner is whoever has the most open leads', () => {
   it('no open lead given to anyone: the owner it has stays', () => {
     expect(ownerFromLeads('a', [])).toBe('a');
     expect(ownerFromLeads(null, [])).toBeNull();
+  });
+});
+
+/** 24 Dec 2026: "the search bar doesn't work properly". */
+describe('the search words', () => {
+  it('splits on spaces, in any case, so a name and its locality can be typed together', () => {
+    expect(searchWords('  Camelia   WAKAD ')).toEqual(['camelia', 'wakad']);
+  });
+  it('nothing typed searches nothing; repeats and too many words are dropped', () => {
+    expect(searchWords('   ')).toEqual([]);
+    expect(searchWords('a a b c d e f g')).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
   });
 });

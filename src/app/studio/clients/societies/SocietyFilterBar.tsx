@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { FILTERS_COOKIE, NO_SOCIETY_FILTERS, filtersCookieValue, societyFiltersQuery, type SocietyFilters } from '@/modules/studio-practice/society-filters';
 import { MultiSelect } from '../ax-ui';
@@ -37,17 +37,29 @@ export function SocietyFilterBar({
   const [f, setF] = useState(filters);
   const [pending, start] = useTransition();
   const shown = societyFiltersQuery(filters);
+  /* The last address this bar asked for. A list arriving for it must not overwrite what has been typed since. */
+  const asked = useRef(shown);
+  const typing = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* The list changed under the bar (Back, a link): follow it, and remember it. */
   useEffect(() => {
-    setF(filters);
+    if (shown !== asked.current) {
+      asked.current = shown;
+      setF(filters);
+    }
     keep(meId, shown);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `shown` is `filters`, as text
   }, [meId, shown]);
+  useEffect(() => () => {
+    if (typing.current) clearTimeout(typing.current);
+  }, []);
 
   const show = (next: SocietyFilters) => {
+    if (typing.current) clearTimeout(typing.current);
     setF(next);
     const query = societyFiltersQuery(next);
+    if (query === asked.current) return;
+    asked.current = query;
     /* Before the request: an empty address opens with what the cookie says. */
     keep(meId, query);
     start(() => router.replace(`/studio/clients/societies${query ? `?${query}` : ''}`, { scroll: false }));
@@ -63,7 +75,19 @@ export function SocietyFilterBar({
         show(f);
       }}
     >
-      <input type="search" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder="Search society or locality" aria-label="Search" />
+      {/* Searches as you type, a moment after the last key (24 Dec 2026); emptying the box, or its ×, brings the whole list back. */}
+      <input
+        type="search"
+        value={f.q}
+        onChange={(e) => {
+          const next = { ...f, q: e.target.value };
+          setF(next);
+          if (typing.current) clearTimeout(typing.current);
+          typing.current = setTimeout(() => show(next), next.q.trim() ? 350 : 0);
+        }}
+        placeholder="Search society, locality or builder"
+        aria-label="Search"
+      />
       <button type="submit" className="btn sec sm">
         Search
       </button>
