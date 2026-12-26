@@ -23,9 +23,9 @@ import { recordEvent, type ProjectActor } from '@/modules/project/events';
 import { addDays, dayToDb, isDay, istDay } from '@/modules/project/working-days';
 import { storeKycScan } from '@/modules/storage/crew-kyc';
 import { checkIdentity, isKycDoc, KYC_DOC_FIELD, accountNumberError, ifscError, upiError, digitsOnly, type CrewKindName } from './kyc';
-import { canCorrect, canPayCrew, parseQty, parseRupeesPaise, workOrderMoney, type PayKind } from './money';
+import { canCorrect, canPayCrew, parseMm, parseQty, parseRupeesPaise, sqftFromMm, workOrderMoney, type PayKind } from './money';
 import { cardRate, resolveLine, type CardRow, type CarpentryModeName } from './pricing';
-import { canRemoveOrder, canSwapCrew, checkStatus, nextNumber, planFromFinal, type SourceLine, type WorkOrderStatusName } from './rules';
+import { canRemoveOrder, canSwapCrew, carpentryFor, checkLineTrade, checkStatus, nextNumber, planFromFinal, type PlannedLine, type SourceLine, type WorkOrderStatusName } from './rules';
 import { checkCrewSettings, readCrewSettings, tradesFromForm, type CrewSettings } from './settings';
 import { CARPENTRY, isCrewUnit, type CrewUnitName } from './trades';
 import { legacyUnit, LINE_MONEY, lineMoneyLite, moneyOf, settingsOf, tradesInUse, WO_SELECT } from './store';
@@ -400,7 +400,7 @@ export async function buildWorkOrders(projectId: string, input: BuildInput, now 
   const routedById = new Map([...routed.values()].flat().map((l) => [l.id, l]));
 
   // Gather: crew → lines (with the trade they were picked under).
-  const byCrew = new Map<string, { trade: string; line: (typeof source)[number] & { guessed: boolean }; carpentry: CarpentryModeName | null }[]>();
+  const byCrew = new Map<string, { trade: string; line: PlannedLine; carpentry: CarpentryModeName | null }[]>();
   const taken = new Set<string>();
   const keys = settings.trades.map((t) => t.key);
   for (const pick of (Array.isArray(input.picks) ? input.picks : []).slice(0, 40)) {
@@ -413,7 +413,9 @@ export async function buildWorkOrders(projectId: string, input: BuildInput, now 
       const line = routedById.get(lid);
       if (!line || taken.has(lid)) continue;
       taken.add(lid);
-      const mode = modes[lid] === 'FULL' ? 'FULL' : modes[lid] === 'INSTALL' ? 'INSTALL' : null;
+      const fits = checkLineTrade(line.code, trade);
+      if (!fits.ok) return fits;
+      const mode = carpentryFor(line.code, modes[lid] === 'FULL' ? 'FULL' : modes[lid] === 'INSTALL' ? 'INSTALL' : null);
       const list = byCrew.get(crewId) ?? [];
       list.push({ trade, line, carpentry: trade === CARPENTRY ? mode : null });
       byCrew.set(crewId, list);
@@ -450,7 +452,8 @@ export async function buildWorkOrders(projectId: string, input: BuildInput, now 
             heightMm: p.line.heightMm,
             quotedAmountPaise: toDb(p.line.amountPaise),
             trade: p.trade,
-            guessed: p.line.guessed,
+            // The builder holds a guessed NM line back until a person picks its trade, so every line built here was decided.
+            guessed: false,
             item: priced.item,
             unit: priced.unit,
             ratePaise: priced.ratePaise === null ? null : toDb(priced.ratePaise),
@@ -516,7 +519,7 @@ async function lineFor(lineId: string, action: 'workorder.build' | 'crew.pay') {
   if (!member) return { ok: false as const, error: SIGN_IN };
   const line = await prisma.homeWorkOrderLine.findFirst({
     where: { id: lineId, removedAt: null, workOrder: { studioId: member.studioId } },
-    select: { id: true, item: true, trade: true, product: true, code: true, widthMm: true, heightMm: true, qtyMilli: true, measuredQtyMilli: true, agreedPaise: true, ratePaise: true, carpentry: true, isExtra: true, workOrder: { select: { id: true, projectId: true, vendorId: true, archivedAt: true, status: true } } },
+    select: { id: true, item: true, unit: true, trade: true, product: true, code: true, widthMm: true, heightMm: true, qtyMilli: true, measuredQtyMilli: true, agreedPaise: true, ratePaise: true, carpentry: true, isExtra: true, workOrder: { select: { id: true, projectId: true, vendorId: true, archivedAt: true, status: true } } },
   });
   if (!line) return { ok: false as const, error: GONE };
   const check = await memberOnProject(line.workOrder.projectId, action);
@@ -531,17 +534,38 @@ async function lineFor(lineId: string, action: 'workorder.build' | 'crew.pay') {
  * none, an estimate. Clearing the measurement goes back to the quote's. The
  * PM and the owner on the project; accounts too, from "Price these".
  */
-export async function setLineQty(lineId: string, input: { measured?: unknown; estimate?: unknown }): Promise<CrewResult> {
+export async function setLineQty(lineId: string, input: { measured?: unknown; estimate?: unknown; lengthMm?: unknown; widthMm?: unknown }): Promise<CrewResult> {
   const member = await currentMember();
   const action = member && can(member, 'crew.pay') ? 'crew.pay' : 'workorder.build';
   const r = await lineFor(lineId, action);
   if (!r.ok) return r;
   const data: Prisma.HomeWorkOrderLineUpdateInput = {};
-  if (input.measured !== undefined) {
+  if (input.lengthMm !== undefined || input.widthMm !== undefined) {
+    // Length × width in mm, measured on site: the sq ft is worked out (owner, 26 Dec 2026).
+    if (r.line.unit !== 'SQFT') return { ok: false, error: 'Length and width are for a line paid per sq ft. Type the quantity instead.' };
+    const lRaw = String(input.lengthMm ?? '').trim();
+    const wRaw = String(input.widthMm ?? '').trim();
+    if (lRaw === '' && wRaw === '') {
+      data.measuredLengthMm = null;
+      data.measuredWidthMm = null;
+      data.measuredQtyMilli = null;
+    } else {
+      const lm = parseMm(lRaw);
+      const wm = parseMm(wRaw);
+      if (lm === null || wm === null) return { ok: false, error: 'Length and width in mm, whole numbers, like 2400 and 600.' };
+      data.measuredLengthMm = lm;
+      data.measuredWidthMm = wm;
+      data.measuredQtyMilli = sqftFromMm(lm, wm);
+      data.qtySource = 'SITE';
+    }
+  } else if (input.measured !== undefined) {
     const raw = String(input.measured ?? '').trim();
     const q = raw === '' ? null : parseQty(raw);
     if (raw !== '' && q === null) return { ok: false, error: 'A quantity more than 0, like 34.5.' };
     data.measuredQtyMilli = q;
+    // A typed quantity replaces a length × width.
+    data.measuredLengthMm = null;
+    data.measuredWidthMm = null;
     if (q !== null) data.qtySource = 'SITE';
   }
   if (input.estimate !== undefined) {
@@ -552,7 +576,7 @@ export async function setLineQty(lineId: string, input: { measured?: unknown; es
   }
   try {
     await prisma.homeWorkOrderLine.update({ where: { id: r.line.id }, data });
-    return { ok: true, message: 'Quantity saved.' };
+    return { ok: true, message: typeof data.measuredLengthMm === 'number' ? `Measured: ${((data.measuredQtyMilli as number) / 1000).toFixed(2)} sq ft.` : 'Quantity saved.' };
   } catch (e) {
     return failed('setLineQty', e);
   }
@@ -564,6 +588,7 @@ export async function setLineCarpentry(lineId: string, mode: unknown): Promise<C
   const r = await lineFor(lineId, member && can(member, 'crew.pay') ? 'crew.pay' : 'workorder.build');
   if (!r.ok) return r;
   if (r.line.trade !== CARPENTRY || r.line.isExtra) return { ok: false, error: 'Only a carpentry line from the quotation has this choice.' };
+  if (r.line.code === 'MODULAR' && mode === 'FULL') return { ok: false, error: 'A modular line is installation only.' };
   const carpentry: CarpentryModeName = mode === 'FULL' ? 'FULL' : 'INSTALL';
   const settings = await settingsOf(r.member.studioId);
   const priced = resolveLine(CARPENTRY, { product: r.line.product, code: r.line.code, unit: r.line.widthMm && r.line.heightMm ? 'AREA' : null, widthMm: r.line.widthMm, heightMm: r.line.heightMm, qtyMilli: r.line.qtyMilli }, await cardOf(r.line.workOrder.vendorId), { carpentry, installRatePaise: settings.installRatePaise });
@@ -611,7 +636,7 @@ export async function setLinePrice(lineId: string, input: { rateRupees?: unknown
  * unit, or a lump sum to be priced); owner and accounts may also give the
  * rate or the agreed amount. A PM's extra with money in it is refused.
  */
-export async function addExtra(woId: string, input: { what: unknown; room?: unknown; unit: unknown; qty?: unknown; rateRupees?: unknown; agreedRupees?: unknown }): Promise<CrewResult> {
+export async function addExtra(woId: string, input: { what: unknown; room?: unknown; unit: unknown; qty?: unknown; lengthMm?: unknown; widthMm?: unknown; rateRupees?: unknown; agreedRupees?: unknown }): Promise<CrewResult> {
   const member = await currentMember();
   const money = member ? can(member, 'crew.pay') : false;
   const r = await orderFor(woId, money ? 'crew.pay' : 'workorder.build');
@@ -620,9 +645,16 @@ export async function addExtra(woId: string, input: { what: unknown; room?: unkn
   const what = text(input.what, 160);
   if (what.length < 2) return { ok: false, error: 'What was done?' };
   const unit: CrewUnitName = isCrewUnit(input.unit) ? input.unit : 'LUMP';
+  // Per sq ft, the size can be given as length × width in mm instead (owner, 26 Dec 2026).
+  const lRaw = String(input.lengthMm ?? '').trim();
+  const wRaw = String(input.widthMm ?? '').trim();
+  const byMm = unit === 'SQFT' && (lRaw !== '' || wRaw !== '');
+  const lm = byMm ? parseMm(lRaw) : null;
+  const wm = byMm ? parseMm(wRaw) : null;
+  if (byMm && (lm === null || wm === null)) return { ok: false, error: 'Length and width in mm, whole numbers, like 2400 and 600.' };
   const qtyRaw = String(input.qty ?? '').trim();
-  const qty = qtyRaw === '' ? null : parseQty(qtyRaw);
-  if (qtyRaw !== '' && qty === null) return { ok: false, error: 'A quantity more than 0, like 12.5.' };
+  const qty = lm !== null && wm !== null ? sqftFromMm(lm, wm) : qtyRaw === '' ? null : parseQty(qtyRaw);
+  if (!byMm && qtyRaw !== '' && qty === null) return { ok: false, error: 'A quantity more than 0, like 12.5.' };
   const rateRaw = String(input.rateRupees ?? '').trim();
   const agreedRaw = String(input.agreedRupees ?? '').trim();
   if (!money && (rateRaw || agreedRaw)) return { ok: false, error: 'Rates and amounts are set by the owner or accounts. Save the extra with its quantity; they price it.' };
@@ -642,6 +674,8 @@ export async function addExtra(woId: string, input: { what: unknown; room?: unkn
           trade,
           item: what,
           unit,
+          widthMm: lm,
+          heightMm: wm,
           qtyMilli: unit === 'LUMP' ? (qty ?? 1000) : qty,
           qtySource: 'MANUAL',
           ratePaise: rate === null ? null : toDb(rate),
@@ -658,11 +692,26 @@ export async function addExtra(woId: string, input: { what: unknown; room?: unkn
   }
 }
 
+/** A note on one item of the bill (owner, 26 Dec 2026). Empty clears it. Whoever may change the line's quantity. */
+export async function setLineNote(lineId: string, note: unknown): Promise<CrewResult> {
+  const member = await currentMember();
+  const r = await lineFor(lineId, member && can(member, 'crew.pay') ? 'crew.pay' : 'workorder.build');
+  if (!r.ok) return r;
+  const clean = String(note ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  try {
+    await prisma.homeWorkOrderLine.update({ where: { id: r.line.id }, data: { note: clean || null } });
+    return { ok: true, message: clean ? 'Note saved.' : 'Note removed.' };
+  } catch (e) {
+    return failed('setLineNote', e);
+  }
+}
+
 /** Take a line off a work order (kept on the record; the bill adds up again). */
 export async function removeLine(lineId: string): Promise<CrewResult> {
   const member = await currentMember();
   const r = await lineFor(lineId, member && can(member, 'crew.pay') ? 'crew.pay' : 'workorder.build');
   if (!r.ok) return r;
+  if (r.line.workOrder.archivedAt || r.line.workOrder.status === 'SETTLED') return { ok: false, error: 'This work order is closed. Reopen it first.' };
   try {
     await prisma.$transaction(async (tx) => {
       await tx.homeWorkOrderLine.update({ where: { id: r.line.id }, data: { removedAt: new Date() } });

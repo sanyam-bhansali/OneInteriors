@@ -61,12 +61,13 @@ export const WO_SELECT = {
   dueOn: true,
   archivedAt: true,
   sourceKind: true,
+  sourceQuoteId: true,
   stepIds: true,
   workDoneAt: true,
   workDoneByName: true,
   createdByName: true,
   vendor: { select: { name: true, phone: true } },
-  project: { select: PROJECT_LABEL },
+  project: { select: { ...PROJECT_LABEL, designFinalQuoteId: true, signedQuoteId: true } },
   lines: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] },
   payments: { orderBy: [{ paidOn: 'asc' }, { createdAt: 'asc' }] },
 } satisfies Prisma.HomeWorkOrderSelect;
@@ -116,6 +117,9 @@ export function toView(r: WoRow, trades: readonly Trade[], steps: ReadonlyMap<st
       carpentry: l.carpentry,
       qtyMilli: l.qtyMilli,
       measuredQtyMilli: l.measuredQtyMilli,
+      measuredLengthMm: l.measuredLengthMm,
+      measuredWidthMm: l.measuredWidthMm,
+      note: l.note,
       qtySource: l.qtySource,
       isExtra: l.isExtra,
       pending: linePending(ml),
@@ -152,6 +156,8 @@ export function toView(r: WoRow, trades: readonly Trade[], steps: ReadonlyMap<st
     dueOn: r.dueOn ? dayFromDb(r.dueOn) : null,
     archived: r.archivedAt !== null,
     sourceKind: r.sourceKind,
+    // The project's final as it is now (design final, else sales final), else the one it was built from: for tallying (owner, 26 Dec 2026).
+    finalQuoteId: r.project.designFinalQuoteId ?? r.project.signedQuoteId ?? r.sourceQuoteId,
     stepIds: r.stepIds,
     steps: r.stepIds.map((id) => ({ id, ...(steps.get(id) ?? { label: 'A step no longer on the plan', done: false }) })),
     workDoneAt: r.workDoneAt?.toISOString() ?? null,
@@ -363,7 +369,8 @@ export function legacyUnit(u: 'AREA' | 'SQFT' | 'RFT' | 'UNIT'): CrewUnitName {
 export interface PlanTrade {
   trade: string;
   label: string;
-  lines: { id: string; room: string; product: string; size: string | null; qty: string | null; guessed: boolean; carpentry: CarpentryModeName | null }[];
+  /** Modular (MO) lines are fixed to carpentry, installation only; NM lines can be moved to another trade, and a guessed one waits for a person to decide. */
+  lines: { id: string; room: string; product: string; size: string | null; qty: string | null; guessed: boolean; modular: boolean; carpentry: CarpentryModeName | null }[];
   crews: { id: string; name: string; kind: CrewKindName; hasOrder: boolean }[];
 }
 
@@ -427,6 +434,8 @@ export async function projectCrews(projectId: string, now = new Date()): Promise
     const onProject = new Set(rows.map((r) => r.vendorId));
     allCrews = crews.map((c) => ({ id: c.id, name: c.name, trades: crewTrades(c) }));
     const order = settings.trades.map((t) => t.key);
+    // Every active trade is offered, even with no lines yet, so an NM line can be moved to it.
+    for (const t of settings.trades) if (t.active && !grouped.has(t.key)) grouped.set(t.key, []);
     plan = [...grouped.entries()]
       .sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99))
       .map(([trade, lines]) => ({
@@ -441,6 +450,7 @@ export async function projectCrews(projectId: string, now = new Date()): Promise
             size: sizeWords(l.widthMm, l.heightMm),
             qty: sq !== null ? `${(sq / 1000).toFixed(2)} sq ft` : l.qtyMilli ? `${(l.qtyMilli / 1000).toFixed(2).replace(/\.00$/, '')} ${l.unit === 'RFT' ? 'rft' : l.unit === 'UNIT' ? 'no.' : 'sq ft'}` : null,
             guessed: l.guessed,
+            modular: l.code === 'MODULAR',
             carpentry: trade === CARPENTRY ? defaultCarpentry(l.code) : null,
           };
         }),

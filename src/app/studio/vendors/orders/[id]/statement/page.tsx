@@ -183,6 +183,11 @@ function RoomBlock({ room, lines, td }: { room: string; lines: NonNullable<Await
               <span className="muted" style={{ display: 'block', fontSize: 11.5 }}>
                 {l.item}
               </span>
+              {l.note ? (
+                <span className="muted" style={{ display: 'block', fontSize: 11.5 }}>
+                  Note: {l.note}
+                </span>
+              ) : null}
             </td>
             <td className={`${td} mono`} style={{ textAlign: 'right' }}>
               {l.agreedPaise !== null ? 'agreed' : l.ratePaise !== null ? `${formatINR(l.ratePaise)}/${CREW_UNIT_SHORT[l.unit]}` : '—'}

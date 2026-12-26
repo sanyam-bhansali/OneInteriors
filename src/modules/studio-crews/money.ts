@@ -222,6 +222,17 @@ export function parseQty(raw: unknown): number | null {
   return n > 0 ? n : null;
 }
 
+/** A typed size in mm ("2400"), a whole number from 1 to 1,00,000; null when it is not one. */
+export function parseMm(raw: unknown): number | null {
+  const s = String(raw ?? '').trim().replace(/,/g, '');
+  if (!/^\d{1,6}$/.test(s)) return null;
+  const n = Number(s);
+  return n >= 1 && n <= 100_000 ? n : null;
+}
+
+/** Length × width in mm to sq ft, as thousandths (W × H / 92,903.04, as the quotation does). */
+export const sqftFromMm = (lengthMm: number, widthMm: number): number => Math.round(((lengthMm * widthMm) / 92_903.04) * 1000);
+
 /** Typed rupees ("1,500" or "1500.50") to paise, or null. Must be more than 0. */
 export function parseRupeesPaise(raw: unknown): number | null {
   const s = String(raw ?? '').trim().replace(/[₹,\s]/g, '');

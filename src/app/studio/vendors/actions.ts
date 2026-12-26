@@ -19,6 +19,7 @@ import {
   saveCrewSettings,
   saveRate,
   setLineCarpentry,
+  setLineNote,
   setLinePrice,
   setLineQty,
   setOrderStatus,
@@ -106,7 +107,7 @@ export async function buildWorkOrdersAction(projectId: string, input: BuildInput
 });
 }
 
-export async function setLineQtyAction(projectId: string, lineId: string, input: { measured?: string; estimate?: string }): Promise<CrewResult> {
+export async function setLineQtyAction(projectId: string, lineId: string, input: { measured?: string; estimate?: string; lengthMm?: string; widthMm?: string }): Promise<CrewResult> {
   return guarded('setLineQtyAction', { ok: false, error: SAVE_FAILED }, async () => {
   return done(await setLineQty(id(lineId), input), id(projectId));
 });
@@ -124,7 +125,13 @@ export async function setLinePriceAction(projectId: string, lineId: string, inpu
 });
 }
 
-export async function addExtraAction(projectId: string, woId: string, input: { what: string; room?: string; unit: string; qty?: string; rateRupees?: string; agreedRupees?: string }): Promise<CrewResult> {
+export async function setLineNoteAction(projectId: string, lineId: string, note: string): Promise<CrewResult> {
+  return guarded('setLineNoteAction', { ok: false, error: SAVE_FAILED }, async () => {
+  return done(await setLineNote(id(lineId), note), id(projectId));
+});
+}
+
+export async function addExtraAction(projectId: string, woId: string, input: { what: string; room?: string; unit: string; qty?: string; lengthMm?: string; widthMm?: string; rateRupees?: string; agreedRupees?: string }): Promise<CrewResult> {
   return guarded('addExtraAction', { ok: false, error: SAVE_FAILED }, async () => {
   return done(await addExtra(id(woId), input), id(projectId));
 });

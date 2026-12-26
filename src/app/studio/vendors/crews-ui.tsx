@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { dayWords, muted, rupees } from './format';
-import { quickAmounts, qtyWords, TOLERANCE_PAISE } from '@/modules/studio-crews/money';
+import { parseMm, quickAmounts, qtyWords, sqftFromMm, TOLERANCE_PAISE } from '@/modules/studio-crews/money';
 import { STATUS_LABEL, statementWhatsApp, type LineView, type WorkOrderStatusName, type WorkOrderView } from '@/modules/studio-crews/rules';
 import { CREW_UNIT_LABEL, CREW_UNIT_SHORT, CREW_UNITS, type CrewUnitName } from '@/modules/studio-crews/trades';
 import {
@@ -16,6 +16,7 @@ import {
   removeOrderAction,
   setLineCarpentryAction,
   setLinePriceAction,
+  setLineNoteAction,
   setLineQtyAction,
   setOrderStatusAction,
   swapCrewAction,
@@ -143,9 +144,21 @@ function OrderBody(p: CardProps) {
   const r = useRun();
   const closed = o.archived || o.status === 'SETTLED';
   const editable = p.canBuild && !closed;
+  // Taking a line off: the builder, or owner/accounts on the vendors tab (owner, 26 Dec 2026).
+  const removable = (p.canBuild || p.canPay) && !closed;
   const rooms = [...new Set(o.lines.map((l) => l.room))];
   return (
     <div className="vd-wobody">
+      {o.finalQuoteId ? (
+        <a href={`/studio/quotations/${o.finalQuoteId}/print`} target="_blank" rel="noopener" className="btn ghost sm" style={{ alignSelf: 'flex-start' }}>
+          <LineIcon name="eye" size={15} />
+          Open final quotation in a new tab
+        </a>
+      ) : (
+        <p className={muted} style={{ margin: 0 }}>
+          This project has no final quotation to tally against yet.
+        </p>
+      )}
       {m ? (
         <MoneyStrip order={o} />
       ) : (
@@ -177,7 +190,7 @@ function OrderBody(p: CardProps) {
                   Amount
                 </th>
               ) : null}
-              {editable ? (
+              {removable ? (
                 <th scope="col">
                   <span className="sr-only">Remove</span>
                 </th>
@@ -186,7 +199,7 @@ function OrderBody(p: CardProps) {
           </thead>
           <tbody>
             {rooms.map((room) => (
-              <RoomRows key={room} room={room} lines={o.lines.filter((l) => l.room === room)} p={p} editable={editable} run={r.run} pending={r.pending} />
+              <RoomRows key={room} room={room} lines={o.lines.filter((l) => l.room === room)} p={p} editable={editable} removable={removable} run={r.run} pending={r.pending} />
             ))}
           </tbody>
         </table>
@@ -233,22 +246,22 @@ function MoneyStrip({ order: o }: { order: WorkOrderView }) {
   );
 }
 
-function RoomRows({ room, lines, p, editable, run, pending }: { room: string; lines: LineView[]; p: CardProps; editable: boolean; run: ReturnType<typeof useRun>['run']; pending: boolean }) {
+function RoomRows({ room, lines, p, editable, removable, run, pending }: { room: string; lines: LineView[]; p: CardProps; editable: boolean; removable: boolean; run: ReturnType<typeof useRun>['run']; pending: boolean }) {
   const m = p.order.money;
-  const cols = 4 + (m ? 3 : 0) + (editable ? 1 : 0);
+  const cols = 4 + (m ? 3 : 0) + (removable ? 1 : 0);
   return (
     <>
       <tr className="vd-room">
         <td colSpan={cols}>{room}</td>
       </tr>
       {lines.map((l) => (
-        <LineRow key={l.id} l={l} p={p} editable={editable} run={run} pending={pending} />
+        <LineRow key={l.id} l={l} p={p} editable={editable} removable={removable} run={run} pending={pending} />
       ))}
     </>
   );
 }
 
-function LineRow({ l, p, editable, run, pending }: { l: LineView; p: CardProps; editable: boolean; run: ReturnType<typeof useRun>['run']; pending: boolean }) {
+function LineRow({ l, p, editable, removable, run, pending }: { l: LineView; p: CardProps; editable: boolean; removable: boolean; run: ReturnType<typeof useRun>['run']; pending: boolean }) {
   const m = p.order.money;
   const pid = p.projectId;
   const money = p.seesMoney && !p.order.archived && p.order.status !== 'SETTLED';
@@ -259,6 +272,8 @@ function LineRow({ l, p, editable, run, pending }: { l: LineView; p: CardProps; 
         <b style={{ fontWeight: 600 }}>{l.product}</b>
         <span className="vd-tags">
           {l.isExtra ? <span className="chip">Extra</span> : null}
+          {!l.isExtra && l.code === 'MODULAR' ? <span className="chip">MO · installation only</span> : null}
+          {!l.isExtra && l.code === 'ONSITE' ? <span className="chip">NM</span> : null}
           {l.guessed ? (
             <span className="chip" title="The routing only guessed this trade. Fix it under Settings, Crews and trades.">
               Trade guessed
@@ -271,7 +286,14 @@ function LineRow({ l, p, editable, run, pending }: { l: LineView; p: CardProps; 
             </span>
           ) : null}
         </span>
-        {l.carpentry && !l.isExtra ? (
+        {editable || money ? (
+          <NoteInput l={l} onSave={(v) => run(() => setLineNoteAction(pid, l.id, v))} disabled={pending} />
+        ) : l.note ? (
+          <span className={muted} style={{ display: 'block', fontSize: 12.5 }}>
+            Note: {l.note}
+          </span>
+        ) : null}
+        {l.carpentry && !l.isExtra && l.code !== 'MODULAR' ? (
           <span className="vd-seg" role="group" aria-label={`Carpentry for ${l.product}`}>
             {(['INSTALL', 'FULL'] as const).map((mode) => (
               <button
@@ -317,8 +339,12 @@ function LineRow({ l, p, editable, run, pending }: { l: LineView; p: CardProps; 
         )}
       </td>
       <td>
+        {(editable || money) && l.unit === 'SQFT' ? (
+          <MmInput l={l} onSave={(lengthMm, widthMm) => run(() => setLineQtyAction(pid, l.id, { lengthMm, widthMm }))} disabled={pending} />
+        ) : null}
         {editable || money ? (
           <QtyInput
+            key={l.measuredQtyMilli ?? 'none'}
             label={`Measured quantity for ${l.product}`}
             initial={l.measuredQtyMilli === null ? '' : qtyWords(l.measuredQtyMilli)}
             placeholder="Measured"
@@ -358,7 +384,7 @@ function LineRow({ l, p, editable, run, pending }: { l: LineView; p: CardProps; 
           {l.pending ? <span className={muted}>to price</span> : rupees(l.amountPaise)}
         </td>
       ) : null}
-      {editable ? (
+      {removable ? (
         <td style={{ textAlign: 'right' }}>
           <button
             type="button"
@@ -378,6 +404,88 @@ function LineRow({ l, p, editable, run, pending }: { l: LineView; p: CardProps; 
         </td>
       ) : null}
     </tr>
+  );
+}
+
+/** A note on one item of the bill (owner, 26 Dec 2026): shown when there is one, "Add note" otherwise. */
+function NoteInput({ l, onSave, disabled }: { l: LineView; onSave: (v: string) => void; disabled: boolean }) {
+  const initial = l.note ?? '';
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState(initial);
+  if (!open)
+    return (
+      <span style={{ display: 'block', fontSize: 12.5 }}>
+        {l.note ? <span className={muted}>Note: {l.note} </span> : null}
+        <button type="button" className="ox-plain acc-t" style={{ fontSize: 12.5 }} disabled={disabled} onClick={() => setOpen(true)}>
+          {l.note ? 'Edit note' : 'Add note'}
+        </button>
+      </span>
+    );
+  const save = () => {
+    setOpen(false);
+    if (v.trim() !== initial) onSave(v);
+  };
+  return (
+    <input
+      aria-label={`Note for ${l.product}`}
+      className="fld sm"
+      style={{ display: 'block', width: '100%', maxWidth: 360, marginTop: 4 }}
+      value={v}
+      maxLength={500}
+      placeholder="Note on this item"
+      autoFocus
+      disabled={disabled}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        if (e.key === 'Escape') {
+          setV(initial);
+          setOpen(false);
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * Measured on site as length × width in mm (owner, 26 Dec 2026): the sq ft is
+ * worked out as it is typed, and saved as the measured quantity.
+ */
+function MmInput({ l, onSave, disabled }: { l: LineView; onSave: (lengthMm: string, widthMm: string) => void; disabled: boolean }) {
+  const [len, setLen] = useState(l.measuredLengthMm ? String(l.measuredLengthMm) : '');
+  const [wid, setWid] = useState(l.measuredWidthMm ? String(l.measuredWidthMm) : '');
+  const lm = parseMm(len);
+  const wm = parseMm(wid);
+  const sq = lm !== null && wm !== null ? sqftFromMm(lm, wm) : null;
+  const saved = String(l.measuredLengthMm ?? '') === len && String(l.measuredWidthMm ?? '') === wid;
+  const save = () => {
+    if (saved) return;
+    if ((len === '' && wid === '') || sq !== null) onSave(len, wid);
+  };
+  const box = (label: string, v: string, set: (s: string) => void) => (
+    <input
+      aria-label={`${label} in mm for ${l.product}`}
+      inputMode="numeric"
+      className="fld sm fit num"
+      size={5}
+      value={v}
+      placeholder={label === 'Length' ? 'L mm' : 'W mm'}
+      disabled={disabled}
+      onChange={(e) => set(e.target.value.replace(/[^\d]/g, ''))}
+      onBlur={save}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+    />
+  );
+  return (
+    <span className="vd-mm" style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+      {box('Length', len, setLen)}
+      <span className={muted}>×</span>
+      {box('Width', wid, setWid)}
+      <span className={`${muted} mono`} style={{ fontSize: 12 }}>
+        {sq !== null ? `= ${qtyWords(sq)} sq ft` : 'mm'}
+      </span>
+    </span>
   );
 }
 
@@ -427,6 +535,8 @@ function ExtraForm({ p }: { p: CardProps }) {
   const [room, setRoom] = useState('');
   const [unit, setUnit] = useState<CrewUnitName>('SQFT');
   const [qty, setQty] = useState('');
+  const [len, setLen] = useState('');
+  const [wid, setWid] = useState('');
   const [rate, setRate] = useState('');
   const [agreed, setAgreed] = useState('');
   const r = useRun();
@@ -444,9 +554,11 @@ function ExtraForm({ p }: { p: CardProps }) {
       className="ox-panel"
       onSubmit={(e) => {
         e.preventDefault();
-        r.run(() => addExtraAction(p.projectId, p.order.id, { what, room, unit, qty, rateRupees: rate, agreedRupees: agreed }), () => {
+        r.run(() => addExtraAction(p.projectId, p.order.id, { what, room, unit, qty, lengthMm: unit === 'SQFT' ? len : '', widthMm: unit === 'SQFT' ? wid : '', rateRupees: rate, agreedRupees: agreed }), () => {
           setWhat('');
           setQty('');
+          setLen('');
+          setWid('');
           setRate('');
           setAgreed('');
           setOpen(false);
@@ -466,7 +578,17 @@ function ExtraForm({ p }: { p: CardProps }) {
             </option>
           ))}
         </select>
-        {unit !== 'LUMP' ? <input className="fld fit" size={9} aria-label="Quantity" inputMode="decimal" placeholder="Quantity" value={qty} onChange={(e) => setQty(e.target.value)} /> : null}
+        {unit === 'SQFT' ? (
+          <>
+            <input className="fld fit num" size={6} aria-label="Length in mm" inputMode="numeric" placeholder="L mm" value={len} onChange={(e) => setLen(e.target.value.replace(/[^\d]/g, ''))} />
+            <span className={muted}>×</span>
+            <input className="fld fit num" size={6} aria-label="Width in mm" inputMode="numeric" placeholder="W mm" value={wid} onChange={(e) => setWid(e.target.value.replace(/[^\d]/g, ''))} />
+            <span className={`${muted} mono`} style={{ fontSize: 12 }}>
+              {parseMm(len) !== null && parseMm(wid) !== null ? `= ${qtyWords(sqftFromMm(parseMm(len)!, parseMm(wid)!))} sq ft` : 'or'}
+            </span>
+          </>
+        ) : null}
+        {unit !== 'LUMP' && !(unit === 'SQFT' && (len || wid)) ? <input className="fld fit" size={9} aria-label="Quantity" inputMode="decimal" placeholder={unit === 'SQFT' ? 'Sq ft' : 'Quantity'} value={qty} onChange={(e) => setQty(e.target.value)} /> : null}
         {p.seesMoney && unit !== 'LUMP' ? <input className="fld fit" size={9} aria-label="Rate in rupees" inputMode="decimal" placeholder="Rate ₹" value={rate} onChange={(e) => setRate(e.target.value)} /> : null}
         {p.seesMoney ? <input className="fld fit" size={10} aria-label="Agreed amount in rupees" inputMode="decimal" placeholder="Or agreed ₹" value={agreed} onChange={(e) => setAgreed(e.target.value)} /> : null}
       </div>

@@ -14,7 +14,7 @@
  * refuse money fields for them too (crew-flow.ts).
  */
 
-import { routeProduct, type RouteTable } from './trades';
+import { CARPENTRY, routeProduct, type RouteTable } from './trades';
 import type { Pending } from './money';
 import type { CarpentryModeName, QtySourceName } from './pricing';
 import type { CrewUnitName } from './trades';
@@ -94,6 +94,18 @@ export interface PlannedLine extends SourceLine {
 }
 
 /**
+ * A modular (MO) line's trade is fixed: carpentry, installation only. A
+ * non-modular (NM) line is routed by its name, and a person decides it when
+ * the routing only guessed (owner, 26 Dec 2026).
+ */
+export function checkLineTrade(code: SourceLine['code'], trade: string): { ok: true } | { ok: false; error: string } {
+  return code === 'MODULAR' && trade !== CARPENTRY ? { ok: false, error: 'A modular line always goes to carpentry, installation only.' } : { ok: true };
+}
+
+/** A modular line is installation only; an NM carpentry line keeps the mode picked. */
+export const carpentryFor = (code: SourceLine['code'] | null, picked: 'INSTALL' | 'FULL' | null): 'INSTALL' | 'FULL' | null => (code === 'MODULAR' ? 'INSTALL' : picked);
+
+/**
  * The final's lines grouped by trade, leaving out every line already on a
  * live work order of this project (nothing is billed twice) and lines worth
  * nothing to the client (headings, free items).
@@ -102,7 +114,8 @@ export function planFromFinal(lines: readonly SourceLine[], table: RouteTable, a
   const out = new Map<string, PlannedLine[]>();
   for (const l of lines) {
     if (alreadyOrdered.has(l.id)) continue;
-    const r = routeProduct(l.product, table);
+    // A modular (MO) line is factory-made: it is always carpentry, installation only (owner, 26 Dec 2026), whatever it is called.
+    const r = l.code === 'MODULAR' ? { trade: CARPENTRY, guessed: false } : routeProduct(l.product, table);
     const list = out.get(r.trade) ?? [];
     list.push({ ...l, trade: r.trade, guessed: r.guessed });
     out.set(r.trade, list);
@@ -130,6 +143,11 @@ export interface LineView {
   carpentry: CarpentryModeName | null;
   qtyMilli: number | null;
   measuredQtyMilli: number | null;
+  /** The site measurement as length × width in mm, when it was taken that way. */
+  measuredLengthMm: number | null;
+  measuredWidthMm: number | null;
+  /** A note on this item of the bill. */
+  note: string | null;
   qtySource: QtySourceName;
   isExtra: boolean;
   pending: Pending;
@@ -180,6 +198,8 @@ export interface WorkOrderView {
   dueOn: string | null;
   archived: boolean;
   sourceKind: string | null;
+  /** The project's final quotation, to open beside the work order and tally. */
+  finalQuoteId: string | null;
   stepIds: string[];
   steps: { id: string; label: string; done: boolean }[];
   workDoneAt: string | null;
