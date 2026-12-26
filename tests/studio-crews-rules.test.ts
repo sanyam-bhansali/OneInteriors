@@ -42,6 +42,7 @@ const view: WorkOrderView = {
       measuredQtyMilli: 110_000,
       measuredLengthMm: null,
       measuredWidthMm: null,
+      note: null,
       qtySource: 'SITE',
       isExtra: false,
       pending: null,

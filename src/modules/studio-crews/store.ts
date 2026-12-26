@@ -119,6 +119,7 @@ export function toView(r: WoRow, trades: readonly Trade[], steps: ReadonlyMap<st
       measuredQtyMilli: l.measuredQtyMilli,
       measuredLengthMm: l.measuredLengthMm,
       measuredWidthMm: l.measuredWidthMm,
+      note: l.note,
       qtySource: l.qtySource,
       isExtra: l.isExtra,
       pending: linePending(ml),

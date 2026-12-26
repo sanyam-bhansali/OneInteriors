@@ -19,6 +19,7 @@ import {
   saveCrewSettings,
   saveRate,
   setLineCarpentry,
+  setLineNote,
   setLinePrice,
   setLineQty,
   setOrderStatus,
@@ -121,6 +122,12 @@ export async function setLineCarpentryAction(projectId: string, lineId: string, 
 export async function setLinePriceAction(projectId: string, lineId: string, input: { rateRupees?: string; agreedRupees?: string }): Promise<CrewResult> {
   return guarded('setLinePriceAction', { ok: false, error: SAVE_FAILED }, async () => {
   return done(await setLinePrice(id(lineId), input), id(projectId));
+});
+}
+
+export async function setLineNoteAction(projectId: string, lineId: string, note: string): Promise<CrewResult> {
+  return guarded('setLineNoteAction', { ok: false, error: SAVE_FAILED }, async () => {
+  return done(await setLineNote(id(lineId), note), id(projectId));
 });
 }
 

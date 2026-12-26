@@ -692,6 +692,20 @@ export async function addExtra(woId: string, input: { what: unknown; room?: unkn
   }
 }
 
+/** A note on one item of the bill (owner, 26 Dec 2026). Empty clears it. Whoever may change the line's quantity. */
+export async function setLineNote(lineId: string, note: unknown): Promise<CrewResult> {
+  const member = await currentMember();
+  const r = await lineFor(lineId, member && can(member, 'crew.pay') ? 'crew.pay' : 'workorder.build');
+  if (!r.ok) return r;
+  const clean = String(note ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  try {
+    await prisma.homeWorkOrderLine.update({ where: { id: r.line.id }, data: { note: clean || null } });
+    return { ok: true, message: clean ? 'Note saved.' : 'Note removed.' };
+  } catch (e) {
+    return failed('setLineNote', e);
+  }
+}
+
 /** Take a line off a work order (kept on the record; the bill adds up again). */
 export async function removeLine(lineId: string): Promise<CrewResult> {
   const member = await currentMember();

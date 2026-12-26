@@ -146,6 +146,8 @@ export interface LineView {
   /** The site measurement as length × width in mm, when it was taken that way. */
   measuredLengthMm: number | null;
   measuredWidthMm: number | null;
+  /** A note on this item of the bill. */
+  note: string | null;
   qtySource: QtySourceName;
   isExtra: boolean;
   pending: Pending;

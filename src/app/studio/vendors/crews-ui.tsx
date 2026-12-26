@@ -16,6 +16,7 @@ import {
   removeOrderAction,
   setLineCarpentryAction,
   setLinePriceAction,
+  setLineNoteAction,
   setLineQtyAction,
   setOrderStatusAction,
   swapCrewAction,
@@ -285,6 +286,13 @@ function LineRow({ l, p, editable, removable, run, pending }: { l: LineView; p: 
             </span>
           ) : null}
         </span>
+        {editable || money ? (
+          <NoteInput l={l} onSave={(v) => run(() => setLineNoteAction(pid, l.id, v))} disabled={pending} />
+        ) : l.note ? (
+          <span className={muted} style={{ display: 'block', fontSize: 12.5 }}>
+            Note: {l.note}
+          </span>
+        ) : null}
         {l.carpentry && !l.isExtra && l.code !== 'MODULAR' ? (
           <span className="vd-seg" role="group" aria-label={`Carpentry for ${l.product}`}>
             {(['INSTALL', 'FULL'] as const).map((mode) => (
@@ -396,6 +404,47 @@ function LineRow({ l, p, editable, removable, run, pending }: { l: LineView; p: 
         </td>
       ) : null}
     </tr>
+  );
+}
+
+/** A note on one item of the bill (owner, 26 Dec 2026): shown when there is one, "Add note" otherwise. */
+function NoteInput({ l, onSave, disabled }: { l: LineView; onSave: (v: string) => void; disabled: boolean }) {
+  const initial = l.note ?? '';
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState(initial);
+  if (!open)
+    return (
+      <span style={{ display: 'block', fontSize: 12.5 }}>
+        {l.note ? <span className={muted}>Note: {l.note} </span> : null}
+        <button type="button" className="ox-plain acc-t" style={{ fontSize: 12.5 }} disabled={disabled} onClick={() => setOpen(true)}>
+          {l.note ? 'Edit note' : 'Add note'}
+        </button>
+      </span>
+    );
+  const save = () => {
+    setOpen(false);
+    if (v.trim() !== initial) onSave(v);
+  };
+  return (
+    <input
+      aria-label={`Note for ${l.product}`}
+      className="fld sm"
+      style={{ display: 'block', width: '100%', maxWidth: 360, marginTop: 4 }}
+      value={v}
+      maxLength={500}
+      placeholder="Note on this item"
+      autoFocus
+      disabled={disabled}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        if (e.key === 'Escape') {
+          setV(initial);
+          setOpen(false);
+        }
+      }}
+    />
   );
 }
 
