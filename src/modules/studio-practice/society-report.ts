@@ -75,7 +75,27 @@ export interface LoadRow {
   overloaded: boolean;
 }
 
+export interface Headline {
+  value: string;
+  label: string;
+  note: string;
+}
+
+export interface NotReachedRow {
+  societyId: string;
+  name: string;
+  leads: number;
+  /** "In possession", "Jan", "May, on hold", "Not known". */
+  when: string;
+}
+
 export interface WeeklyReport {
+  /** The four numbers across the top, as on the printed report. */
+  headlines: Headline[];
+  /** The one message, or null. */
+  message: string | null;
+  /** Leads not reached yet, by society: possession near (call these first), and later or on hold. */
+  notReached: { near: NotReachedRow[]; nearTotal: number; later: NotReachedRow[]; laterTotal: number };
   summary: string[];
   heat: { HOT: number; WARM: number; COLD: number; NONE: number };
   sections: ReportSection[];
@@ -101,11 +121,7 @@ export function weeklyReport(planned: readonly PlannedSociety[], weeks: readonly
 
   /* Summary sentences, the way the head opens the report. */
   const callNow = open.filter((s) => s.category === 'CALL');
-  const notReached = callNow.reduce((x, s) => x + s.calls, 0);
   const summary: string[] = [];
-  if (callNow.length) {
-    summary.push(`The biggest gap is leads not reached in societies whose possession is near: about ${n(notReached)} leads across ${callNow.length} societ${callNow.length === 1 ? 'y' : 'ies'}.`);
-  }
   summary.push(`${open.length} societies in the plan: ${heat.HOT} hot, ${heat.WARM} warm, ${heat.COLD} cold${heat.NONE ? `, ${heat.NONE} too early to say` : ''}.`);
   const best = open.filter((s) => s.category === 'CLOSE').sort((a, b) => b.good - a.good)[0];
   if (best) {
@@ -194,7 +210,38 @@ export function weeklyReport(planned: readonly PlannedSociety[], weeks: readonly
     ...open.filter((s) => ['CLOSE', 'CALL', 'RECALL'].includes(s.category) && s.valueFrom === null && s.valueTo === null).map((s) => ({ societyId: s.id, text: `${s.name}: average project value.` })),
   ].filter((x) => byId.has(x.societyId));
 
-  return { summary, heat, sections, thisWeek, nextWeek, nextMonth, monthAfter, load, rebalance, dataToCollect };
+  /* Leads not reached yet, near possession first (the printed report's page 3). */
+  const notReachedOf = (s: PlannedSociety) => s.notCalled + s.inCalling;
+  const whenOf = (s: PlannedSociety): string =>
+    s.timing === 'PAST' || (s.keyWing?.possessionOn && s.keyWing.possessionOn.getTime() <= now.getTime())
+      ? 'In possession'
+      : s.category === 'HOLD'
+        ? `${possessionText(s)}, on hold`
+        : possessionText(s);
+  const near = open
+    .filter((s) => s.timing === 'NEAR' && ['CLOSE', 'CALL'].includes(s.category) && notReachedOf(s) > 0)
+    .map((s) => ({ societyId: s.id, name: s.name, leads: notReachedOf(s), when: whenOf(s) }))
+    .sort((a, b) => b.leads - a.leads);
+  const later = open
+    .filter((s) => ['HOLD', 'DATA'].includes(s.category) && notReachedOf(s) > 0)
+    .map((s) => ({ societyId: s.id, name: s.name, leads: notReachedOf(s), when: s.category === 'DATA' ? 'Not known' : whenOf(s) }))
+    .sort((a, b) => b.leads - a.leads);
+  const nearTotal = near.reduce((x, r) => x + r.leads, 0);
+  const notReached = { near, nearTotal, later, laterTotal: later.reduce((x, r) => x + r.leads, 0) };
+  /* The opening line, with the same number as the headline. */
+  if (near.length) summary.unshift(`The biggest gap is leads not reached in societies whose possession is near: about ${n(nearTotal)} leads across ${near.length} societ${near.length === 1 ? 'y' : 'ies'}.`);
+
+  const headlines: Headline[] = [
+    { value: n(open.length), label: 'Societies in the plan', note: `${heat.HOT} hot, ${heat.WARM} warm, ${heat.COLD} cold${heat.NONE ? `, ${heat.NONE} too early` : ''}.` },
+    { value: n(nearTotal), label: 'Leads not reached, possession near', note: `${near.length} societ${near.length === 1 ? 'y' : 'ies'} with possession now or within 3 months.` },
+    heavy
+      ? { value: n(heavy.societies), label: `Societies with ${heavy.name}`, note: light.length ? `${light[0]!.name} has ${light[0]!.societies}.${heavy.overloaded ? ' Load needs rebalancing.' : ''}` : '' }
+      : { value: '0', label: 'Societies with one person', note: '' },
+    { value: n(closing.length), label: 'Societies to close out', note: 'One last check at most, then mark done and free up calling time.' },
+  ];
+  const message = nearTotal > 0 ? 'We are not short of leads, we are short of calling. Call the societies whose possession is closest first.' : null;
+
+  return { headlines, message, notReached, summary, heat, sections, thisWeek, nextWeek, nextMonth, monthAfter, load, rebalance, dataToCollect };
 }
 
 export const WEEK_CAPACITY_TEXT = `${CALLS_PER_DAY} calls a day, ${CALL_DAYS} days`;

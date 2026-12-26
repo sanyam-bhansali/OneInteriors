@@ -58,7 +58,7 @@ describe('the report', () => {
   });
   it('opens with the summary: the gap, best performing, owners needed', () => {
     expect(report.summary.join(' ')).toMatch(/Best performing society: Millennium Falcon\. Possession Jan, 78 good leads of 387, 1 booked, about 8 L average value\./);
-    expect(report.summary.join(' ')).toMatch(/about 441 leads across 2 societies/);
+    expect(report.summary[0]).toBe('The biggest gap is leads not reached in societies whose possession is near: about 611 leads across 3 societies.');
     expect(report.summary.join(' ')).toMatch(/need an owner before calling can start: 27 Grand T2|needs an owner before calling can start: 27 Grand T2/);
   });
   it('the action plan: this week from each person, a hold in its month', () => {
@@ -146,5 +146,21 @@ describe('the plan card', () => {
     expect(readPlanInput({ valueFrom: '10', valueTo: '8' }, NOW)).toMatchObject({ ok: false });
     expect(readPlanInput({ holdUntil: '2027-02' }, NOW)).toEqual({ ok: false, error: 'Say in a line why it is on hold, so the team knows.' });
     expect(readPlanInput({ holdUntil: '2026-12', holdReason: 'x' }, NOW)).toEqual({ ok: false, error: 'Hold until a month after this one.' });
+  });
+});
+
+describe('the printed report’s front page', () => {
+  it('four headline numbers and the one message', () => {
+    expect(report.headlines.map((h) => h.label)).toEqual(['Societies in the plan', 'Leads not reached, possession near', 'Societies with Kesiya', 'Societies to close out']);
+    expect(report.headlines[1]!.value).toBe('611');
+    expect(report.message).toMatch(/short of calling/);
+  });
+  it('leads not reached: near first, then later or on hold, biggest first', () => {
+    expect(report.notReached.near.map((r) => [r.name, r.leads])).toEqual([
+      ['Camellia Ph 1', 386],
+      ['Millennium Falcon', 170],
+      ['27 Grand T2', 55],
+    ]);
+    expect(report.notReached.later).toEqual([{ societyId: 'Godrej Meadows', name: 'Godrej Meadows', leads: 656, when: 'May, on hold' }]);
   });
 });

@@ -566,7 +566,9 @@ The report the sales head used to write by hand every week, written by the app f
 
 **What the page shows**
 
+- **Four numbers** at the top: societies in the plan, leads not reached with possession near, the busiest person's societies, and societies to close out.
 - A short **summary**: the biggest gap, the best performing society, the largest blocks not reached, who is overloaded, what can be closed.
+- **Leads not reached yet, by society**: possession near first (call these first), then later, on hold or not known.
 - **This week against the week before**: calls, people reached, new good leads, bookings, Junk/Lost, for the team and for each person.
 - Every society in its group: possession, response, lead position, value, owner, calls this week and the **next step**.
 - The **action plan**: this week, next week, and the next two months (the holds that end).

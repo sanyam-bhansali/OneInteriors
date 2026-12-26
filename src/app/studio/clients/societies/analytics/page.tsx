@@ -84,6 +84,18 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
         ))}
       </nav>
 
+      {/* The four numbers and the one message, as on the printed report. */}
+      <div className="soc-heads">
+        {report.headlines.map((h) => (
+          <div key={h.label} className="card soc-head">
+            <b className="soc-head-n">{h.value}</b>
+            <span className="soc-head-l">{h.label}</span>
+            {h.note ? <span className="muted soc-small">{h.note}</span> : null}
+          </div>
+        ))}
+      </div>
+      {report.message ? <p className="soc-message">{report.message}</p> : null}
+
       <section className="card">
         <h2 className="soc-h2">Summary</h2>
         <ul className="soc-list">
@@ -92,6 +104,15 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
           ))}
         </ul>
       </section>
+
+      {report.notReached.near.length || report.notReached.later.length ? (
+        <section className="card">
+          <h2 className="soc-h2">Leads not reached yet, by society</h2>
+          <p className="muted soc-small">In New or Calling 1–4. Possession timing on the right.</p>
+          <NotReached title="Possession now or within 3 months: call these first" total={report.notReached.nearTotal} rows={report.notReached.near} />
+          <NotReached title="Possession later, on hold or not known" total={report.notReached.laterTotal} rows={report.notReached.later} muted />
+        </section>
+      ) : null}
 
       <section className="card">
         <h2 className="soc-h2">This week against the week before</h2>
@@ -118,6 +139,7 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
                   <th>Value</th>
                   <th>Owner</th>
                   <th className="num">Calls this week</th>
+                  {sec.key === 'hold' ? <th>When to call</th> : null}
                   <th>Next step</th>
                 </tr>
               </thead>
@@ -139,6 +161,7 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
                     <td>{valueLabel(s.valueFrom, s.valueTo) ?? <span className="muted">Not known</span>}</td>
                     <td>{s.owner ?? <span className="chip xs warn">Nobody</span>}</td>
                     <td className="num mono">{n(thisWeek.bySociety.get(s.id)?.calls ?? 0)}</td>
+                    {sec.key === 'hold' ? <td>{s.holdEnds ? monthYear(s.holdEnds) : '—'}</td> : null}
                     <td className="soc-small">
                       {s.action}
                       {s.actionNote ? <div className="sub">Set by hand</div> : null}
@@ -246,6 +269,32 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
         </section>
       ) : null}
     </main>
+  );
+}
+
+const monthYear = (d: Date) => d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function NotReached({ title, total, rows, muted = false }: { title: string; total: number; rows: { societyId: string; name: string; leads: number; when: string }[]; muted?: boolean }) {
+  if (rows.length === 0) return null;
+  const top = Math.max(...rows.map((r) => r.leads));
+  return (
+    <div className="soc-nr">
+      <div className="soc-nr-h">
+        <b>{title}</b>
+        <span className="mono">{n(total)} leads</span>
+      </div>
+      <ul>
+        {rows.slice(0, 12).map((r) => (
+          <li key={r.societyId}>
+            <Link href={`/studio/clients/societies/${r.societyId}`}>{r.name}</Link>
+            <span className={`soc-bar${muted ? ' muted' : ''}`} style={{ width: `${Math.max(4, Math.round((r.leads / top) * 100))}%` }} aria-hidden />
+            <span className="mono">{n(r.leads)}</span>
+            <span className="muted soc-small">{r.when}</span>
+          </li>
+        ))}
+      </ul>
+      {rows.length > 12 ? <p className="muted soc-small">and {rows.length - 12} more</p> : null}
+    </div>
   );
 }
 
