@@ -137,3 +137,4 @@
   .soc-nr li { grid-template-columns: minmax(110px, 1fr) 1fr 48px; }
   .soc-nr li > :last-child { display: none; }
 }
+.soc-hand { color: var(--acc, #2e6b4f); }

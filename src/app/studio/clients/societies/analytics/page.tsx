@@ -5,8 +5,9 @@ import '../societies.css';
 import { mySocietyAccess } from '@/modules/studio-practice/societies';
 import { societyPlan } from '@/modules/studio-practice/society-plan-data';
 import { CATEGORY_HINT, CATEGORY_LABEL, CATEGORY_ORDER, readWeek, valueLabel, weekLabel, weekToken, type Category } from '@/modules/studio-practice/society-plan';
-import { change, positionText, possessionText, WEEK_CAPACITY_TEXT, type WeekNumbers } from '@/modules/studio-practice/society-report';
+import { change, positionText, possessionText, type WeekNumbers } from '@/modules/studio-practice/society-report';
 import { HeatChip } from '../Chips';
+import { CallsPerDayForm } from '../SocietyForms';
 
 export const metadata: Metadata = {
   title: 'Society weekly report',
@@ -57,7 +58,7 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
         <div>
           <h1>Society weekly report and calling plan</h1>
           <p className="muted">
-            Week of {weekLabel(start)}. Societies judged on possession, then response, then project value. Each person&apos;s week is filled at {WEEK_CAPACITY_TEXT}.
+            Week of {weekLabel(start)}. Societies judged on possession, then response, then project value. Each person&apos;s week is filled at their calls a day (60 unless a head changed it), 6 days. Anything the rules get wrong can be changed by hand: press Change on a society, or the calls a day under a person.
           </p>
         </div>
         <div className="hstack soc-noprint" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -164,7 +165,16 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
                     {sec.key === 'hold' ? <td>{s.holdEnds ? monthYear(s.holdEnds) : '—'}</td> : null}
                     <td className="soc-small">
                       {s.action}
-                      {s.actionNote ? <div className="sub">Set by hand</div> : null}
+                      {s.categoryByHand ? (
+                        <div className="sub soc-hand">
+                          Group set by hand{s.categoryReason ? `: ${s.categoryReason}` : ''}. Rules say {CATEGORY_LABEL[s.autoCategory]}.
+                        </div>
+                      ) : null}
+                      {s.callsByHand ? <div className="sub soc-hand">{s.calls === 0 ? 'Skipped this week, by hand' : `${n(s.calls)} calls this week, by hand`}</div> : null}
+                      {s.actionNote ? <div className="sub soc-hand">Next step set by hand</div> : null}
+                      <Link href={`/studio/clients/societies/${s.id}?plan=1#plan`} className="linkbtn soc-noprint">
+                        Change
+                      </Link>
                     </td>
                   </tr>
                 ))}
@@ -241,6 +251,7 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
           {plan.weeks.map((w) => (
             <div key={w.memberId ?? 'nobody'} className="soc-week">
               <b>{w.name}</b>
+              {w.memberId && access.mayManage && !access.scope.member.viewOnly ? <CallsPerDayForm memberId={w.memberId} perDay={w.perDay} /> : <span className="muted soc-small">{w.perDay} calls a day</span>}
               <span className="muted soc-small">
                 {n(Math.min(w.load, w.capacity))} of {n(w.capacity)} calls planned{w.load > w.capacity ? `; ${n(w.load - w.capacity)} more waiting` : ''}
               </span>
@@ -249,6 +260,7 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
                   {w.lines.map((l) => (
                     <li key={l.societyId}>
                       <b>{l.days}</b> · {l.society}: {n(l.calls)} calls{l.needs > l.calls ? ` (of ${n(l.needs)})` : ''}
+                      {l.byHand ? <span className="soc-hand"> · by hand</span> : null}
                     </li>
                   ))}
                 </ol>

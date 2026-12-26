@@ -137,7 +137,7 @@ describe('the plan card', () => {
   it('reads value, hold and far away', () => {
     expect(readPlanInput({ action: '  Call B wing only ', valueFrom: '8', valueTo: '10', holdUntil: '2027-02', holdReason: 'Possession May', farAway: 'on' }, NOW)).toEqual({
       ok: true,
-      value: { action: 'Call B wing only', valueFrom: 8, valueTo: 10, holdUntil: m(2027, 2), holdReason: 'Possession May', farAway: true },
+      value: { category: null, categoryReason: null, weeklyCalls: null, weekFirst: false, action: 'Call B wing only', valueFrom: 8, valueTo: 10, holdUntil: m(2027, 2), holdReason: 'Possession May', farAway: true },
     });
     expect(readPlanInput({ valueFrom: '12' }, NOW)).toMatchObject({ ok: true, value: { valueFrom: 12, valueTo: 12, action: null, holdUntil: null, farAway: false } });
   });

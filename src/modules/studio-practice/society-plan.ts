@@ -113,12 +113,23 @@ export interface PlanSociety {
   valueTo: number | null;
   /** Far from the studio (Moshi, Mundhwa): last in its category. */
   farAway: boolean;
+  /** The group set by hand, or null (automatic). Never DONE: marking done has its own button. */
+  categoryOverride?: Category | null;
+  categoryReason?: string | null;
+  /** Calls this week set by hand (0 = skip this week), or null. The loader passes it only for the current week. */
+  weeklyCalls?: number | null;
+  /** First in its owner's week. */
+  weekFirst?: boolean;
 }
 
 export type Timing = 'NEAR' | 'LATER' | 'PAST' | 'NONE';
 
 export interface PlannedSociety extends PlanSociety {
   category: Category;
+  /** What the rules say, whatever was set by hand. */
+  autoCategory: Category;
+  categoryByHand: boolean;
+  callsByHand: boolean;
   timing: Timing;
   /** The wing whose possession decides the timing, or null. */
   keyWing: PlanWing | null;
@@ -189,16 +200,19 @@ export function planSociety(s: PlanSociety, now: Date): PlannedSociety {
   const heldByHand = s.holdUntil !== null && s.holdUntil.getTime() > now.getTime();
   const laterHold = timing === 'LATER' && wing?.possessionOn ? minusMonths(startOfMonth(wing.possessionOn), HOLD_LEAD_MONTHS) : null;
 
-  let category: Category;
-  if (s.done) category = 'DONE';
-  else if (heldByHand) category = 'HOLD';
-  else if (workedOut) category = 'MARK_DONE';
-  else if (timing === 'LATER') category = 'HOLD';
-  else if (timing === 'NONE') category = 'DATA';
-  else if (timing === 'PAST' && finished && s.heat !== 'HOT' && s.heat !== 'WARM') category = 'MARK_DONE';
-  else if (!callingDone) category = 'CALL';
-  else if (s.heat === 'HOT' || s.heat === 'WARM') category = 'CLOSE';
-  else category = 'RECALL';
+  let auto: Category;
+  if (s.done) auto = 'DONE';
+  else if (heldByHand) auto = 'HOLD';
+  else if (workedOut) auto = 'MARK_DONE';
+  else if (timing === 'LATER') auto = 'HOLD';
+  else if (timing === 'NONE') auto = 'DATA';
+  else if (timing === 'PAST' && finished && s.heat !== 'HOT' && s.heat !== 'WARM') auto = 'MARK_DONE';
+  else if (!callingDone) auto = 'CALL';
+  else if (s.heat === 'HOT' || s.heat === 'WARM') auto = 'CLOSE';
+  else auto = 'RECALL';
+  /* Set by hand wins (owner, 26 Dec 2026: "if the system guesses wrong, a person could intervene"), except over a society marked done. */
+  const byHand = !s.done && !!s.categoryOverride && s.categoryOverride !== 'DONE';
+  const category: Category = byHand ? s.categoryOverride! : auto;
 
   const holdEnds = heldByHand ? s.holdUntil : category === 'HOLD' ? laterHold : null;
   const openGood = Math.max(0, s.good - s.booked);
@@ -210,7 +224,7 @@ export function planSociety(s: PlanSociety, now: Date): PlannedSociety {
       suggested = `Follow up the ${openGood.toLocaleString('en-IN')} good lead${openGood === 1 ? '' : 's'}${s.notCalled ? `, then a last round on the ${s.notCalled.toLocaleString('en-IN')} not called` : ''}.`;
       break;
     case 'CALL': {
-      calls = leftToCall;
+      calls = leftToCall || s.total;
       const order = inWings ? wingOrder(s.wings, now) : '';
       suggested = `${s.notCalled ? `Start calling: ${s.notCalled.toLocaleString('en-IN')} not called` : 'Keep calling'}${s.inCalling ? `${s.notCalled ? ', ' : ': '}${s.inCalling.toLocaleString('en-IN')} in Calling 1–4` : ''}${order ? `. Start with ${order}` : ''}.`;
       break;
@@ -220,22 +234,32 @@ export function planSociety(s: PlanSociety, now: Date): PlannedSociety {
       suggested = `One more round on ${s.lost ? `the ${s.lost.toLocaleString('en-IN')} in Junk and Lost` : 'the leads called'}${s.inCalling ? ` and the ${s.inCalling.toLocaleString('en-IN')} in the calling columns` : ''}, then decide.`;
       break;
     case 'HOLD':
-      suggested = heldByHand
+      suggested = byHand && !heldByHand
+        ? `On hold${s.categoryReason ? `: ${s.categoryReason}` : ''}.`
+        : heldByHand
         ? `Held until ${monthName(s.holdUntil!)}${s.holdReason ? `: ${s.holdReason}` : ''}.`
         : `Possession ${wing?.possessionOn ? monthName(wing.possessionOn) : 'later'}. Start calling in ${holdEnds ? monthName(holdEnds) : 'time'}.`;
       break;
     case 'DATA':
-      suggested = 'No wing has a possession date. Get the wing-wise dates and data.';
+      suggested = byHand ? `Data needed${s.categoryReason ? `: ${s.categoryReason}` : ''}.` : 'No wing has a possession date. Get the wing-wise dates and data.';
       break;
     case 'MARK_DONE':
-      suggested = `Calling finished, ${s.lost.toLocaleString('en-IN')} of ${s.total.toLocaleString('en-IN')} Junk or Lost. Mark the society done.`;
+      suggested = byHand
+        ? `Close out${s.categoryReason ? `: ${s.categoryReason}` : ''}. Then mark the society done.`
+        : `Calling finished, ${s.lost.toLocaleString('en-IN')} of ${s.total.toLocaleString('en-IN')} Junk or Lost. Mark the society done.`;
       break;
     default:
       suggested = 'Marked done.';
   }
+  /* Calls this week set by hand win too (0 = skip this week). */
+  const callsByHand = typeof s.weeklyCalls === 'number' && s.weeklyCalls >= 0;
+  if (callsByHand) calls = s.weeklyCalls!;
   return {
     ...s,
     category,
+    autoCategory: auto,
+    categoryByHand: byHand,
+    callsByHand,
     timing,
     keyWing: wing,
     holdEnds,
@@ -288,6 +312,8 @@ export interface WeekLine {
   /** "Mon", "Mon–Tue"… the days these calls take, in the order they come. */
   days: string;
   action: string;
+  /** Its calls or its place were set by hand. */
+  byHand?: boolean;
 }
 
 export interface PersonWeek {
@@ -297,6 +323,8 @@ export interface PersonWeek {
   byCategory: Record<Category, number>;
   /** Calls the open categories ask for in all. */
   load: number;
+  /** Calls a day for this person (set by the head, else 60). */
+  perDay: number;
   capacity: number;
   /** Weeks of calling the load takes at this capacity. */
   weeks: number;
@@ -322,8 +350,7 @@ function dayRange(fromCall: number, toCall: number, perDay: number): string {
  * now, Re-call; within each, the list's order), filled up to a day's calls
  * times six days. Societies with no owner come as "Nobody".
  */
-export function planWeeks(planned: readonly PlannedSociety[], now: Date, perDay = CALLS_PER_DAY): PersonWeek[] {
-  const capacity = perDay * CALL_DAYS;
+export function planWeeks(planned: readonly PlannedSociety[], now: Date, perDay = CALLS_PER_DAY, perDayOf: ReadonlyMap<string, number> = new Map()): PersonWeek[] {
   const groups = new Map<string, PlannedSociety[]>();
   for (const s of planned) {
     const k = s.ownerId ?? '';
@@ -332,10 +359,15 @@ export function planWeeks(planned: readonly PlannedSociety[], now: Date, perDay 
   const soon = now.getTime() + 28 * DAY;
   const out: PersonWeek[] = [];
   for (const [k, list] of groups) {
+    /* Calls a day set by the head for this person (owner, 26 Dec 2026), else the studio's. */
+    const day = (k && perDayOf.get(k)) || perDay;
+    const capacity = day * CALL_DAYS;
     const byCategory = Object.fromEntries(CATEGORY_ORDER.map((c) => [c, 0])) as Record<Category, number>;
     for (const s of list) byCategory[s.category]++;
-    const work = sortPlanned(list.filter((s) => WEEK_ORDER.includes(s.category) && s.calls > 0), now).sort(
-      (a, b) => WEEK_ORDER.indexOf(a.category) - WEEK_ORDER.indexOf(b.category),
+    /* Close now, Call now, Re-call, and anything with calls set by hand; "first in the week" before all of them. */
+    const rank = (s: PlannedSociety) => (WEEK_ORDER.includes(s.category) ? WEEK_ORDER.indexOf(s.category) : WEEK_ORDER.length);
+    const work = sortPlanned(list.filter((s) => (WEEK_ORDER.includes(s.category) || s.callsByHand) && s.calls > 0), now).sort(
+      (a, b) => Number(!!b.weekFirst) - Number(!!a.weekFirst) || rank(a) - rank(b),
     );
     let used = 0;
     const lines: WeekLine[] = [];
@@ -347,7 +379,7 @@ export function planWeeks(planned: readonly PlannedSociety[], now: Date, perDay 
         continue;
       }
       const calls = Math.min(left, s.calls);
-      lines.push({ societyId: s.id, society: s.name, category: s.category, calls, needs: s.calls, days: dayRange(used, used + calls, perDay), action: s.action });
+      lines.push({ societyId: s.id, society: s.name, category: s.category, calls, needs: s.calls, days: dayRange(used, used + calls, day), action: s.action, byHand: s.callsByHand || !!s.weekFirst });
       used += calls;
     }
     const load = work.reduce((n, s) => n + s.calls, 0);
@@ -358,6 +390,7 @@ export function planWeeks(planned: readonly PlannedSociety[], now: Date, perDay 
       societies: list.filter((s) => s.category !== 'DONE').length,
       byCategory,
       load,
+      perDay: day,
       capacity,
       weeks,
       overloaded: weeks > 2,
@@ -400,6 +433,11 @@ export function readWeek(raw: string | null | undefined, now: Date): Date {
 export const weekToken = (start: Date): string => new Date(start.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
 
 export interface PlanInput {
+  category: Category | null;
+  categoryReason: string | null;
+  /** Calls for this week only, or null (automatic). */
+  weeklyCalls: number | null;
+  weekFirst: boolean;
   action: string | null;
   holdUntil: Date | null;
   holdReason: string | null;
@@ -413,7 +451,10 @@ export interface PlanInput {
  * in a line or two, a hold until a month (with why), the value in whole lakh
  * from–to ("8" and "10"), and far away. Words for every refusal.
  */
-export function readPlanInput(raw: { action?: unknown; holdUntil?: unknown; holdReason?: unknown; valueFrom?: unknown; valueTo?: unknown; farAway?: unknown }, now: Date): { ok: true; value: PlanInput } | { ok: false; error: string } {
+export function readPlanInput(
+  raw: { action?: unknown; holdUntil?: unknown; holdReason?: unknown; valueFrom?: unknown; valueTo?: unknown; farAway?: unknown; category?: unknown; categoryReason?: unknown; weeklyCalls?: unknown; weekFirst?: unknown },
+  now: Date,
+): { ok: true; value: PlanInput } | { ok: false; error: string } {
   const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
   const action = text(raw.action, 300) || null;
   const month = text(raw.holdUntil, 7);
@@ -436,5 +477,45 @@ export function readPlanInput(raw: { action?: unknown; holdUntil?: unknown; hold
   const to = lakh(raw.valueTo);
   if (from === 'bad' || to === 'bad') return { ok: false, error: 'Value in whole lakh, like 8 and 10.' };
   if (from !== null && to !== null && to < from) return { ok: false, error: 'The second value should be the bigger one.' };
-  return { ok: true, value: { action, holdUntil, holdReason: holdReason || null, valueFrom: from ?? to, valueTo: to ?? from, farAway: raw.farAway === true || raw.farAway === 'on' || raw.farAway === '1' } };
+  const cat = text(raw.category, 12);
+  const category = HAND_CATEGORIES.includes(cat as Category) ? (cat as Category) : null;
+  if (cat && !category) return { ok: false, error: 'Pick one of the groups, or Automatic.' };
+  const categoryReason = category ? text(raw.categoryReason, 200) : '';
+  if (category && !categoryReason) return { ok: false, error: 'Say in a line why it belongs in that group, so the team knows.' };
+  const callsText = text(raw.weeklyCalls, 5);
+  let weeklyCalls: number | null = null;
+  if (callsText) {
+    const x = Number(callsText);
+    if (!Number.isInteger(x) || x < 0 || x > 5000) return { ok: false, error: 'Calls this week as a whole number, like 150 (0 skips this week).' };
+    weeklyCalls = x;
+  }
+  const on = (v: unknown) => v === true || v === 'on' || v === '1';
+  return {
+    ok: true,
+    value: {
+      category,
+      categoryReason: categoryReason || null,
+      weeklyCalls,
+      weekFirst: on(raw.weekFirst),
+      action,
+      holdUntil,
+      holdReason: holdReason || null,
+      valueFrom: from ?? to,
+      valueTo: to ?? from,
+      farAway: on(raw.farAway),
+    },
+  };
 }
+
+/** The groups a person may put a society in by hand (Done has its own button). */
+export const HAND_CATEGORIES: readonly Category[] = ['CLOSE', 'CALL', 'RECALL', 'HOLD', 'DATA', 'MARK_DONE'];
+
+/** Calls a day for one person, as typed by a head: a whole number from 1 to 300, or null (back to the studio's 60). */
+export function readCallsPerDay(raw: unknown): { ok: true; value: number | null } | { ok: false; error: string } {
+  const t = typeof raw === 'string' ? raw.trim() : '';
+  if (!t) return { ok: true, value: null };
+  const x = Number(t);
+  if (!Number.isInteger(x) || x < 1 || x > 300) return { ok: false, error: 'Calls a day as a whole number from 1 to 300.' };
+  return { ok: true, value: x };
+}
+

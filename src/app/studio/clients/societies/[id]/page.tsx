@@ -5,7 +5,7 @@ import '../../clients.css';
 import '../societies.css';
 import { getSociety, mySocietyAccess, societyPeople } from '@/modules/studio-practice/societies';
 import { PRIORITY_LABEL, HEAT_LABEL, monthLabel } from '@/modules/studio-practice/society-rules';
-import { valueLabel } from '@/modules/studio-practice/society-plan';
+import { CATEGORY_LABEL, valueLabel, type Category } from '@/modules/studio-practice/society-plan';
 import { HeatChip, PriorityChip } from '../Chips';
 import { StageMixCard } from '../StageMix';
 import { AssignLeads, DoneSociety, EditSociety, PossessionForm, LeadWing, NoteForm, OverrideForm, OwnerForm, PlanForm, WingForm } from '../SocietyForms';
@@ -20,8 +20,9 @@ export const dynamic = 'force-dynamic';
 const when = (d: Date) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 
 /** One society: its wings, notes and leads (owner, 11 Nov 2026; Max plan). */
-export default async function SocietyPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function SocietyPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ plan?: string }> }) {
   const { id } = await params;
+  const openPlan = (await searchParams).plan === '1';
   const access = await mySocietyAccess();
   if (!access) notFound();
   const s = await getSociety(access, id);
@@ -90,7 +91,7 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
       <StageMixCard mix={s.mix} />
 
       {/* The weekly plan (owner, 26 Dec 2026): next step, hold, value, far away. */}
-      <section className="card">
+      <section className="card" id="plan" style={{ scrollMarginTop: 80 }}>
         <div className="hstack" style={{ justifyContent: 'space-between' }}>
           <h2 className="soc-h2">Weekly plan</h2>
           <Link href="/studio/clients/societies/analytics" className="linkbtn">
@@ -101,6 +102,19 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
           <b>Next step:</b> {s.plan.actionNote ?? <span className="muted">the suggested one, on the weekly report</span>}
           {s.plan.actionNote && s.plan.actionNoteBy ? <span className="muted"> · {s.plan.actionNoteBy}{s.plan.actionNoteAt ? `, ${when(s.plan.actionNoteAt)}` : ''}</span> : null}
         </p>
+        {s.plan.categoryOverride && CATEGORY_LABEL[s.plan.categoryOverride as Category] ? (
+          <p className="soc-small" style={{ margin: 0 }}>
+            <b>Group, set by hand:</b> {CATEGORY_LABEL[s.plan.categoryOverride as Category]}
+            {s.plan.categoryReason ? `: ${s.plan.categoryReason}` : ''}
+          </p>
+        ) : null}
+        {s.plan.weeklyCalls !== null || s.plan.weekFirst ? (
+          <p className="soc-small" style={{ margin: 0 }}>
+            <b>This week, set by hand:</b> {s.plan.weeklyCalls !== null ? (s.plan.weeklyCalls === 0 ? 'skip this week' : `${s.plan.weeklyCalls} calls`) : ''}
+            {s.plan.weeklyCalls !== null && s.plan.weekFirst ? ', ' : ''}
+            {s.plan.weekFirst ? 'first in the owner’s week' : ''}
+          </p>
+        ) : null}
         <p className="soc-small muted" style={{ margin: 0 }}>
           Value: {valueLabel(s.plan.valueFrom, s.plan.valueTo) ?? 'not known'}
           {s.plan.holdUntil && s.plan.holdUntil.getTime() > Date.now() ? ` · On hold until ${monthLabel(s.plan.holdUntil)}${s.plan.holdReason ? `: ${s.plan.holdReason}` : ''}` : ''}
@@ -109,7 +123,12 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
         {s.mayChange ? (
           <PlanForm
             id={s.id}
+            startOpen={openPlan}
             plan={{
+              categoryOverride: s.plan.categoryOverride,
+              categoryReason: s.plan.categoryReason,
+              weeklyCalls: s.plan.weeklyCalls,
+              weekFirst: s.plan.weekFirst,
               actionNote: s.plan.actionNote,
               holdUntil: s.plan.holdUntil ? s.plan.holdUntil.toISOString().slice(0, 7) : null,
               holdReason: s.plan.holdReason,
