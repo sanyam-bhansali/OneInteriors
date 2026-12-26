@@ -86,6 +86,9 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
           ) : null}
         </div>
         <div className="hstack" style={{ gap: 8 }}>
+          <Link href="/studio/clients/societies/analytics" className="btn sec">
+            Weekly report
+          </Link>
           {access.mayImport ? (
             <Link href="/studio/clients/societies/import" className="btn ghost">
               Import a sheet

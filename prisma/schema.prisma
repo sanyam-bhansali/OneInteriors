@@ -6657,6 +6657,19 @@ model StudioSociety {
   doneAt     DateTime?
   doneByName String?
 
+  /// The weekly plan (owner, 26 Dec 2026; studio-practice/society-plan.ts):
+  /// the action typed by hand (else the suggested one shows), a hold until a
+  /// month with its reason, the project value in lakh (from–to) and "far
+  /// away" (Moshi, Mundhwa: last in its category).
+  actionNote    String?
+  actionNoteBy  String?
+  actionNoteAt  DateTime?
+  holdUntil     DateTime?
+  holdReason    String?
+  valueFromLakh Int?
+  valueToLakh   Int?
+  farAway       Boolean   @default(false)
+
   wings   StudioSocietyWing[]
   notes   StudioSocietyNote[]
   clients StudioClient[]

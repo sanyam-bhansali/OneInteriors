@@ -395,3 +395,43 @@ export function readWeek(raw: string | null | undefined, now: Date): Date {
 }
 
 export const weekToken = (start: Date): string => new Date(start.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+
+export interface PlanInput {
+  action: string | null;
+  holdUntil: Date | null;
+  holdReason: string | null;
+  valueFrom: number | null;
+  valueTo: number | null;
+  farAway: boolean;
+}
+
+/**
+ * The plan card on a society's page, checked (owner, 26 Dec 2026): the action
+ * in a line or two, a hold until a month (with why), the value in whole lakh
+ * from–to ("8" and "10"), and far away. Words for every refusal.
+ */
+export function readPlanInput(raw: { action?: unknown; holdUntil?: unknown; holdReason?: unknown; valueFrom?: unknown; valueTo?: unknown; farAway?: unknown }, now: Date): { ok: true; value: PlanInput } | { ok: false; error: string } {
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
+  const action = text(raw.action, 300) || null;
+  const month = text(raw.holdUntil, 7);
+  let holdUntil: Date | null = null;
+  if (month) {
+    const m = month.match(/^(\d{4})-(\d{2})$/);
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return { ok: false, error: 'Pick the month to hold until.' };
+    holdUntil = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
+    if (holdUntil.getTime() <= Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) return { ok: false, error: 'Hold until a month after this one.' };
+  }
+  const holdReason = holdUntil ? text(raw.holdReason, 200) : '';
+  if (holdUntil && !holdReason) return { ok: false, error: 'Say in a line why it is on hold, so the team knows.' };
+  const lakh = (v: unknown): number | null | 'bad' => {
+    const s = text(v, 6);
+    if (!s) return null;
+    const x = Number(s);
+    return Number.isInteger(x) && x > 0 && x <= 500 ? x : 'bad';
+  };
+  const from = lakh(raw.valueFrom);
+  const to = lakh(raw.valueTo);
+  if (from === 'bad' || to === 'bad') return { ok: false, error: 'Value in whole lakh, like 8 and 10.' };
+  if (from !== null && to !== null && to < from) return { ok: false, error: 'The second value should be the bigger one.' };
+  return { ok: true, value: { action, holdUntil, holdReason: holdReason || null, valueFrom: from ?? to, valueTo: to ?? from, farAway: raw.farAway === true || raw.farAway === 'on' || raw.farAway === '1' } };
+}

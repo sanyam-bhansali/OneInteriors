@@ -5,9 +5,10 @@ import '../../clients.css';
 import '../societies.css';
 import { getSociety, mySocietyAccess, societyPeople } from '@/modules/studio-practice/societies';
 import { PRIORITY_LABEL, HEAT_LABEL, monthLabel } from '@/modules/studio-practice/society-rules';
+import { valueLabel } from '@/modules/studio-practice/society-plan';
 import { HeatChip, PriorityChip } from '../Chips';
 import { StageMixCard } from '../StageMix';
-import { AssignLeads, DoneSociety, EditSociety, PossessionForm, LeadWing, NoteForm, OverrideForm, OwnerForm, WingForm } from '../SocietyForms';
+import { AssignLeads, DoneSociety, EditSociety, PossessionForm, LeadWing, NoteForm, OverrideForm, OwnerForm, PlanForm, WingForm } from '../SocietyForms';
 
 export const metadata: Metadata = {
   title: 'Society',
@@ -87,6 +88,38 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
       </div>
 
       <StageMixCard mix={s.mix} />
+
+      {/* The weekly plan (owner, 26 Dec 2026): next step, hold, value, far away. */}
+      <section className="card">
+        <div className="hstack" style={{ justifyContent: 'space-between' }}>
+          <h2 className="soc-h2">Weekly plan</h2>
+          <Link href="/studio/clients/societies/analytics" className="linkbtn">
+            Weekly report →
+          </Link>
+        </div>
+        <p className="soc-small" style={{ margin: 0 }}>
+          <b>Next step:</b> {s.plan.actionNote ?? <span className="muted">the suggested one, on the weekly report</span>}
+          {s.plan.actionNote && s.plan.actionNoteBy ? <span className="muted"> · {s.plan.actionNoteBy}{s.plan.actionNoteAt ? `, ${when(s.plan.actionNoteAt)}` : ''}</span> : null}
+        </p>
+        <p className="soc-small muted" style={{ margin: 0 }}>
+          Value: {valueLabel(s.plan.valueFrom, s.plan.valueTo) ?? 'not known'}
+          {s.plan.holdUntil && s.plan.holdUntil.getTime() > Date.now() ? ` · On hold until ${monthLabel(s.plan.holdUntil)}${s.plan.holdReason ? `: ${s.plan.holdReason}` : ''}` : ''}
+          {s.plan.farAway ? ' · Far away' : ''}
+        </p>
+        {s.mayChange ? (
+          <PlanForm
+            id={s.id}
+            plan={{
+              actionNote: s.plan.actionNote,
+              holdUntil: s.plan.holdUntil ? s.plan.holdUntil.toISOString().slice(0, 7) : null,
+              holdReason: s.plan.holdReason,
+              valueFrom: s.plan.valueFrom,
+              valueTo: s.plan.valueTo,
+              farAway: s.plan.farAway,
+            }}
+          />
+        ) : null}
+      </section>
 
       <section className="card">
         <div className="hstack" style={{ justifyContent: 'space-between' }}>

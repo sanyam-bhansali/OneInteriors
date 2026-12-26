@@ -96,3 +96,26 @@
 .soc-stages li.won b, .soc-stages li.won span { color: var(--good, #2e7d32); font-weight: 600; }
 .soc-booked { background: var(--good-bg, #e3f1e4); color: var(--good, #2e7d32); font-weight: 700; }
 .soc-booked-n { color: var(--good, #2e7d32); }
+
+/* The weekly report and calling plan (owner, 26 Dec 2026). */
+.soc-cats { display: flex; flex-wrap: wrap; gap: 8px; }
+.soc-cat { display: inline-flex; gap: 6px; align-items: baseline; padding: 6px 12px; border-radius: 999px; background: var(--fill); color: var(--ink); font-size: 14px; text-decoration: none; }
+.soc-cat b { font-size: 16px; }
+.soc-cat-close { background: var(--good-bg, #e7f4ea); }
+.soc-cat-call { background: var(--warn-bg, #fff4e0); }
+.soc-cat-mark_done, .soc-cat-data { background: var(--soft); }
+.soc-h3 { font-size: 14px; font-weight: 600; margin: 12px 0 4px; }
+.soc-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.45; }
+.soc-checks { list-style: '☐  '; }
+.soc-checks a { color: var(--ink); text-decoration: none; }
+.soc-checks a:hover { text-decoration: underline; }
+.soc-warn { color: var(--warn-s, #a15c00); }
+.soc-plan-tbl td { vertical-align: top; }
+.soc-plan-tbl td.soc-small { max-width: 320px; }
+.soc-weeks { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.soc-week { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.soc-week ol { margin: 0; padding-left: 18px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+@media print {
+  .soc-noprint, .soc-cats { display: none !important; }
+  .soc-report .card { break-inside: avoid; box-shadow: none; }
+}

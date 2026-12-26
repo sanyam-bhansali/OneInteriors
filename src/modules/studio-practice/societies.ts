@@ -34,6 +34,7 @@ import { intakeStageId } from './stages';
 import { LIVE } from './demo-lead';
 import { EMPTY_MIX, stageMixes, type StageMix } from './society-stages';
 import type { SocietyImportPayload } from './society-import';
+import type { PlanInput } from './society-plan';
 import { searchWords, type SocietyFilters } from './society-filters';
 import {
   compareSocieties,
@@ -305,6 +306,17 @@ export async function getSociety(access: SocietyAccess, id: string, now = new Da
     /* Every lead of the society, even those this member cannot open: the bookings are the society's, not the viewer's. */
     mix: mixes.get(s.id) ?? EMPTY_MIX,
     mayChange: mayChange(access, s),
+    /* The weekly plan's fields (owner, 26 Dec 2026). */
+    plan: {
+      actionNote: s.actionNote,
+      actionNoteBy: s.actionNoteBy,
+      actionNoteAt: s.actionNoteAt,
+      holdUntil: s.holdUntil,
+      holdReason: s.holdReason,
+      valueFrom: s.valueFromLakh,
+      valueTo: s.valueToLakh,
+      farAway: s.farAway,
+    },
     done: s.doneAt ? { at: s.doneAt, by: s.doneByName } : null,
     doneCounts: access.mayManage ? await doneCounts(access.scope.studioId, s.id) : null,
     openLeads: access.mayManage ? await openLeadsHeld(access, s.id) : [],
@@ -583,6 +595,28 @@ export async function setSocietyHeat(access: SocietyAccess, id: string, heat: He
   await prisma.studioSociety.updateMany({
     where: { id, studioId: access.scope.studioId },
     data: { heatOverride: heat, heatReason: heat ? why : null, heatOverrideAt: heat ? new Date() : null },
+  });
+  return { ok: true };
+}
+
+/** The weekly plan's fields on a society (owner, 26 Dec 2026; society-plan.ts `readPlanInput`). The owner or a head. */
+export async function setSocietyPlan(access: SocietyAccess, id: string, input: PlanInput): Promise<Result> {
+  const found = await loadForChange(access, id);
+  if (!found) return { ok: false, error: NOT_YOURS };
+  if (!mayChange(access, found)) return { ok: false, error: refusalFor(access.scope, 'Only the society’s owner or a sales head can change its plan.') };
+  const before = await prisma.studioSociety.findFirst({ where: { id, studioId: access.scope.studioId }, select: { actionNote: true } });
+  const actionChanged = (before?.actionNote ?? null) !== input.action;
+  await prisma.studioSociety.updateMany({
+    where: { id, studioId: access.scope.studioId },
+    data: {
+      actionNote: input.action,
+      ...(actionChanged ? { actionNoteBy: input.action ? await authorName(access.scope.member.id) : null, actionNoteAt: input.action ? new Date() : null } : {}),
+      holdUntil: input.holdUntil,
+      holdReason: input.holdReason,
+      valueFromLakh: input.valueFrom,
+      valueToLakh: input.valueTo,
+      farAway: input.farAway,
+    },
   });
   return { ok: true };
 }

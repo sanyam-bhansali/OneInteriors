@@ -12,6 +12,7 @@ import {
   leadWingAction,
   noteAction,
   ownerAction,
+  planAction,
   possessionAction,
   priorityAction,
   wingAction,
@@ -539,5 +540,66 @@ export function LeadWing({ societyId, clientId, wingId, wings }: { societyId: st
       </select>
       {error ? <span className="soc-err"> {error}</span> : null}
     </>
+  );
+}
+
+/**
+ * The weekly plan card (owner, 26 Dec 2026): the next step typed by hand
+ * (empty: the suggested one shows on the weekly report), a hold until a
+ * month with why, the project value in lakh, and far away.
+ */
+export function PlanForm({
+  id,
+  plan,
+}: {
+  id: string;
+  plan: { actionNote: string | null; holdUntil: string | null; holdReason: string | null; valueFrom: number | null; valueTo: number | null; farAway: boolean };
+}) {
+  const [state, run, pending] = useActionState(planAction, null);
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <button type="button" className="linkbtn" onClick={() => setOpen(true)}>
+        Change the plan
+      </button>
+    );
+  return (
+    <form action={run} className="soc-form" aria-label="Change the plan">
+      <input type="hidden" name="id" value={id} />
+      <div className="soc-grid">
+        <label style={{ gridColumn: '1 / -1' }}>
+          Next step <span className="muted">(empty: the suggested one)</span>
+          <input name="action" maxLength={300} defaultValue={plan.actionNote ?? ''} placeholder="Call B wing only; check junk first" />
+        </label>
+        <label>
+          Value from, in lakh
+          <input name="valueFrom" inputMode="numeric" maxLength={3} defaultValue={plan.valueFrom ?? ''} placeholder="8" />
+        </label>
+        <label>
+          Value to, in lakh
+          <input name="valueTo" inputMode="numeric" maxLength={3} defaultValue={plan.valueTo ?? ''} placeholder="10" />
+        </label>
+        <label>
+          Hold until <span className="muted">(optional)</span>
+          <input name="holdUntil" type="month" defaultValue={plan.holdUntil ?? ''} aria-label="Hold until" />
+        </label>
+        <label>
+          Why on hold
+          <input name="holdReason" maxLength={200} defaultValue={plan.holdReason ?? ''} placeholder="Possession moved to May" />
+        </label>
+        <label className="hstack" style={{ gap: 8, flexDirection: 'row', alignItems: 'center' }}>
+          <input type="checkbox" name="farAway" defaultChecked={plan.farAway} /> Far away (last in its group)
+        </label>
+      </div>
+      <div className="hstack" style={{ gap: 8 }}>
+        <button type="submit" className="btn pri sm" disabled={pending}>
+          {pending ? 'Saving…' : 'Save'}
+        </button>
+        <button type="button" className="btn ghost sm" onClick={() => setOpen(false)}>
+          Close
+        </button>
+      </div>
+      <Said state={state} />
+    </form>
   );
 }
