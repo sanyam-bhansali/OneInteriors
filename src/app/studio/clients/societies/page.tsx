@@ -10,6 +10,7 @@ import { FILTERS_COOKIE, HEAT_VALUES, PRIORITY_VALUES, openingFilters, societyFi
 import { SocietyFilterBar } from './SocietyFilterBar';
 import { AddSociety } from './SocietyForms';
 import { HeatChip, PriorityChip } from './Chips';
+import { StageMixCell } from './StageMixCell';
 
 export const metadata: Metadata = {
   title: 'Societies',
@@ -114,6 +115,7 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
                 <th>Response</th>
                 <th>Owner</th>
                 <th className="num">Leads</th>
+                <th className="num">Booked</th>
                 <th className="soc-notecol">Latest note</th>
               </tr>
             </thead>
@@ -132,10 +134,17 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
                   <td>{r.possessionOn ? monthLabel(r.possessionOn) : <span className="chip xs warn">Date missing</span>}</td>
                   <td>
                     <HeatChip h={r.heat} byHand={r.heatByHand} />
-                    {r.calls.reached ? <div className="sub">{r.calls.good}/{r.calls.reached} good</div> : null}
+                    {r.calls.reached ? (
+                      <div className="sub" title="Calls logged in this app in the last 60 days. Leads worked in the old CRM are not in it: hover the lead count for every stage.">
+                        {r.calls.good} good of {r.calls.reached} called, 60 days
+                      </div>
+                    ) : null}
                   </td>
                   <td>{r.assignedTo ?? <span className="muted">Nobody</span>}</td>
-                  <td className="num mono">{r.leads.toLocaleString('en-IN')}</td>
+                  <td className="num">
+                    <StageMixCell mix={r.mix} leads={r.leads} />
+                  </td>
+                  <td className="num">{r.mix.booked ? <span className="chip xs good soc-booked">{r.mix.booked}</span> : <span className="muted">—</span>}</td>
                   <td className="soc-notecol">
                     {r.lastNote ? <span className="soc-clip" title={r.lastNote.body}>{r.lastNote.body}</span> : <span className="muted">—</span>}
                   </td>

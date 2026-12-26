@@ -6,6 +6,7 @@ import '../societies.css';
 import { getSociety, mySocietyAccess, societyPeople } from '@/modules/studio-practice/societies';
 import { PRIORITY_LABEL, HEAT_LABEL, monthLabel } from '@/modules/studio-practice/society-rules';
 import { HeatChip, PriorityChip } from '../Chips';
+import { StageMixCard } from '../StageMix';
 import { AssignLeads, DoneSociety, EditSociety, PossessionForm, LeadWing, NoteForm, OverrideForm, OwnerForm, WingForm } from '../SocietyForms';
 
 export const metadata: Metadata = {
@@ -85,6 +86,8 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
         </section>
       </div>
 
+      <StageMixCard mix={s.mix} />
+
       <section className="card">
         <div className="hstack" style={{ justifyContent: 'space-between' }}>
           <h2 className="soc-h2">Wings</h2>
@@ -160,7 +163,20 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
                         <LeadWing societyId={s.id} clientId={l.id} wingId={l.wingId} wings={s.wings.map((w) => ({ id: w.id, name: w.name }))} />
                       </td>
                       <td>{l.stage}</td>
-                      <td>{l.lastCall ? <span className="soc-clip" title={l.lastCall.summary}>{when(l.lastCall.at)} · {l.lastCall.summary}</span> : <span className="muted">Not called</span>}</td>
+                      <td>
+                        {l.lastCall ? (
+                          <span className="soc-clip" title={l.lastCall.summary}>
+                            {when(l.lastCall.at)} · {l.lastCall.summary}
+                          </span>
+                        ) : l.untouched ? (
+                          <span className="muted">Not called</span>
+                        ) : (
+                          /* 25 Dec 2026: a Junk lead showed "Not called". Its stage moved, so somebody called; it just isn't logged here. */
+                          <span className="muted" title="The stage was moved without a call logged in this app, for example in the old CRM.">
+                            No call logged here
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

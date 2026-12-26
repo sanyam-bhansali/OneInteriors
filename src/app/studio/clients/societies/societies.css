@@ -78,3 +78,21 @@
 /* Do the societies hold every lead? (owner, 25 Dec 2026) */
 .soc-check{margin:6px 0 0;color:var(--text2)}
 .soc-check b{font-weight:600;color:var(--ink)}
+
+/* Leads by stage (owner, 25 Dec 2026): a bar under the count, every stage on hover, bookings in their own column. */
+.soc-mix { position: relative; display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; cursor: default; outline: none; }
+.soc-bar { display: flex; gap: 1px; width: 72px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--fill); }
+.soc-bar i { display: block; min-width: 2px; height: 100%; }
+.soc-bar.big { width: 100%; height: 10px; border-radius: 5px; margin: 4px 0 2px; }
+.soc-mix-pop { display: block; position: fixed; z-index: 60; max-height: 300px; overflow: auto; width: 260px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); box-shadow: 0 8px 24px rgba(0,0,0,.14); text-align: left; }
+.soc-mix-sum { display: block; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--soft); font-size: 12.5px; color: var(--text2); }
+.soc-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr; gap: 4px; }
+.soc-page .soc-stages { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 18px; }
+.soc-stages li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.soc-stages li i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.soc-stages li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.soc-stages li b { font-weight: 600; }
+.soc-stages li.lost { color: var(--muted); }
+.soc-stages li.won b, .soc-stages li.won span { color: var(--good, #2e7d32); font-weight: 600; }
+.soc-booked { background: var(--good-bg, #e3f1e4); color: var(--good, #2e7d32); font-weight: 700; }
+.soc-booked-n { color: var(--good, #2e7d32); }
