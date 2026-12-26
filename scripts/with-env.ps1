@@ -23,20 +23,32 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\with-env.ps1 npx prisma studio
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\with-env.ps1 -Staging npx prisma migrate deploy
+
+  -Staging loads .env.staging.local (the staging Supabase project) INSTEAD of
+  .env.local, and refuses if that file points at the production project.
+  docs/STAGING-AND-RELEASE.md.
 #>
 
 param(
+    [switch]$Staging,
     [Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)]
     [string[]]$Command
 )
 
+# The production Supabase project (next.config.ts images). Staging must never be it.
+$ProductionRef = 'tkxuvtctaknmymtuvcuo'
+
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$envFile = Join-Path $root '.env.local'
+$envName = if ($Staging) { '.env.staging.local' } else { '.env.local' }
+$envFile = Join-Path $root $envName
 
 if (-not (Test-Path $envFile)) {
-    Write-Error ".env.local not found at $envFile"
+    Write-Error "$envName not found at $envFile"
     exit 1
 }
 
@@ -72,7 +84,16 @@ foreach ($line in Get-Content $envFile) {
     $loaded += $name
 }
 
-Write-Host "Loaded from .env.local: $($loaded -join ', ')" -ForegroundColor DarkGray
+if ($Staging) {
+    foreach ($n in @('DATABASE_URL', 'DIRECT_URL')) {
+        $v = [Environment]::GetEnvironmentVariable($n, 'Process')
+        if (-not $v) { Write-Error "$envName has no $n"; exit 1 }
+        if ($v.Contains($ProductionRef)) { Write-Error "$envName $n points at the PRODUCTION project. Refusing."; exit 1 }
+    }
+    Write-Host "STAGING database" -ForegroundColor Yellow
+}
+
+Write-Host "Loaded from ${envName}: $($loaded -join ', ')" -ForegroundColor DarkGray
 Write-Host ""
 
 # Run the command and hand its exit code back, so `&&` and CI both behave.

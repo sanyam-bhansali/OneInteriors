@@ -60,3 +60,9 @@ docs/*.pptx
 
 # Studio quotations downloaded for a local read (/read-quotations). Private prices.
 .quote-reading/
+
+# pre-production scenarios (reports, traces, local logs)
+e2e/.report/
+e2e/.results/
+e2e/.*.txt
+e2e/.*.log
