@@ -17,6 +17,8 @@ export interface PipelineStage {
   kind: StageKindName;
   colour: string;
   sortOrder: number;
+  /** The first column (New): nobody has worked the lead yet. */
+  isIntake?: boolean;
 }
 
 export interface StageCount {
@@ -34,25 +36,52 @@ export interface StageMix {
   booked: number;
   open: number;
   lost: number;
+  /** Good: from Effective Lead to Converted, and anything won after (owner, 26 Dec 2026). */
+  good: number;
+  /** Worked: everything past New. */
+  reached: number;
 }
 
-export const EMPTY_MIX: StageMix = { stages: [], total: 0, booked: 0, open: 0, lost: 0 };
+export const EMPTY_MIX: StageMix = { stages: [], total: 0, booked: 0, open: 0, lost: 0, good: 0, reached: 0 };
+
+/**
+ * The stages that count as good: from the stage named Effective Lead through
+ * the first won stage (Converted), plus every won or done stage. A pipeline
+ * with no Effective Lead stage counts only won and done.
+ */
+export function goodStageIds(pipeline: readonly PipelineStage[]): Set<string> {
+  const sorted = [...pipeline].sort((a, b) => a.sortOrder - b.sortOrder);
+  const from = sorted.find((s) => /effective/i.test(s.name));
+  const won = sorted.find((s) => s.kind === 'WON');
+  const out = new Set<string>();
+  for (const s of sorted) {
+    if (s.kind === 'WON' || s.kind === 'DONE') out.add(s.id);
+    else if (from && s.kind === 'OPEN' && s.sortOrder >= from.sortOrder && (!won || s.sortOrder <= won.sortOrder)) out.add(s.id);
+  }
+  return out;
+}
 
 /** One society's mix from its stage counts. A stage the pipeline no longer has is left out. */
 export function stageMix(counts: ReadonlyMap<string, number>, pipeline: readonly PipelineStage[]): StageMix {
   const stages: StageCount[] = [];
+  const goodIds = goodStageIds(pipeline);
   let booked = 0;
   let open = 0;
   let lost = 0;
+  let good = 0;
+  let fresh = 0;
   for (const s of [...pipeline].sort((a, b) => a.sortOrder - b.sortOrder)) {
     const n = counts.get(s.id) ?? 0;
     if (n <= 0) continue;
     stages.push({ name: s.name, kind: s.kind, colour: s.colour, n });
+    if (goodIds.has(s.id)) good += n;
+    if (s.isIntake) fresh += n;
     if (s.kind === 'WON' || s.kind === 'DONE') booked += n;
     else if (s.kind === 'LOST') lost += n;
     else open += n;
   }
-  return { stages, total: booked + open + lost, booked, open, lost };
+  const total = booked + open + lost;
+  return { stages, total, booked, open, lost, good, reached: total - fresh };
 }
 
 /** Every society's mix from groupBy rows of (societyId, stageId, n). */

@@ -135,7 +135,25 @@ export interface AutoHeat {
   bad: number;
 }
 
-/** The society's label from its leads' calls over the last 60 days. */
+/**
+ * The society's label from where its leads stand (owner, 26 Dec 2026: "calculate good as number of leads in
+ * effective to converted pipeline"). Replaces the 60-day call reactions, which missed every lead worked in the
+ * old CRM, and drops the "3 good is Hot" shortcut that made every big society Hot.
+ * Reached: leads past New. Good: Effective Lead to Converted. Bad: Junk and Lost.
+ */
+export function heatFromStages(m: { reached: number; good: number; lost: number }): AutoHeat {
+  const reached = m.reached;
+  const out = { reached, good: m.good, bad: m.lost };
+  if (reached < HEAT_MIN_REACHED) return { heat: null, ...out };
+  const g = m.good / reached;
+  let heat: Heat;
+  if (g >= 0.25) heat = 'HOT';
+  else if (g < 0.1 || m.lost / reached > 0.75) heat = 'COLD';
+  else heat = 'WARM';
+  return { heat, ...out };
+}
+
+/** The society's label from its leads' calls over the last 60 days (before 26 Dec 2026). */
 export function heatFor(calls: readonly CallFact[], now: Date): AutoHeat {
   const since = now.getTime() - HEAT_WINDOW_DAYS * DAY;
   const latest = new Map<string, { at: number; c: CallClass }>();
