@@ -130,8 +130,9 @@ describe('custom list fields as filters, with "Not set"', () => {
     const none = JSON.stringify(leadWhere({ custom: { tower: [NOT_SET] } }, NOW));
     expect(none).toContain('"equals":""');
     expect(none).toContain('"path":["tower"]');
-    const two = leadWhere({ custom: { wing: ['A', 'B'] } }, NOW) as { AND: unknown[] };
-    expect(two.AND).toContainEqual({ OR: [{ fields: { path: ['wing'], equals: 'A' } }, { fields: { path: ['wing'], equals: 'B' } }] });
+    /* A plain field; Wing has its own rule (society wings first; tests/society-wing-filter.test.ts). */
+    const two = leadWhere({ custom: { bhk: ['2', '3'] } }, NOW) as { AND: unknown[] };
+    expect(two.AND).toContainEqual({ OR: [{ fields: { path: ['bhk'], equals: '2' } }, { fields: { path: ['bhk'], equals: '3' } }] });
   });
 
   it('chips name the field and remove only that value', () => {
