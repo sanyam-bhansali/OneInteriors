@@ -32,6 +32,7 @@ import { parseSociety, societyTargets } from './society-match';
 import { recordMany } from './events';
 import { intakeStageId } from './stages';
 import { LIVE } from './demo-lead';
+import { EMPTY_MIX, stageMixes, type StageMix } from './society-stages';
 import type { SocietyImportPayload } from './society-import';
 import { searchWords, type SocietyFilters } from './society-filters';
 import {
@@ -94,6 +95,8 @@ export interface SocietyRow {
   heat: Heat | null;
   heatByHand: boolean;
   calls: AutoHeat;
+  /** Its leads stage by stage, and how many are booked (owner, 25 Dec 2026). */
+  mix: StageMix;
   assignedToId: string | null;
   assignedTo: string | null;
   leads: number;
@@ -122,6 +125,19 @@ async function callsBySociety(studioId: string, ids: readonly string[], now: Dat
     out.set(sid, list);
   }
   return out;
+}
+
+/** Each society's leads stage by stage, in two reads. */
+async function mixBySociety(studioId: string, ids: readonly string[]): Promise<Map<string, StageMix>> {
+  if (ids.length === 0) return new Map();
+  const [rows, pipeline] = await Promise.all([
+    prisma.studioClient.groupBy({ by: ['societyId', 'stageId'], where: { studioId, ...LIVE, societyId: { in: [...ids] } }, _count: { _all: true } }),
+    prisma.studioStage.findMany({ where: { studioId }, select: { id: true, name: true, kind: true, colour: true, sortOrder: true } }),
+  ]);
+  return stageMixes(
+    rows.map((r) => ({ societyId: r.societyId, stageId: r.stageId, n: r._count._all })),
+    pipeline,
+  );
 }
 
 /** The studio's own lead source for leads from a society sheet. */
@@ -193,7 +209,10 @@ export async function listSocieties(access: SocietyAccess, filters: SocietyFilte
     },
     take: 2000,
   });
-  const calls = await callsBySociety(access.scope.studioId, rows.map((r) => r.id), now);
+  const [calls, mixes] = await Promise.all([
+    callsBySociety(access.scope.studioId, rows.map((r) => r.id), now),
+    mixBySociety(access.scope.studioId, rows.map((r) => r.id)),
+  ]);
   const out: SocietyRow[] = rows.map((r) => {
     const auto = priorityFor(r.wings, now);
     const p = effectivePriority(auto.priority, r.priorityOverride);
@@ -212,6 +231,7 @@ export async function listSocieties(access: SocietyAccess, filters: SocietyFilte
       heat: eh.heat,
       heatByHand: eh.byHand,
       calls: h,
+      mix: mixes.get(r.id) ?? EMPTY_MIX,
       assignedToId: r.assignedToId,
       assignedTo: r.assignedTo ? nameOf(r.assignedTo.user) : null,
       leads: r._count.clients,
@@ -275,14 +295,14 @@ export async function getSociety(access: SocietyAccess, id: string, now = new Da
       name: true,
       phone: true,
       wingId: true,
-      stage: { select: { name: true } },
+      stage: { select: { name: true, isIntake: true } },
       assignedTo: { select: { user: { select: { name: true, email: true, phone: true } } } },
       events: { where: { kind: 'CONTACTED' }, orderBy: { createdAt: 'desc' }, take: 1, select: { summary: true, createdAt: true } },
     },
     orderBy: { name: 'asc' },
     take: 1000,
   });
-  const calls = await callsBySociety(access.scope.studioId, [s.id], now);
+  const [calls, mixes] = await Promise.all([callsBySociety(access.scope.studioId, [s.id], now), mixBySociety(access.scope.studioId, [s.id])]);
   const auto = priorityFor(s.wings, now);
   const p = effectivePriority(auto.priority, s.priorityOverride);
   const h = heatFor(calls.get(s.id) ?? [], now);
@@ -304,6 +324,8 @@ export async function getSociety(access: SocietyAccess, id: string, now = new Da
     heatByHand: eh.byHand,
     heatReason: eh.byHand ? s.heatReason : null,
     calls: h,
+    /* Every lead of the society, even those this member cannot open: the bookings are the society's, not the viewer's. */
+    mix: mixes.get(s.id) ?? EMPTY_MIX,
     mayChange: mayChange(access, s),
     done: s.doneAt ? { at: s.doneAt, by: s.doneByName } : null,
     doneCounts: access.mayManage ? await doneCounts(access.scope.studioId, s.id) : null,
@@ -316,6 +338,8 @@ export async function getSociety(access: SocietyAccess, id: string, now = new Da
       phone: l.phone,
       wingId: l.wingId,
       stage: l.stage.name,
+      /* Still in the first column: nobody has touched it. Anywhere else, the stage moved without a call logged here (the old CRM). */
+      untouched: l.stage.isIntake,
       owner: l.assignedTo ? nameOf(l.assignedTo.user) : null,
       lastCall: l.events[0] ? { summary: l.events[0].summary, at: l.events[0].createdAt } : null,
     })),
