@@ -74,7 +74,7 @@ export default async function SocietyPage({ params }: { params: Promise<{ id: st
           <p className="muted soc-small">
             {s.heatByHand
               ? `Set by hand: ${s.heatReason}. Goes back to the calls after 30 days.`
-              : `${s.calls.reached} lead${s.calls.reached === 1 ? '' : 's'} called, ${s.calls.good} good (Effective Lead to Converted), ${s.calls.bad} junk or lost. Hot from 25% good, Warm from 10%.`}
+              : `${s.calls.reached} lead${s.calls.reached === 1 ? '' : 's'} called, ${s.calls.good} good (Effective Lead to Converted, Future Requirement), ${s.calls.bad} junk or lost. Hot from 25% good, Warm from 10%.`}
           </p>
           {s.mayChange ? <OverrideForm id={s.id} kind="heat" current={s.heatByHand ? s.heat : null} /> : null}
         </section>

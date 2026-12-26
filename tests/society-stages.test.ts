@@ -50,11 +50,11 @@ const live: PipelineStage[] = [
 ].map(([name, kind], i) => ({ id: name, name, kind: kind as PipelineStage['kind'], colour: 'slate', sortOrder: i, isIntake: i === 0 }));
 
 describe('good leads: Effective Lead to Converted (owner, 26 Dec 2026)', () => {
-  it('counts Effective Lead through Converted, not Calling, Future Requirement, Junk or Lost', () => {
+  it('counts Effective Lead through Converted and Future Requirement, not Calling, Junk or Lost', () => {
     const ids = goodStageIds(live);
     expect([...ids]).toEqual([
       'Effective Lead', 'Requirement / Floor Plan Pending', 'Quotation Pending', 'Quotation Shared', 'Visit Planned',
-      'Office Visit Done', 'Revised Quotation Pending', 'Finalisation', 'Converted',
+      'Office Visit Done', 'Revised Quotation Pending', 'Finalisation', 'Converted', 'Future Requirement',
     ]);
   });
 

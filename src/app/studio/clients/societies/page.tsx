@@ -55,7 +55,7 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
             Societies <span className="mono n">{rows.length.toLocaleString('en-IN')}</span>
           </h1>
           <p className="muted">
-            {counts.P1} P1 · {counts.P2} P2 · {counts.P3} P3. Possession sets the priority; the share of called leads from Effective Lead to Converted sets Hot (25%+), Warm (10–25%) or Cold.
+            {counts.P1} P1 · {counts.P2} P2 · {counts.P3} P3. Possession sets the priority; the share of called leads from Effective Lead to Converted (and Future Requirement) sets Hot (25%+), Warm (10–25%) or Cold.
           </p>
           {/* Do the societies hold every lead? (owner, 25 Dec 2026) */}
           {check ? (
@@ -135,7 +135,7 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
                   <td>
                     <HeatChip h={r.heat} byHand={r.heatByHand} />
                     {r.calls.reached ? (
-                      <div className="sub" title="Good: leads from Effective Lead to Converted. Called: every lead past New.">
+                      <div className="sub" title="Good: leads from Effective Lead to Converted, and Future Requirement. Called: every lead past New.">
                         {r.calls.good.toLocaleString('en-IN')} good of {r.calls.reached.toLocaleString('en-IN')} called
                       </div>
                     ) : null}

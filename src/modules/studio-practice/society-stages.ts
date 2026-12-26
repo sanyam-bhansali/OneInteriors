@@ -36,7 +36,7 @@ export interface StageMix {
   booked: number;
   open: number;
   lost: number;
-  /** Good: from Effective Lead to Converted, and anything won after (owner, 26 Dec 2026). */
+  /** Good: from Effective Lead to Converted, Future Requirement, and anything won after (owner, 26 Dec 2026). */
   good: number;
   /** Worked: everything past New. */
   reached: number;
@@ -46,7 +46,7 @@ export const EMPTY_MIX: StageMix = { stages: [], total: 0, booked: 0, open: 0, l
 
 /**
  * The stages that count as good: from the stage named Effective Lead through
- * the first won stage (Converted), plus every won or done stage. A pipeline
+ * the first won stage (Converted), Future Requirement, and every won or done stage. A pipeline
  * with no Effective Lead stage counts only won and done.
  */
 export function goodStageIds(pipeline: readonly PipelineStage[]): Set<string> {
@@ -56,6 +56,8 @@ export function goodStageIds(pipeline: readonly PipelineStage[]): Set<string> {
   const out = new Set<string>();
   for (const s of sorted) {
     if (s.kind === 'WON' || s.kind === 'DONE') out.add(s.id);
+    /* Future Requirement counts too (owner, 26 Dec 2026: "also count future in good"). */
+    else if (s.kind === 'OPEN' && /future/i.test(s.name)) out.add(s.id);
     else if (from && s.kind === 'OPEN' && s.sortOrder >= from.sortOrder && (!won || s.sortOrder <= won.sortOrder)) out.add(s.id);
   }
   return out;
