@@ -49,7 +49,8 @@ export function StageMixCell({ mix, leads }: { mix: StageMix; leads: number }) {
                 or junk
               </span>
             </span>,
-            document.body,
+            /* Inside the studio wrapper, which holds the theme colours (25 Dec 2026: on body the box was see-through). */
+            ref.current?.closest(".oi-studio") ?? document.body,
           )
         : null}
     </span>
