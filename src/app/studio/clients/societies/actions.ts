@@ -15,9 +15,11 @@ import {
   setSocietyHeat,
   setSocietyOwner,
   setSocietyPossession,
+  setSocietyPlan,
   setSocietyPriority,
   updateSociety,
 } from '@/modules/studio-practice/societies';
+import { readPlanInput } from '@/modules/studio-practice/society-plan';
 import { parsePossession, type Heat, type Priority } from '@/modules/studio-practice/society-rules';
 import { SOCIETIES_PATH } from '@/modules/studio/surfaces';
 
@@ -186,5 +188,21 @@ export async function possessionAction(_: SocietyFormState, f: FormData): Promis
   if (!r.ok) return { error: r.error };
   done(id);
   return { ok: true, message: possession ? 'Possession changed for every wing.' : 'Possession cleared.' };
+});
+}
+
+/** The weekly plan card (owner, 26 Dec 2026): action, hold, value, far away. */
+export async function planAction(_: SocietyFormState, f: FormData): Promise<SocietyFormState> {
+  return guarded('planAction', { error: SAVE_FAILED }, async () => {
+  const access = await mySocietyAccess();
+  if (!access) return NO_ACCESS;
+  const id = str(f, 'id');
+  const input = readPlanInput({ action: f.get('action'), holdUntil: f.get('holdUntil'), holdReason: f.get('holdReason'), valueFrom: f.get('valueFrom'), valueTo: f.get('valueTo'), farAway: f.get('farAway') }, new Date());
+  if (!input.ok) return { error: input.error };
+  const r = await setSocietyPlan(access, id, input.value);
+  if (!r.ok) return { error: r.error };
+  done(id);
+  revalidatePath(`${SOCIETIES_PATH}/analytics`);
+  return { ok: true, message: 'Plan saved.' };
 });
 }

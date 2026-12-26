@@ -29,6 +29,7 @@ Checked against the app on 19 Nov 2026.
 20. [Lost and Junk](#20-lost-and-junk)
 21. [Societies](#21-societies)
 22. [Analytics](#22-analytics)
+23. [Society weekly report and calling plan](#23-society-weekly-report-and-calling-plan)
 
 ---
 
@@ -539,3 +540,55 @@ Open **Leads → Analytics**.
 - **Sales finals**: leads with a sales final marked.
 - **Bookings**: leads converted (or a booking recorded by accounts).
 - **Conversion**: of the leads added in the period, how many booked.
+
+---
+
+## 23. Society weekly report and calling plan
+
+The report the sales head used to write by hand every week, written by the app from the live leads. Open **Leads → Societies → Weekly report**.
+
+**How each society is judged**, in this order:
+
+1. **Possession**: near is from 3 months before to 6 months after. The wing with the most leads still to call decides.
+2. **Response**: Hot, Warm or Cold, the same as on the Societies tab.
+3. **Project value**: in lakh, typed on the society's page.
+
+**The groups**
+
+| Group | When | What to do |
+|---|---|---|
+| **Close now** (best performing) | Possession near, calling done, Hot or Warm | Follow up every good lead, then a last round on the rest |
+| **Call now** | Possession near, more than half the leads not reached yet (New or Calling 1–4) | Start calling, the wings with near possession first |
+| **Re-call** | Possession near or past, calling done, Cold | One more round on Junk and the calling columns, then decide |
+| **Hold** | Possession 3+ months away, or held by hand | Calling starts about 3 months before possession |
+| **Close out** | Calling finished and 85% or more Junk or Lost | The head marks the society done |
+| **Blocked on data** | No wing has a possession date | Get the wing-wise dates first |
+
+**What the page shows**
+
+- **Four numbers** at the top: societies in the plan, leads not reached with possession near, the busiest person's societies, and societies to close out.
+- A short **summary**: the biggest gap, the best performing society, the largest blocks not reached, who is overloaded, what can be closed.
+- **Leads not reached yet, by society**: possession near first (call these first), then later, on hold or not known.
+- **This week against the week before**: calls, people reached, new good leads, bookings, Junk/Lost, for the team and for each person.
+- Every society in its group: possession, response, lead position, value, owner, calls this week and the **next step**.
+- The **action plan**: this week, next week, and the next two months (the holds that end).
+- **Salesperson-wise load and focus**, a **proposed rebalancing** (suggestions only), and **each person's week**: 60 calls a day, Monday to Saturday, Close now first, then Call now, then Re-call.
+- **Data to collect**: missing possession dates, leads with no wing, societies with no value.
+- **← Week before** to look back, and **Download (Excel)** for the weekly meeting.
+
+**Changing a society's plan** (its owner or a sales head)
+
+1. Open the society. Under **Weekly plan** press **Change the plan**.
+2. **Next step**: type it when you know better than the suggestion, for example "Re-call junk once, then mark done". Leave it empty to use the suggestion.
+3. **Value from / to, in lakh**: for example 8 and 10.
+4. **Hold until** a month, and **why**: for example "Possession moved to May". The society comes back on its own that month.
+5. **Far away**: Moshi, Mundhwa. It goes last in its group.
+6. Press **Save**.
+
+**Who sees what**: a rep sees their own societies and their own week. A head sees the team's.
+
+**Common mistakes**
+
+- Possession dates and wings in notes do not count. Put them in the wing's own **Change possession / flats**, and each lead in its wing. The plan is worked out from those.
+- A hold needs a reason. Without one the save is refused, and what you typed stays.
+
