@@ -23,6 +23,12 @@ const OPEN_STAGE: Prisma.StudioClientWhereInput = { stage: { kind: { in: ['OPEN'
  * reads the society record's name, else the society as typed.
  */
 export const SOCIETY_FIELD_KEY = 'society';
+/**
+ * The Wing group-by field: the lead's society wing (`wingId`, the wings on the society page), else the wing as
+ * typed on the form (owner, 26 Dec 2026: on Leads "wing hai hi nahi idhar" — the typed field was empty for whole
+ * societies that the unit split had put into wings).
+ */
+export const WING_FIELD_KEY = 'wing';
 
 /** One word of a search: in the name, society (as typed or its record), area, address or email; digits also in the phone. */
 function wordWhere(word: string): Prisma.StudioClientWhereInput {
@@ -57,6 +63,11 @@ export function searchWhere(q: string): Prisma.StudioClientWhereInput[] {
   }
   const words = [...new Set(text.split(/\s+/).map((w) => w.replace(/^[,.;:]+|[,.;:]+$/g, '')).filter(Boolean))].slice(0, 6);
   return words.map(wordWhere);
+}
+
+export function wingWhere(value: string): Prisma.StudioClientWhereInput {
+  if (value === NOT_SET) return { wingId: null, OR: [{ fields: { path: [WING_FIELD_KEY], equals: Prisma.AnyNull } }, { fields: { path: [WING_FIELD_KEY], equals: '' } }] };
+  return { OR: [{ wing: { name: value } }, { wingId: null, fields: { path: [WING_FIELD_KEY], equals: value } }] };
 }
 
 export function societyWhere(value: string): Prisma.StudioClientWhereInput {
@@ -198,6 +209,10 @@ export function leadWhere(f: LeadFilters, now: Date, meId: string | null = null)
     if (!values.length) continue;
     if (key === SOCIETY_FIELD_KEY) {
       and.push({ OR: values.map(societyWhere) });
+      continue;
+    }
+    if (key === WING_FIELD_KEY) {
+      and.push({ OR: values.map(wingWhere) });
       continue;
     }
     const parts = values.map(

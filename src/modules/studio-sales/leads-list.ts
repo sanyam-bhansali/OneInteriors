@@ -22,7 +22,7 @@ import { BOARD_KINDS, CLOSED_KINDS } from '@/modules/studio-practice/vocabulary'
 import { istDay } from '@/modules/project/working-days';
 import { istDayEnd } from './ist-range';
 import { PAGE_SIZE, cursorOf, NOT_SET, UNMATCHED, without, withCustom, type Cursor, type LeadFilters, type SortKey } from './lead-filters';
-import { clockAt, keysetWhere, kpiRules, orderByFor, scopedLeadWhere, SOCIETY_FIELD_KEY } from './lead-where';
+import { clockAt, keysetWhere, kpiRules, orderByFor, scopedLeadWhere, SOCIETY_FIELD_KEY, WING_FIELD_KEY } from './lead-where';
 import { rawLeadFence, rawPoolFence } from './lead-sql';
 import { subtreeOf } from '@/modules/studio/sales-access';
 
@@ -586,6 +586,14 @@ export async function tagAndGroupFacets(
                 WHERE c."studioId" = ${scope.studioId} AND c."deletedAt" IS NULL AND c."isDemo" = false ${fence}
                 GROUP BY 1 ORDER BY n DESC LIMIT 200`,
             )
+          : key === WING_FIELD_KEY
+            ? /* Wing: the society wing the lead is in, else the wing as typed (lead-where.ts wingWhere). */
+              prisma.$queryRaw<{ value: string; n: number }[]>(
+                Prisma.sql`SELECT COALESCE(w.name, NULLIF(c.fields->>${key}, ''), ${NOT_SET}) AS value, COUNT(*)::int AS n
+                  FROM studio_clients c LEFT JOIN studio_societies s ON s.id = c."societyId" LEFT JOIN studio_society_wings w ON w.id = c."wingId"
+                  WHERE c."studioId" = ${scope.studioId} AND c."deletedAt" IS NULL AND c."isDemo" = false ${fence} ${inSociety}
+                  GROUP BY 1 ORDER BY n DESC LIMIT 60`,
+              )
           : prisma.$queryRaw<{ value: string; n: number }[]>(
           Prisma.sql`SELECT COALESCE(NULLIF(c.fields->>${key}, ''), ${NOT_SET}) AS value, COUNT(*)::int AS n
             FROM studio_clients c LEFT JOIN studio_societies s ON s.id = c."societyId"
