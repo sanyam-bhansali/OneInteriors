@@ -22,7 +22,7 @@ export const dynamic = 'force-dynamic';
 /**
  * Societies (owner, 11 Nov 2026; Max plan): every society the studio works,
  * P1 first. Priority comes from the nearest wing's possession; Hot, Warm or
- * Cold from the last 60 days of calls (studio-practice/society-rules.ts).
+ * Cold from the share of called leads at Effective Lead to Converted (society-rules.ts heatFromStages).
  */
 export default async function SocietiesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const access = await mySocietyAccess();
@@ -55,7 +55,7 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
             Societies <span className="mono n">{rows.length.toLocaleString('en-IN')}</span>
           </h1>
           <p className="muted">
-            {counts.P1} P1 · {counts.P2} P2 · {counts.P3} P3. Possession sets the priority; the last 60 days of calls set Hot, Warm or Cold.
+            {counts.P1} P1 · {counts.P2} P2 · {counts.P3} P3. Possession sets the priority; the share of called leads from Effective Lead to Converted (and Future Requirement) sets Hot (25%+), Warm (10–25%) or Cold.
           </p>
           {/* Do the societies hold every lead? (owner, 25 Dec 2026) */}
           {check ? (
@@ -135,8 +135,8 @@ export default async function SocietiesPage({ searchParams }: { searchParams: Pr
                   <td>
                     <HeatChip h={r.heat} byHand={r.heatByHand} />
                     {r.calls.reached ? (
-                      <div className="sub" title="Calls logged in this app in the last 60 days. Leads worked in the old CRM are not in it: hover the lead count for every stage.">
-                        {r.calls.good} good of {r.calls.reached} called, 60 days
+                      <div className="sub" title="Good: leads from Effective Lead to Converted, and Future Requirement. Called: every lead past New.">
+                        {r.calls.good.toLocaleString('en-IN')} good of {r.calls.reached.toLocaleString('en-IN')} called
                       </div>
                     ) : null}
                   </td>

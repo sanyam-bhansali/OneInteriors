@@ -21,7 +21,7 @@ import { myLeadScope, type LeadScope } from '@/modules/studio/lead-scope';
 import { BOARD_KINDS, CLOSED_KINDS } from '@/modules/studio-practice/vocabulary';
 import { istDay } from '@/modules/project/working-days';
 import { istDayEnd } from './ist-range';
-import { PAGE_SIZE, cursorOf, NOT_SET, without, withCustom, type Cursor, type LeadFilters, type SortKey } from './lead-filters';
+import { PAGE_SIZE, cursorOf, NOT_SET, UNMATCHED, without, withCustom, type Cursor, type LeadFilters, type SortKey } from './lead-filters';
 import { clockAt, keysetWhere, kpiRules, orderByFor, scopedLeadWhere, SOCIETY_FIELD_KEY } from './lead-where';
 import { rawLeadFence, rawPoolFence } from './lead-sql';
 import { subtreeOf } from '@/modules/studio/sales-access';
@@ -537,6 +537,23 @@ function rawFence(scope: LeadScope, f: LeadFilters): Prisma.Sql {
 }
 
 /**
+ * The society filter as SQL over `c` joined to its society `s`, the same
+ * three cases as lead-where.ts societyWhere. Empty when no society is picked.
+ */
+export function rawSocietyFence(f: LeadFilters): Prisma.Sql {
+  const values = f.custom?.[SOCIETY_FIELD_KEY] ?? [];
+  if (!values.length) return Prisma.empty;
+  const parts = values.map((v) =>
+    v === NOT_SET
+      ? Prisma.sql`(c."societyId" IS NULL AND COALESCE(c.society, '') = '')`
+      : v === UNMATCHED
+        ? Prisma.sql`(c."societyId" IS NULL AND COALESCE(c.society, '') <> '')`
+        : Prisma.sql`(s.name = ${v} OR (c."societyId" IS NULL AND c.society = ${v}))`,
+  );
+  return Prisma.sql`AND (${Prisma.join(parts, ' OR ')})`;
+}
+
+/**
  * Tag counts and the studio's group-by field values with counts, for the
  * filter panel (AxLeads `facetCounts`). Counted in SQL over the person's
  * leads with their owner choice applied; the other panel filters are not
@@ -548,6 +565,9 @@ export async function tagAndGroupFacets(
   groupKeys: string[],
 ): Promise<{ tags: { value: string; n: number }[]; groups: Record<string, { value: string; n: number }[]> }> {
   const fence = rawFence(scope, f);
+  /* With a society picked, the other lists (Wing, Possession month…) offer only that society's values
+     (owner, 26 Dec 2026: "the wings filter should show only the wing of that particular society"). */
+  const inSociety = rawSocietyFence(f);
   const keys = groupKeys.slice(0, 6);
   try {
     const [tags, ...groups] = await Promise.all([
@@ -568,8 +588,8 @@ export async function tagAndGroupFacets(
             )
           : prisma.$queryRaw<{ value: string; n: number }[]>(
           Prisma.sql`SELECT COALESCE(NULLIF(c.fields->>${key}, ''), ${NOT_SET}) AS value, COUNT(*)::int AS n
-            FROM studio_clients c
-            WHERE c."studioId" = ${scope.studioId} AND c."deletedAt" IS NULL AND c."isDemo" = false ${fence}
+            FROM studio_clients c LEFT JOIN studio_societies s ON s.id = c."societyId"
+            WHERE c."studioId" = ${scope.studioId} AND c."deletedAt" IS NULL AND c."isDemo" = false ${fence} ${inSociety}
             GROUP BY 1 ORDER BY n DESC LIMIT 60`,
         ),
       ),

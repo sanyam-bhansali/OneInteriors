@@ -39,12 +39,11 @@ import {
   compareSocieties,
   effectiveHeat,
   effectivePriority,
-  heatFor,
+  heatFromStages,
   ownerFromLeads,
   parsePossession,
   priorityFor,
   societyKey,
-  HEAT_WINDOW_DAYS,
   type AutoHeat,
   type Heat,
   type Priority,
@@ -108,31 +107,12 @@ export interface SocietyRow {
 const nameOf = (u: { name: string | null; email: string | null; phone: string | null } | null | undefined) =>
   u?.name?.trim() || u?.email?.split('@')[0] || u?.phone || 'Someone';
 
-/** The calls behind each society's heat, in one read. */
-async function callsBySociety(studioId: string, ids: readonly string[], now: Date) {
-  const out = new Map<string, { clientId: string; at: Date; meta: unknown }[]>();
-  if (ids.length === 0) return out;
-  const since = new Date(now.getTime() - HEAT_WINDOW_DAYS * 86_400_000);
-  const events = await prisma.studioClientEvent.findMany({
-    where: { studioId, kind: 'CONTACTED', createdAt: { gte: since }, client: { societyId: { in: [...ids] }, deletedAt: null } },
-    select: { clientId: true, createdAt: true, meta: true, client: { select: { societyId: true } } },
-  });
-  for (const e of events) {
-    const sid = e.client.societyId;
-    if (!sid) continue;
-    const list = out.get(sid) ?? [];
-    list.push({ clientId: e.clientId, at: e.createdAt, meta: e.meta });
-    out.set(sid, list);
-  }
-  return out;
-}
-
 /** Each society's leads stage by stage, in two reads. */
 async function mixBySociety(studioId: string, ids: readonly string[]): Promise<Map<string, StageMix>> {
   if (ids.length === 0) return new Map();
   const [rows, pipeline] = await Promise.all([
     prisma.studioClient.groupBy({ by: ['societyId', 'stageId'], where: { studioId, ...LIVE, societyId: { in: [...ids] } }, _count: { _all: true } }),
-    prisma.studioStage.findMany({ where: { studioId }, select: { id: true, name: true, kind: true, colour: true, sortOrder: true } }),
+    prisma.studioStage.findMany({ where: { studioId }, select: { id: true, name: true, kind: true, colour: true, sortOrder: true, isIntake: true } }),
   ]);
   return stageMixes(
     rows.map((r) => ({ societyId: r.societyId, stageId: r.stageId, n: r._count._all })),
@@ -209,14 +189,12 @@ export async function listSocieties(access: SocietyAccess, filters: SocietyFilte
     },
     take: 2000,
   });
-  const [calls, mixes] = await Promise.all([
-    callsBySociety(access.scope.studioId, rows.map((r) => r.id), now),
-    mixBySociety(access.scope.studioId, rows.map((r) => r.id)),
-  ]);
+  const mixes = await mixBySociety(access.scope.studioId, rows.map((r) => r.id));
   const out: SocietyRow[] = rows.map((r) => {
     const auto = priorityFor(r.wings, now);
     const p = effectivePriority(auto.priority, r.priorityOverride);
-    const h = heatFor(calls.get(r.id) ?? [], now);
+    const mix = mixes.get(r.id) ?? EMPTY_MIX;
+    const h = heatFromStages(mix);
     const eh = effectiveHeat(h.heat, r.heatOverride, r.heatOverrideAt, now);
     return {
       id: r.id,
@@ -231,7 +209,7 @@ export async function listSocieties(access: SocietyAccess, filters: SocietyFilte
       heat: eh.heat,
       heatByHand: eh.byHand,
       calls: h,
-      mix: mixes.get(r.id) ?? EMPTY_MIX,
+      mix,
       assignedToId: r.assignedToId,
       assignedTo: r.assignedTo ? nameOf(r.assignedTo.user) : null,
       leads: r._count.clients,
@@ -302,10 +280,10 @@ export async function getSociety(access: SocietyAccess, id: string, now = new Da
     orderBy: { name: 'asc' },
     take: 1000,
   });
-  const [calls, mixes] = await Promise.all([callsBySociety(access.scope.studioId, [s.id], now), mixBySociety(access.scope.studioId, [s.id])]);
+  const mixes = await mixBySociety(access.scope.studioId, [s.id]);
   const auto = priorityFor(s.wings, now);
   const p = effectivePriority(auto.priority, s.priorityOverride);
-  const h = heatFor(calls.get(s.id) ?? [], now);
+  const h = heatFromStages(mixes.get(s.id) ?? EMPTY_MIX);
   const eh = effectiveHeat(h.heat, s.heatOverride, s.heatOverrideAt, now);
   return {
     id: s.id,
