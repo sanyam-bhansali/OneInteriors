@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { formatINR } from '@/lib/money';
 import type { ProjectCrews } from '@/modules/studio-crews/store';
+import { CARPENTRY } from '@/modules/studio-crews/trades';
 import { buildWorkOrdersAction } from '../../vendors/actions';
 import { Message, WorkOrderCard, useRun } from '../../vendors/crews-ui';
 import { h2, muted } from '../../vendors/format';
@@ -103,17 +104,25 @@ function Labour({ tab }: { tab: ProjectCrews }) {
   );
 }
 
+type PlanLine = ProjectCrews['plan'][number]['lines'][number];
+
+/**
+ * Lines still to order, by trade. A modular (MO) line is fixed: carpentry,
+ * installation only. An NM line sits under the trade its name points to and
+ * can be moved; one the routing only guessed waits under "Decide the trade"
+ * until a person picks it (owner, 26 Dec 2026).
+ */
 function Builder({ tab }: { tab: ProjectCrews }) {
   const r = useRun();
   const [due, setDue] = useState(tab.dueDefault);
   const [crewFor, setCrewFor] = useState<Record<string, string>>(() =>
-    Object.fromEntries(tab.plan.map((t) => [t.trade, t.crews.find((c) => c.hasOrder)?.id ?? t.crews[0]?.id ?? ''])),
+    Object.fromEntries(tab.plan.map((t) => [t.trade, t.crews.find((c) => c.hasOrder)?.id ?? (t.lines.length ? (t.crews[0]?.id ?? '') : '')])),
   );
-  const [ticked, setTicked] = useState<Set<string>>(() => new Set(tab.plan.flatMap((t) => t.lines.map((l) => l.id))));
-  const [modes, setModes] = useState<Record<string, 'INSTALL' | 'FULL'>>(() =>
-    Object.fromEntries(tab.plan.flatMap((t) => t.lines.filter((l) => l.carpentry).map((l) => [l.id, l.carpentry!]))),
-  );
-  const total = tab.plan.reduce((s, t) => s + t.lines.length, 0);
+  const all = tab.plan.flatMap((t) => t.lines.map((l) => ({ ...l, suggested: t.trade })));
+  const [tradeOf, setTradeOf] = useState<Record<string, string>>(() => Object.fromEntries(all.map((l) => [l.id, !l.modular && l.guessed ? '' : l.suggested])));
+  const [ticked, setTicked] = useState<Set<string>>(() => new Set(all.filter((l) => l.modular || !l.guessed).map((l) => l.id)));
+  const [modes, setModes] = useState<Record<string, 'INSTALL' | 'FULL'>>(() => Object.fromEntries(all.map((l) => [l.id, l.modular ? 'INSTALL' : (l.carpentry ?? 'FULL')])));
+  const total = all.length;
   if (total === 0)
     return (
       <section className="card p-4">
@@ -127,6 +136,31 @@ function Builder({ tab }: { tab: ProjectCrews }) {
     else next.delete(id);
     setTicked(next);
   };
+  const move = (id: string, trade: string) => {
+    setTradeOf({ ...tradeOf, [id]: trade });
+    toggle(id, trade !== '');
+    const t = tab.plan.find((x) => x.trade === trade);
+    if (t && !crewFor[trade]) setCrewFor({ ...crewFor, [trade]: t.crews.find((c) => c.hasOrder)?.id ?? t.crews[0]?.id ?? '' });
+  };
+  const undecided = all.filter((l) => tradeOf[l.id] === '');
+  const modularCount = all.filter((l) => l.modular).length;
+  const tradePicker = (l: PlanLine) => (
+    <select className="fld sm w-auto" aria-label={`Trade for ${l.product}`} value={tradeOf[l.id] ?? ''} onChange={(e) => move(l.id, e.target.value)}>
+      <option value="">Decide the trade…</option>
+      {tab.plan.map((t) => (
+        <option key={t.trade} value={t.trade}>
+          {t.label}
+        </option>
+      ))}
+    </select>
+  );
+  const lineText = (l: PlanLine) => (
+    <span className="min-w-0">
+      <span className="font-medium">{l.product}</span> <span className={muted}>· {l.room}</span>
+      {l.size ? <span className={muted}> · {l.size}</span> : null}
+      {l.qty ? <span className={muted}> · {l.qty}</span> : <span className="text-[12px] text-[var(--warn)]"> · needs a quantity</span>}
+    </span>
+  );
   return (
     <section className="card flex flex-col gap-4 p-4">
       <div>
@@ -134,73 +168,87 @@ function Builder({ tab }: { tab: ProjectCrews }) {
           Still to order from the {tab.source!.kind === 'DESIGN_FINAL' ? 'design final' : 'sales final'} ({tab.source!.number})
         </h2>
         <p className={`m-0 mt-1 ${muted}`}>
-          {total} line{total === 1 ? '' : 's'}, grouped by trade. Pick a crew for each trade: lines with a width and height price themselves from that crew&apos;s card; the rest wait in
-          &ldquo;Price these&rdquo;. A crew already on this project gets the lines added to their work order.
+          {total} line{total === 1 ? '' : 's'}
+          {modularCount ? `, ${modularCount} modular (MO): those always go to carpentry, installation only` : ''}. Non-modular (NM) lines are sorted by what they are called: check each one&apos;s
+          trade and change it if it is wrong. Pick a crew for each trade; a crew already on this project gets the lines added to their work order.
         </p>
       </div>
-      {tab.plan.map((t) => (
-        <div key={t.trade} className="flex flex-col gap-2 border-t border-[var(--fill2)] pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="m-0 text-[14.5px] font-semibold">
-              {t.label} <span className={muted}>· {t.lines.length}</span>
-            </p>
-            <label className="flex items-center gap-2 text-[13px]">
-              Crew
-              <select className="fld w-auto" value={crewFor[t.trade] ?? ''} onChange={(e) => setCrewFor({ ...crewFor, [t.trade]: e.target.value })}>
-                <option value="">Skip this trade for now</option>
-                {t.crews.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                    {c.hasOrder ? ' (on this project)' : ''}
-                    {c.kind === 'TEMPORARY' ? ' · temporary' : ''}
-                  </option>
-                ))}
-                {tab.allCrews
-                  .filter((c) => !t.crews.some((x) => x.id === c.id))
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} (another trade)
-                    </option>
-                  ))}
-              </select>
-            </label>
-          </div>
-          {t.crews.length === 0 ? <p className={`m-0 ${muted}`}>No crew works in {t.label.toLowerCase()} yet. Add one on the Crews page, or pick another crew.</p> : null}
+      {undecided.length ? (
+        <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--warn)] p-3">
+          <p className="m-0 text-[14.5px] font-semibold">
+            Decide the trade <span className={muted}>· {undecided.length}</span>
+          </p>
+          <p className={`m-0 ${muted}`}>Nothing in the routing named these NM lines. Pick the trade for each; it then waits under that trade, ticked.</p>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {t.lines.map((l) => (
+            {undecided.map((l) => (
               <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px]">
-                <label className="flex min-w-0 flex-1 items-center gap-2">
-                  <input type="checkbox" checked={ticked.has(l.id)} onChange={(e) => toggle(l.id, e.target.checked)} />
-                  <span className="min-w-0">
-                    <span className="font-medium">{l.product}</span> <span className={muted}>· {l.room}</span>
-                    {l.size ? <span className={muted}> · {l.size}</span> : null}
-                    {l.qty ? <span className={muted}> · {l.qty}</span> : <span className="text-[12px] text-[var(--warn)]"> · needs a quantity</span>}
-                  </span>
-                  {l.guessed ? (
-                    <span className="chip" title="Nothing in the routing named this product; it went to carpentry by its work code. Set it under Settings, Crews and trades.">
-                      Trade guessed
-                    </span>
-                  ) : null}
-                </label>
-                {l.carpentry ? (
-                  <span className="flex gap-1">
-                    {(['INSTALL', 'FULL'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setModes({ ...modes, [l.id]: m })}
-                        className={`rounded-[6px] border px-1.5 py-0.5 text-[11.5px] ${modes[l.id] === m ? 'border-[var(--acc)] bg-[var(--acc-soft)] acc-t' : 'border-[var(--fill2)] text-[var(--muted)]'}`}
-                      >
-                        {m === 'INSTALL' ? 'Installation only' : 'Full carpentry'}
-                      </button>
-                    ))}
-                  </span>
-                ) : null}
+                <span className="flex min-w-0 flex-1 items-center gap-2">{lineText(l)}</span>
+                {tradePicker(l)}
               </li>
             ))}
           </ul>
         </div>
-      ))}
+      ) : null}
+      {tab.plan.map((t) => {
+        const lines = all.filter((l) => tradeOf[l.id] === t.trade);
+        if (lines.length === 0) return null;
+        return (
+          <div key={t.trade} className="flex flex-col gap-2 border-t border-[var(--fill2)] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="m-0 text-[14.5px] font-semibold">
+                {t.label} <span className={muted}>· {lines.length}</span>
+              </p>
+              <label className="flex items-center gap-2 text-[13px]">
+                Crew
+                <select className="fld w-auto" value={crewFor[t.trade] ?? ''} onChange={(e) => setCrewFor({ ...crewFor, [t.trade]: e.target.value })}>
+                  <option value="">Skip this trade for now</option>
+                  {t.crews.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.hasOrder ? ' (on this project)' : ''}
+                      {c.kind === 'TEMPORARY' ? ' · temporary' : ''}
+                    </option>
+                  ))}
+                  {tab.allCrews
+                    .filter((c) => !t.crews.some((x) => x.id === c.id))
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} (another trade)
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </div>
+            {t.crews.length === 0 ? <p className={`m-0 ${muted}`}>No crew works in {t.label.toLowerCase()} yet. Add one on the Crews page, or pick another crew.</p> : null}
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {lines.map((l) => (
+                <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px]">
+                  <label className="flex min-w-0 flex-1 items-center gap-2">
+                    <input type="checkbox" checked={ticked.has(l.id)} onChange={(e) => toggle(l.id, e.target.checked)} />
+                    {lineText(l)}
+                    {l.modular ? <span className="chip">MO · installation only</span> : <span className="chip">NM</span>}
+                  </label>
+                  {!l.modular ? tradePicker(l) : null}
+                  {!l.modular && t.trade === CARPENTRY ? (
+                    <span className="flex gap-1">
+                      {(['INSTALL', 'FULL'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setModes({ ...modes, [l.id]: m })}
+                          className={`rounded-[6px] border px-1.5 py-0.5 text-[11.5px] ${modes[l.id] === m ? 'border-[var(--acc)] bg-[var(--acc-soft)] acc-t' : 'border-[var(--fill2)] text-[var(--muted)]'}`}
+                        >
+                          {m === 'INSTALL' ? 'Installation only' : 'Full carpentry'}
+                        </button>
+                      ))}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
       <div className="flex flex-wrap items-end gap-3 border-t border-[var(--fill2)] pt-3">
         <label className="flex flex-col gap-1">
           <span className="lbl">Crews paid by</span>
@@ -216,18 +264,23 @@ function Builder({ tab }: { tab: ProjectCrews }) {
                 dueOn: due,
                 picks: tab.plan
                   .filter((t) => crewFor[t.trade])
-                  .map((t) => ({
-                    trade: t.trade,
-                    crewId: crewFor[t.trade],
-                    lineIds: t.lines.filter((l) => ticked.has(l.id)).map((l) => l.id),
-                    carpentry: Object.fromEntries(t.lines.filter((l) => l.carpentry).map((l) => [l.id, modes[l.id] ?? 'INSTALL'])),
-                  })),
+                  .map((t) => {
+                    const lines = all.filter((l) => tradeOf[l.id] === t.trade && ticked.has(l.id));
+                    return {
+                      trade: t.trade,
+                      crewId: crewFor[t.trade],
+                      lineIds: lines.map((l) => l.id),
+                      carpentry: t.trade === CARPENTRY ? Object.fromEntries(lines.map((l) => [l.id, l.modular ? 'INSTALL' : (modes[l.id] ?? 'FULL')])) : {},
+                    };
+                  })
+                  .filter((p) => p.lineIds.length > 0),
               }),
             )
           }
         >
           Make work orders
         </button>
+        {undecided.length ? <span className={muted}>{undecided.length} NM line{undecided.length === 1 ? '' : 's'} wait for you to decide the trade.</span> : null}
       </div>
       <Message m={r.message} />
     </section>

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   canCorrect,
   canPayCrew,
+  parseMm,
+  sqftFromMm,
   effectiveQty,
   labourSummary,
   lineAmount,
@@ -159,5 +161,20 @@ describe('typed figures', () => {
     expect(parseRupeesPaise('150.5')).toBe(15_050);
     expect(parseRupeesPaise('-5')).toBeNull();
     expect(parseRupeesPaise('')).toBeNull();
+  });
+});
+
+describe('length × width in mm', () => {
+  it('reads whole mm only', () => {
+    expect(parseMm('2400')).toBe(2400);
+    expect(parseMm(' 1,200 ')).toBe(1200);
+    expect(parseMm('0')).toBe(null);
+    expect(parseMm('12.5')).toBe(null);
+    expect(parseMm('')).toBe(null);
+    expect(parseMm('200000')).toBe(null);
+  });
+  it('works out sq ft as the quotation does (W × H / 92,903.04)', () => {
+    expect(sqftFromMm(3048, 3048)).toBe(100_000);
+    expect(sqftFromMm(2400, 600)).toBe(15_500);
   });
 });

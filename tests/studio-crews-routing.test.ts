@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canon, routeProduct, stripSuffix, tradeKeyFor, type RouteTable } from '@/modules/studio-crews/trades';
-import { planFromFinal, type SourceLine } from '@/modules/studio-crews/rules';
+import { carpentryFor, checkLineTrade, planFromFinal, type SourceLine } from '@/modules/studio-crews/rules';
 
 const H: RouteTable = { studio: [], useHauspire: true };
 
@@ -56,10 +56,31 @@ describe('trade keys', () => {
 });
 
 describe('building from the final', () => {
-  const line = (id: string, product: string): SourceLine => ({ id, room: 'Kitchen', product, code: 'MODULAR', unit: 'AREA', details: null, widthMm: 1000, heightMm: 900, qtyMilli: null, amountPaise: 100_000 });
+  const line = (id: string, product: string, code: SourceLine['code'] = 'MODULAR'): SourceLine => ({ id, room: 'Kitchen', product, code, unit: 'AREA', details: null, widthMm: 1000, heightMm: 900, qtyMilli: null, amountPaise: 100_000 });
   it('groups by trade and leaves out lines already on a live work order', () => {
-    const plan = planFromFinal([line('a', 'Base Cabinets'), line('b', 'Electricals'), line('c', 'Wall Cabinets')], H, new Set(['c']));
+    const plan = planFromFinal([line('a', 'Base Cabinets'), line('b', 'Electricals', 'ONSITE'), line('c', 'Wall Cabinets')], H, new Set(['c']));
     expect([...plan.keys()].sort()).toEqual(['carpentry', 'electrical']);
     expect(plan.get('carpentry')!.map((l) => l.id)).toEqual(['a']);
+  });
+
+  it('puts every modular (MO) line under carpentry, whatever it is called, and never as a guess', () => {
+    const plan = planFromFinal([line('a', 'Glass profile shutter'), line('b', 'Electricals'), line('c', 'Zxq unknown thing')], H, new Set());
+    expect([...plan.keys()]).toEqual(['carpentry']);
+    expect(plan.get('carpentry')!.every((l) => !l.guessed)).toBe(true);
+  });
+
+  it('routes non-modular (NM) lines by name, and flags the ones it could only guess', () => {
+    const plan = planFromFinal([line('a', 'Electricals', 'ONSITE'), line('b', 'Zxq unknown thing', 'ONSITE')], H, new Set());
+    expect(plan.get('electrical')!.map((l) => l.id)).toEqual(['a']);
+    expect(plan.get('carpentry')!.map((l) => [l.id, l.guessed])).toEqual([['b', true]]);
+  });
+
+  it('refuses a modular line under any trade but carpentry, and keeps it installation only', () => {
+    expect(checkLineTrade('MODULAR', 'painting').ok).toBe(false);
+    expect(checkLineTrade('MODULAR', 'carpentry').ok).toBe(true);
+    expect(checkLineTrade('ONSITE', 'painting').ok).toBe(true);
+    expect(carpentryFor('MODULAR', 'FULL')).toBe('INSTALL');
+    expect(carpentryFor('ONSITE', 'FULL')).toBe('FULL');
+    expect(carpentryFor('ONSITE', null)).toBe(null);
   });
 });
