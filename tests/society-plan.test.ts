@@ -72,6 +72,8 @@ describe('categories, against the handwritten report', () => {
     expect(p.category).toBe('CALL');
     expect(p.keyWing?.name).toBe('B');
     expect(p.suggested).toMatch(/Start with B \(480\)/);
+    /* C (2028) is not this week's calling. */
+    expect(p.suggested).not.toMatch(/C \(400\)/);
     expect(cat(soc({ name: 'Camellia Ph 1', total: 567, notCalled: 285, good: 45, lost: 120, heat: 'HOT' }))).toBe('CALL');
     expect(cat(soc({ name: 'Canary Ph 2', wings: [{ name: 'A', possessionOn: m(2027, 3), notCalled: 395 }], total: 465, notCalled: 395, heat: null }))).toBe('CALL');
   });
@@ -131,8 +133,9 @@ describe('timing and order', () => {
     expect(timingOf([{ name: 'A', possessionOn: m(2025, 1), notCalled: 1 }], NOW).timing).toBe('PAST');
     expect(timingOf([], NOW).timing).toBe('NONE');
   });
-  it('wings to call, nearest possession first', () => {
-    expect(wingOrder([{ name: 'C', possessionOn: m(2027, 4), notCalled: 100 }, { name: 'B', possessionOn: m(2027, 1), notCalled: 50 }, { name: 'D', possessionOn: null, notCalled: 9 }], NOW)).toBe('B (50), C (100), D (9)');
+  it('wings to call: the near ones only, when there are any; else nearest first', () => {
+    expect(wingOrder([{ name: 'C', possessionOn: m(2027, 4), notCalled: 100 }, { name: 'B', possessionOn: m(2027, 1), notCalled: 50 }, { name: 'D', possessionOn: null, notCalled: 9 }], NOW)).toBe('B (50)');
+    expect(wingOrder([{ name: 'C', possessionOn: m(2027, 6), notCalled: 100 }, { name: 'B', possessionOn: m(2027, 5), notCalled: 50 }, { name: 'D', possessionOn: null, notCalled: 9 }], NOW)).toBe('B (50), C (100), D (9)');
   });
   it('far away goes last; then nearer possession, then the higher value', () => {
     const near = planSociety(soc({ name: 'Near', notCalled: 80 }), NOW);

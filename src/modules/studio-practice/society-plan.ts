@@ -161,7 +161,10 @@ function minusMonths(d: Date, n: number): Date {
 
 /** The wings still to call, nearest possession first: "B (480), C (120)". */
 export function wingOrder(wings: readonly PlanWing[], now: Date, take = 3): string {
-  const list = wings
+  const isNear = (w: PlanWing) => w.possessionOn !== null && months(w.possessionOn, now) <= NEAR_BEFORE_MONTHS && months(w.possessionOn, now) >= -NEAR_AFTER_MONTHS;
+  /* When some wings are near, only those: a wing two years out is not this week's calling. */
+  const pool = wings.some((w) => w.notCalled > 0 && isNear(w)) ? wings.filter(isNear) : wings;
+  const list = pool
     .filter((w) => w.notCalled > 0)
     .sort((a, b) => {
       const da = a.possessionOn ? Math.abs(months(a.possessionOn, now)) : Infinity;

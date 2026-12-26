@@ -79,6 +79,25 @@ describe('the report', () => {
   });
 });
 
+describe('rebalancing', () => {
+  it('moves waiting work to the lightest person, only when it helps, and never piles both on one', () => {
+    const big = sortPlanned(
+      [
+        soc({ name: 'A1', ownerId: 'babli', owner: 'Babli', total: 1000, notCalled: 900 }),
+        soc({ name: 'A2', ownerId: 'babli', owner: 'Babli', total: 600, notCalled: 500 }),
+        soc({ name: 'A3', ownerId: 'babli', owner: 'Babli', total: 300, notCalled: 250 }),
+        soc({ name: 'K1', ownerId: 'khushi', owner: 'Khushi', total: 100, notCalled: 60 }),
+        soc({ name: 'D1', ownerId: 'dehu', owner: 'Dehu', total: 100, notCalled: 80 }),
+      ].map((s) => planSociety(s, NOW)),
+      NOW,
+    );
+    const r = weeklyReport(big, planWeeks(big, NOW), NOW);
+    expect(r.rebalance.length).toBe(2);
+    expect(r.rebalance[0]).toMatch(/from Babli to Khushi/);
+    expect(r.rebalance[1]).toMatch(/from Babli to Dehu/);
+  });
+});
+
 describe('the week’s numbers', () => {
   const good = new Set(['eff', 'conv']);
   const lost = new Set(['junk']);

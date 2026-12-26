@@ -14,7 +14,12 @@ import { csvLine } from '@/modules/studio-sales/lead-export-rules';
 
 const n = (x: number) => x.toLocaleString('en-IN');
 const DAY = 86_400_000;
-const monthOf = (d: Date) => d.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
+/** "Jan", or "Jan 2028" when it is more than 10 months from today (set by `weeklyReport`, so the words stay pure). */
+let yearFrom = Date.UTC(2026, 0, 1);
+const monthOf = (d: Date) =>
+  Math.abs(d.getTime() - yearFrom) > 10 * 30.44 * DAY
+    ? d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+    : d.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
 const monthYear = (d: Date) => d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** The report's sections, in its order, with the categories each holds. */
@@ -75,6 +80,8 @@ export interface WeeklyReport {
   heat: { HOT: number; WARM: number; COLD: number; NONE: number };
   sections: ReportSection[];
   thisWeek: PlanItem[];
+  /** Calls that do not fit this week: they carry on next week. */
+  nextWeek: PlanItem[];
   nextMonth: { label: string; items: PlanItem[] };
   monthAfter: { label: string; items: PlanItem[] };
   load: LoadRow[];
@@ -86,6 +93,7 @@ const startOfMonthUtc = (d: Date, add = 0) => new Date(Date.UTC(d.getUTCFullYear
 
 /** The report for these societies (already planned and in the list's order) and these weeks. */
 export function weeklyReport(planned: readonly PlannedSociety[], weeks: readonly PersonWeek[], now: Date): WeeklyReport {
+  yearFrom = now.getTime();
   const open = planned.filter((s) => s.category !== 'DONE');
   const heat = { HOT: 0, WARM: 0, COLD: 0, NONE: 0 };
   for (const s of open) heat[s.heat ?? 'NONE']++;
@@ -110,7 +118,7 @@ export function weeklyReport(planned: readonly PlannedSociety[], weeks: readonly
   const heavy = [...people].sort((a, b) => b.societies - a.societies)[0];
   const light = people.filter((w) => w !== heavy && w.societies > 0).sort((a, b) => a.societies - b.societies);
   if (heavy && light.length && heavy.societies >= 2 * light[0]!.societies) {
-    summary.push(`${heavy.name} owns ${heavy.societies} societies (${heavy.byCategory.CALL} need calling now) while ${light[0]!.name} owns ${light[0]!.societies}. The load needs rebalancing.`);
+    summary.push(`${heavy.name} owns ${heavy.societies} societies (${heavy.byCategory.CALL} ${heavy.byCategory.CALL === 1 ? 'needs' : 'need'} calling now) while ${light[0]!.name} owns ${light[0]!.societies}. The load needs rebalancing.`);
   }
   const closing = open.filter((s) => s.category === 'MARK_DONE');
   if (closing.length) summary.push(`${closing.length} societ${closing.length === 1 ? 'y' : 'ies'} can be closed after one last check: ${closing.map((s) => s.name).join(', ')}.`);
@@ -129,8 +137,11 @@ export function weeklyReport(planned: readonly PlannedSociety[], weeks: readonly
     open
       .filter((s) => s.category === 'HOLD' && s.holdEnds && s.holdEnds.getTime() >= from.getTime() - DAY && s.holdEnds.getTime() < to.getTime())
       .map((s) => ({ societyId: s.id, text: `${s.name}${s.owner ? ` (${s.owner})` : ''}: start calling, possession ${possessionText(s)}${s.notCalled ? `; ${n(s.notCalled)} new` : ''}.` }));
-  const waiting = weeks.flatMap((w) => w.waiting.map((x) => ({ societyId: x.societyId, text: `${x.society} (${w.name}): ${n(x.calls)} calls waiting from this week.` })));
-  const nextMonth = { label: monthYear(m1), items: [...holdsIn(startOfMonthUtc(now), m2), ...waiting] };
+  const nextWeek: PlanItem[] = [
+    ...weeks.flatMap((w) => w.lines.filter((l) => l.needs > l.calls).map((l) => ({ societyId: l.societyId, text: `${l.society} (${w.name}): the other ${n(l.needs - l.calls)} calls.` }))),
+    ...weeks.flatMap((w) => w.waiting.map((x) => ({ societyId: x.societyId, text: `${x.society} (${w.name}): ${n(x.calls)} calls, after this week's.` }))),
+  ];
+  const nextMonth = { label: monthYear(m1), items: holdsIn(startOfMonthUtc(now), m2) };
   const monthAfter = { label: monthYear(m2), items: holdsIn(m2, startOfMonthUtc(now, 3)) };
 
   /* Load and focus per person. */
@@ -156,16 +167,24 @@ export function weeklyReport(planned: readonly PlannedSociety[], weeks: readonly
   /* Rebalancing: from whoever has more than two weeks waiting, to whoever has the least. Suggestions only. */
   const rebalance: string[] = [];
   const named = weeks.filter((w) => w.memberId !== null);
-  for (const w of named.filter((x) => x.waiting.length > 0 && x.weeks > 1.5)) {
-    const to = [...named].filter((x) => x !== w).sort((a, b) => a.load - b.load)[0];
-    if (!to) continue;
-    const give = w.waiting.slice(-2);
-    const leads = give.reduce((x, g) => x + g.calls, 0);
-    rebalance.push(`Move ${give.map((g) => g.society).join(' and ')} (about ${n(leads)} calls) from ${w.name} to ${to.name}, who has ${to.load ? `${n(to.load)} calls of work` : 'nothing to call'}.`);
+  /* Loads as the suggestions would leave them, so two moves do not land on the same person. */
+  const after = new Map(named.map((w) => [w, w.load]));
+  const lightest = (not: PersonWeek | null) => [...named].filter((x) => x !== not).sort((a, b) => after.get(a)! - after.get(b)!)[0];
+  for (const w of [...named].filter((x) => x.waiting.length > 0 && x.weeks > 1.5).sort((a, b) => b.weeks - a.weeks)) {
+    for (const g of w.waiting.slice(-2)) {
+      const to = lightest(w);
+      /* Only when it helps: the other person still ends up with less than this one had. */
+      if (!to || after.get(to)! + g.calls >= after.get(w)!) continue;
+      rebalance.push(`Move ${g.society} (about ${n(g.calls)} calls) from ${w.name} to ${to.name}, who would then have ${n(after.get(to)! + g.calls)} calls of work.`);
+      after.set(to, after.get(to)! + g.calls);
+      after.set(w, after.get(w)! - g.calls);
+    }
   }
   for (const s of nobody) {
-    const to = [...named].sort((a, b) => a.load - b.load)[0];
-    if (to) rebalance.push(`Give ${s.name} an owner: ${to.name} has the lightest load.`);
+    const to = lightest(null);
+    if (!to) continue;
+    rebalance.push(`Give ${s.name} an owner: ${to.name} has the lightest load.`);
+    after.set(to, after.get(to)! + s.calls);
   }
 
   const dataToCollect: PlanItem[] = [
@@ -175,7 +194,7 @@ export function weeklyReport(planned: readonly PlannedSociety[], weeks: readonly
     ...open.filter((s) => ['CLOSE', 'CALL', 'RECALL'].includes(s.category) && s.valueFrom === null && s.valueTo === null).map((s) => ({ societyId: s.id, text: `${s.name}: average project value.` })),
   ].filter((x) => byId.has(x.societyId));
 
-  return { summary, heat, sections, thisWeek, nextMonth, monthAfter, load, rebalance, dataToCollect };
+  return { summary, heat, sections, thisWeek, nextWeek, nextMonth, monthAfter, load, rebalance, dataToCollect };
 }
 
 export const WEEK_CAPACITY_TEXT = `${CALLS_PER_DAY} calls a day, ${CALL_DAYS} days`;

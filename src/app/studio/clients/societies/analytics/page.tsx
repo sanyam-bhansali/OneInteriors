@@ -155,6 +155,12 @@ export default async function SocietyReportPage({ searchParams }: { searchParams
         <h2 className="soc-h2">Action plan</h2>
         <h3 className="soc-h3">This week: {weekLabel(start)}</h3>
         <PlanList items={report.thisWeek} empty="Nothing to call this week." />
+        {report.nextWeek.length ? (
+          <>
+            <h3 className="soc-h3">Next week</h3>
+            <PlanList items={report.nextWeek} empty="" />
+          </>
+        ) : null}
         <h3 className="soc-h3">{report.nextMonth.label}</h3>
         <PlanList items={report.nextMonth.items} empty="No holds end next month." />
         <h3 className="soc-h3">{report.monthAfter.label}</h3>

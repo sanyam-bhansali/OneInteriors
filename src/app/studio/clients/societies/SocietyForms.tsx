@@ -557,6 +557,16 @@ export function PlanForm({
 }) {
   const [state, run, pending] = useActionState(planAction, null);
   const [open, setOpen] = useState(false);
+  /* Kept in state: a form action resets plain inputs after every save, so a refusal ("say why it is on hold") would wipe what was typed. */
+  const [f, setF] = useState({
+    action: plan.actionNote ?? '',
+    valueFrom: plan.valueFrom === null ? '' : String(plan.valueFrom),
+    valueTo: plan.valueTo === null ? '' : String(plan.valueTo),
+    holdUntil: plan.holdUntil ?? '',
+    holdReason: plan.holdReason ?? '',
+    farAway: plan.farAway,
+  });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   if (!open)
     return (
       <button type="button" className="linkbtn" onClick={() => setOpen(true)}>
@@ -569,26 +579,26 @@ export function PlanForm({
       <div className="soc-grid">
         <label style={{ gridColumn: '1 / -1' }}>
           Next step <span className="muted">(empty: the suggested one)</span>
-          <input name="action" maxLength={300} defaultValue={plan.actionNote ?? ''} placeholder="Call B wing only; check junk first" />
+          <input name="action" maxLength={300} value={f.action} onChange={set('action')} placeholder="Call B wing only; check junk first" />
         </label>
         <label>
           Value from, in lakh
-          <input name="valueFrom" inputMode="numeric" maxLength={3} defaultValue={plan.valueFrom ?? ''} placeholder="8" />
+          <input name="valueFrom" inputMode="numeric" maxLength={3} value={f.valueFrom} onChange={set('valueFrom')} placeholder="8" />
         </label>
         <label>
           Value to, in lakh
-          <input name="valueTo" inputMode="numeric" maxLength={3} defaultValue={plan.valueTo ?? ''} placeholder="10" />
+          <input name="valueTo" inputMode="numeric" maxLength={3} value={f.valueTo} onChange={set('valueTo')} placeholder="10" />
         </label>
         <label>
           Hold until <span className="muted">(optional)</span>
-          <input name="holdUntil" type="month" defaultValue={plan.holdUntil ?? ''} aria-label="Hold until" />
+          <input name="holdUntil" type="month" value={f.holdUntil} onChange={set('holdUntil')} aria-label="Hold until" />
         </label>
         <label>
           Why on hold
-          <input name="holdReason" maxLength={200} defaultValue={plan.holdReason ?? ''} placeholder="Possession moved to May" />
+          <input name="holdReason" maxLength={200} value={f.holdReason} onChange={set('holdReason')} placeholder="Possession moved to May" />
         </label>
         <label className="hstack" style={{ gap: 8, flexDirection: 'row', alignItems: 'center' }}>
-          <input type="checkbox" name="farAway" defaultChecked={plan.farAway} /> Far away (last in its group)
+          <input type="checkbox" name="farAway" checked={f.farAway} onChange={(e) => setF((x) => ({ ...x, farAway: e.target.checked }))} /> Far away (last in its group)
         </label>
       </div>
       <div className="hstack" style={{ gap: 8 }}>
