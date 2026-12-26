@@ -968,6 +968,8 @@ model StudioMember {
   /// `modules/studio/home-prefs.ts`, which ignores anything not in their apps.
   /// Personal, never a permission: the door (`mayOpen`) still decides.
   homePrefs  Json?
+  /// Calls a day in the society weekly plan (owner, 26 Dec 2026); null = 60.
+  callsPerDay Int?
   studioId   String
   studio     Studio  @relation(fields: [studioId], references: [id], onDelete: Cascade)
   /// Unique: one person belongs to one studio (owner, 11 Oct 2026). The
@@ -6669,6 +6671,15 @@ model StudioSociety {
   valueFromLakh Int?
   valueToLakh   Int?
   farAway       Boolean   @default(false)
+  /// The plan set by hand where the rules guess wrong (owner, 26 Dec 2026):
+  /// the group (CLOSE, CALL, RECALL, HOLD, DATA, MARK_DONE) with why, until
+  /// set back to automatic; the calls for one week only (0 = skip that week),
+  /// which lapse when the week ends; and first in its owner's week.
+  categoryOverride String?
+  categoryReason   String?
+  weeklyCalls      Int?
+  weeklyCallsWeek  DateTime?
+  weekFirst        Boolean   @default(false)
 
   wings   StudioSocietyWing[]
   notes   StudioSocietyNote[]

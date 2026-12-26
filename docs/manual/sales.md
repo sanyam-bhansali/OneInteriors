@@ -592,3 +592,16 @@ The report the sales head used to write by hand every week, written by the app f
 - Possession dates and wings in notes do not count. Put them in the wing's own **Change possession / flats**, and each lead in its wing. The plan is worked out from those.
 - A hold needs a reason. Without one the save is refused, and what you typed stays.
 
+
+### Changing the plan by hand
+
+The rules guess; you know better. Where the plan is wrong, change it:
+
+- **Change**, under any society on the report, opens its plan card. There you can set:
+  - **Group**: Close now, Call now, Re-call, Hold, Data required or Mark done, with one line saying why. It stays until you set it back to **Automatic**. The report shows "Group set by hand" and what the rules would have said.
+  - **Calls this week**: the number of calls for this week only (0 skips the society this week). Next week it goes back to automatic.
+  - **First in the owner's week**: puts it at the top of that person's week.
+  - The next step, value, hold and far away, as before.
+- **Calls a day**, under each person's week: a sales head or admin can set it (for example 40 for someone who also does site visits). Their week is then filled at that number, 6 days. Empty puts it back to 60.
+
+Marking a society done still has its own button on the society page.

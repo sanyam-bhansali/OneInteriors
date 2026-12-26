@@ -34,7 +34,7 @@ import { intakeStageId } from './stages';
 import { LIVE } from './demo-lead';
 import { EMPTY_MIX, stageMixes, type StageMix } from './society-stages';
 import type { SocietyImportPayload } from './society-import';
-import type { PlanInput } from './society-plan';
+import { weekStart, type PlanInput } from './society-plan';
 import { searchWords, type SocietyFilters } from './society-filters';
 import {
   compareSocieties,
@@ -308,6 +308,10 @@ export async function getSociety(access: SocietyAccess, id: string, now = new Da
     mayChange: mayChange(access, s),
     /* The weekly plan's fields (owner, 26 Dec 2026). */
     plan: {
+      categoryOverride: s.categoryOverride,
+      categoryReason: s.categoryReason,
+      weeklyCalls: s.weeklyCallsWeek && s.weeklyCallsWeek.getTime() === weekStart(now).getTime() ? s.weeklyCalls : null,
+      weekFirst: s.weekFirst,
       actionNote: s.actionNote,
       actionNoteBy: s.actionNoteBy,
       actionNoteAt: s.actionNoteAt,
@@ -616,9 +620,22 @@ export async function setSocietyPlan(access: SocietyAccess, id: string, input: P
       valueFromLakh: input.valueFrom,
       valueToLakh: input.valueTo,
       farAway: input.farAway,
+      categoryOverride: input.category,
+      categoryReason: input.categoryReason,
+      weeklyCalls: input.weeklyCalls,
+      weeklyCallsWeek: input.weeklyCalls === null ? null : weekStart(new Date()),
+      weekFirst: input.weekFirst,
     },
   });
   return { ok: true };
+}
+
+/** A person's calls a day in the weekly plan (owner, 26 Dec 2026). Admins and sales heads, for people they may give leads to. */
+export async function setCallsPerDay(access: SocietyAccess, memberId: string, perDay: number | null): Promise<Result> {
+  if (societyReadOnly(access) || !access.mayManage) return { ok: false, error: refusalFor(access.scope, 'Only an admin or a sales head can change someone’s calls a day.') };
+  if (typeof memberId !== 'string' || !memberId || !mayHandTo(access, memberId)) return { ok: false, error: 'Pick someone in your team.' };
+  const r = await prisma.studioMember.updateMany({ where: { id: memberId, studioId: access.scope.studioId }, data: { callsPerDay: perDay } });
+  return r.count ? { ok: true } : { ok: false, error: 'Pick someone in your team.' };
 }
 
 export async function addSocietyNote(access: SocietyAccess, id: string, body: unknown): Promise<Result> {

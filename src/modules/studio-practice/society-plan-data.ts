@@ -12,7 +12,7 @@ import { prisma } from '@/lib/prisma';
 import { LIVE } from './demo-lead';
 import { goodStageIds } from './society-stages';
 import { classifyCall, effectiveHeat, heatFromStages } from './society-rules';
-import { planSociety, planWeeks, sortPlanned, type PersonWeek, type PlanSociety, type PlannedSociety } from './society-plan';
+import { CALLS_PER_DAY, HAND_CATEGORIES, planSociety, planWeeks, sortPlanned, weekStart as mondayOf, type Category, type PersonWeek, type PlanSociety, type PlannedSociety } from './society-plan';
 import { NO_NUMBERS, weekNumbers, weeklyReport, type WeekEvent, type WeekNumbers, type WeeklyReport } from './society-report';
 import { syncLeadSocieties, syncLeadWings, syncSocietyOwners, type SocietyAccess } from './societies';
 
@@ -53,6 +53,11 @@ export async function societyPlan(access: SocietyAccess, weekStart: Date, now = 
         valueFromLakh: true,
         valueToLakh: true,
         farAway: true,
+        categoryOverride: true,
+        categoryReason: true,
+        weeklyCalls: true,
+        weeklyCallsWeek: true,
+        weekFirst: true,
         wings: { select: { id: true, name: true, possessionOn: true }, orderBy: { name: 'asc' } },
       },
       take: 2000,
@@ -101,13 +106,19 @@ export async function societyPlan(access: SocietyAccess, weekStart: Date, now = 
       valueFrom: s.valueFromLakh,
       valueTo: s.valueToLakh,
       farAway: s.farAway,
+      categoryOverride: (HAND_CATEGORIES as readonly string[]).includes(s.categoryOverride ?? '') ? (s.categoryOverride as Category) : null,
+      categoryReason: s.categoryReason,
+      /* Calls set by hand count for the week they were set for only. */
+      weeklyCalls: s.weeklyCallsWeek && s.weeklyCallsWeek.getTime() === mondayOf(now).getTime() ? s.weeklyCalls : null,
+      weekFirst: s.weekFirst,
     };
   });
   const planned = sortPlanned(raw.map((s) => planSociety(s, now)), now);
-  const weeks = planWeeks(planned.filter((s) => s.category !== 'DONE'), now);
+  const members = await prisma.studioMember.findMany({ where: { studioId }, select: { id: true, callsPerDay: true, user: { select: { name: true, email: true, phone: true } } } });
+  const perDayOf = new Map(members.flatMap((m) => (m.callsPerDay ? [[m.id, m.callsPerDay] as const] : [])));
+  const weeks = planWeeks(planned.filter((s) => s.category !== 'DONE'), now, CALLS_PER_DAY, perDayOf);
 
   const [thisWeek, lastWeek] = await Promise.all([weekFor(studioId, ids, weekStart, good, lostIds), weekFor(studioId, ids, new Date(weekStart.getTime() - WEEK), good, lostIds)]);
-  const members = await prisma.studioMember.findMany({ where: { studioId }, select: { id: true, user: { select: { name: true, email: true, phone: true } } } });
   return {
     planned,
     weeks,

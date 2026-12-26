@@ -1,8 +1,9 @@
 'use client';
 
-import { useActionState, useEffect, useRef, useState, useTransition } from 'react';
+import { startTransition, useActionState, useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { clearsPossession } from '@/modules/studio-practice/society-rules';
+import { CATEGORY_LABEL, HAND_CATEGORIES } from '@/modules/studio-practice/society-plan';
 import {
   addSocietyAction,
   assignLeadsAction,
@@ -13,6 +14,7 @@ import {
   noteAction,
   ownerAction,
   planAction,
+  callsPerDayAction,
   possessionAction,
   priorityAction,
   wingAction,
@@ -551,14 +553,32 @@ export function LeadWing({ societyId, clientId, wingId, wings }: { societyId: st
 export function PlanForm({
   id,
   plan,
+  startOpen = false,
 }: {
   id: string;
-  plan: { actionNote: string | null; holdUntil: string | null; holdReason: string | null; valueFrom: number | null; valueTo: number | null; farAway: boolean };
+  plan: {
+    categoryOverride: string | null;
+    categoryReason: string | null;
+    weeklyCalls: number | null;
+    weekFirst: boolean;
+    actionNote: string | null;
+    holdUntil: string | null;
+    holdReason: string | null;
+    valueFrom: number | null;
+    valueTo: number | null;
+    farAway: boolean;
+  };
+  /** Opened from the weekly report's "Change" link. */
+  startOpen?: boolean;
 }) {
   const [state, run, pending] = useActionState(planAction, null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   /* Kept in state: a form action resets plain inputs after every save, so a refusal ("say why it is on hold") would wipe what was typed. */
   const [f, setF] = useState({
+    category: plan.categoryOverride ?? '',
+    categoryReason: plan.categoryReason ?? '',
+    weeklyCalls: plan.weeklyCalls === null ? '' : String(plan.weeklyCalls),
+    weekFirst: plan.weekFirst,
     action: plan.actionNote ?? '',
     valueFrom: plan.valueFrom === null ? '' : String(plan.valueFrom),
     valueTo: plan.valueTo === null ? '' : String(plan.valueTo),
@@ -574,9 +594,42 @@ export function PlanForm({
       </button>
     );
   return (
-    <form action={run} className="soc-form" aria-label="Change the plan">
+    <form
+      className="soc-form"
+      aria-label="Change the plan"
+      /* Submitted by hand, not through action=, so React does not reset the
+         form afterwards: a reset puts a dropdown back on its first option
+         even when its value is kept in state. */
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => run(data));
+      }}
+    >
       <input type="hidden" name="id" value={id} />
       <div className="soc-grid">
+        <label>
+          Group
+          <select name="category" value={f.category} onChange={set('category')} aria-label="Group">
+            <option value="">Automatic (the rules decide)</option>
+            {HAND_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {CATEGORY_LABEL[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Why this group {f.category ? '' : <span className="muted">(only when set by hand)</span>}
+          <input name="categoryReason" maxLength={200} value={f.categoryReason} onChange={set('categoryReason')} placeholder="Possession moved to May" disabled={!f.category} />
+        </label>
+        <label>
+          Calls this week <span className="muted">(empty: automatic; 0 skips this week)</span>
+          <input name="weeklyCalls" inputMode="numeric" maxLength={5} value={f.weeklyCalls} onChange={set('weeklyCalls')} placeholder="150" />
+        </label>
+        <label className="hstack" style={{ gap: 8, flexDirection: 'row', alignItems: 'center' }}>
+          <input type="checkbox" name="weekFirst" checked={f.weekFirst} onChange={(e) => setF((x) => ({ ...x, weekFirst: e.target.checked }))} /> First in the owner&apos;s week
+        </label>
         <label style={{ gridColumn: '1 / -1' }}>
           Next step <span className="muted">(empty: the suggested one)</span>
           <input name="action" maxLength={300} value={f.action} onChange={set('action')} placeholder="Call B wing only; check junk first" />
@@ -609,6 +662,32 @@ export function PlanForm({
           Close
         </button>
       </div>
+      <Said state={state} />
+    </form>
+  );
+}
+
+/** A person's calls a day in the weekly plan, from the report (owner, 26 Dec 2026). Heads only. */
+export function CallsPerDayForm({ memberId, perDay }: { memberId: string; perDay: number }) {
+  const [state, run, pending] = useActionState(callsPerDayAction, null);
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState(String(perDay));
+  if (!open)
+    return (
+      <button type="button" className="linkbtn soc-small" onClick={() => setOpen(true)}>
+        {perDay} calls a day · Change
+      </button>
+    );
+  return (
+    <form action={run} className="hstack soc-inline" aria-label="Calls a day">
+      <input type="hidden" name="memberId" value={memberId} />
+      <input name="perDay" inputMode="numeric" maxLength={3} value={v} onChange={(e) => setV(e.target.value)} aria-label="Calls a day" style={{ width: 70 }} />
+      <button type="submit" className="btn sm pri" disabled={pending}>
+        Save
+      </button>
+      <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>
+        Close
+      </button>
       <Said state={state} />
     </form>
   );

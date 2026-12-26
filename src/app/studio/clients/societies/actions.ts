@@ -15,11 +15,12 @@ import {
   setSocietyHeat,
   setSocietyOwner,
   setSocietyPossession,
+  setCallsPerDay,
   setSocietyPlan,
   setSocietyPriority,
   updateSociety,
 } from '@/modules/studio-practice/societies';
-import { readPlanInput } from '@/modules/studio-practice/society-plan';
+import { readCallsPerDay, readPlanInput } from '@/modules/studio-practice/society-plan';
 import { parsePossession, type Heat, type Priority } from '@/modules/studio-practice/society-rules';
 import { SOCIETIES_PATH } from '@/modules/studio/surfaces';
 
@@ -197,12 +198,40 @@ export async function planAction(_: SocietyFormState, f: FormData): Promise<Soci
   const access = await mySocietyAccess();
   if (!access) return NO_ACCESS;
   const id = str(f, 'id');
-  const input = readPlanInput({ action: f.get('action'), holdUntil: f.get('holdUntil'), holdReason: f.get('holdReason'), valueFrom: f.get('valueFrom'), valueTo: f.get('valueTo'), farAway: f.get('farAway') }, new Date());
+  const input = readPlanInput(
+    {
+      action: f.get('action'),
+      holdUntil: f.get('holdUntil'),
+      holdReason: f.get('holdReason'),
+      valueFrom: f.get('valueFrom'),
+      valueTo: f.get('valueTo'),
+      farAway: f.get('farAway'),
+      category: f.get('category'),
+      categoryReason: f.get('categoryReason'),
+      weeklyCalls: f.get('weeklyCalls'),
+      weekFirst: f.get('weekFirst'),
+    },
+    new Date(),
+  );
   if (!input.ok) return { error: input.error };
   const r = await setSocietyPlan(access, id, input.value);
   if (!r.ok) return { error: r.error };
   done(id);
   revalidatePath(`${SOCIETIES_PATH}/analytics`);
   return { ok: true, message: 'Plan saved.' };
+});
+}
+
+/** A person's calls a day in the weekly plan (owner, 26 Dec 2026). */
+export async function callsPerDayAction(_: SocietyFormState, f: FormData): Promise<SocietyFormState> {
+  return guarded('callsPerDayAction', { error: SAVE_FAILED }, async () => {
+  const access = await mySocietyAccess();
+  if (!access) return NO_ACCESS;
+  const v = readCallsPerDay(f.get('perDay'));
+  if (!v.ok) return { error: v.error };
+  const r = await setCallsPerDay(access, str(f, 'memberId'), v.value);
+  if (!r.ok) return { error: r.error };
+  revalidatePath(`${SOCIETIES_PATH}/analytics`);
+  return { ok: true, message: v.value === null ? 'Back to 60 a day.' : `${v.value} a day.` };
 });
 }

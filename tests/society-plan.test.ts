@@ -3,6 +3,8 @@ import {
   CALLS_PER_DAY,
   CALL_DAYS,
   planSociety,
+  readCallsPerDay,
+  readPlanInput,
   planWeeks,
   readWeek,
   sortPlanned,
@@ -183,5 +185,52 @@ describe('weeks', () => {
     expect(weekToken(weekStart(NOW))).toBe('2026-12-21');
     expect(weekToken(readWeek('2026-12-17', NOW))).toBe('2026-12-14');
     expect(weekToken(readWeek('nonsense', NOW))).toBe('2026-12-21');
+  });
+});
+
+describe('set by hand, where the rules guess wrong (owner, 26 Dec 2026)', () => {
+  const hill = soc({ name: 'Godrej Hill Retreat', total: 700, notCalled: 614 });
+  it('a group set by hand wins, and the rules\' own group is kept', () => {
+    const p = planSociety({ ...hill, categoryOverride: 'HOLD', categoryReason: 'Builder delayed possession' }, NOW);
+    expect(p.category).toBe('HOLD');
+    expect(p.autoCategory).toBe('CALL');
+    expect(p.categoryByHand).toBe(true);
+    expect(p.suggested).toBe('On hold: Builder delayed possession.');
+  });
+  it('never over a society marked done', () => {
+    const p = planSociety({ ...hill, done: true, categoryOverride: 'CALL', categoryReason: 'x' }, NOW);
+    expect(p.category).toBe('DONE');
+    expect(p.categoryByHand).toBe(false);
+  });
+  it('calls this week by hand, 0 skips the week', () => {
+    expect(planSociety({ ...hill, weeklyCalls: 150 }, NOW).calls).toBe(150);
+    const skip = planSociety({ ...hill, weeklyCalls: 0 }, NOW);
+    expect(skip.calls).toBe(0);
+    const weeks = planWeeks([skip], NOW);
+    expect(weeks[0]?.lines ?? []).toHaveLength(0);
+  });
+  it('first in the week, calls a day per person, and held societies with calls by hand count in the load', () => {
+    const a = planSociety(soc({ name: 'Hot one', total: 300, notCalled: 10, good: 90, heat: 'HOT' }), NOW);
+    const b = planSociety({ ...hill, weekFirst: true }, NOW);
+    const c = planSociety({ ...soc({ name: 'Meadows', wings: [{ name: 'A', possessionOn: m(2027, 6), notCalled: 600 }], total: 600, notCalled: 600 }), weeklyCalls: 40 }, NOW);
+    expect(c.category).toBe('HOLD');
+    const [w] = planWeeks([a, b, c], NOW, 60, new Map([[a.ownerId!, 40]]));
+    expect(w!.perDay).toBe(40);
+    expect(w!.capacity).toBe(240);
+    expect(w!.lines[0]).toMatchObject({ society: 'Godrej Hill Retreat', byHand: true });
+    expect(w!.load).toBeGreaterThan(w!.capacity);
+    expect(w!.load).toBe(b.calls + a.calls + 40);
+  });
+  it('the plan card: group needs a reason; calls a whole number', () => {
+    expect(readPlanInput({ category: 'HOLD' }, NOW)).toEqual({ ok: false, error: 'Say in a line why it belongs in that group, so the team knows.' });
+    expect(readPlanInput({ category: 'NOPE' }, NOW)).toMatchObject({ ok: false });
+    expect(readPlanInput({ weeklyCalls: '12.5' }, NOW)).toMatchObject({ ok: false });
+    expect(readPlanInput({ category: 'CLOSE', categoryReason: 'Two site visits booked', weeklyCalls: '0', weekFirst: 'on' }, NOW)).toMatchObject({
+      ok: true,
+      value: { category: 'CLOSE', categoryReason: 'Two site visits booked', weeklyCalls: 0, weekFirst: true },
+    });
+    expect(readCallsPerDay('')).toEqual({ ok: true, value: null });
+    expect(readCallsPerDay('45')).toEqual({ ok: true, value: 45 });
+    expect(readCallsPerDay('0')).toMatchObject({ ok: false });
   });
 });
